@@ -1,0 +1,347 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// bitstort is the command-line client of the Bitstort server. Every command
+// is one call of the management API; the answer is printed as JSON.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const usage = `usage: bitstort <command>
+
+  tenant list | create NAME [DISPLAY NAME]
+  settings [KEY=VALUE ...]              show or change the tenant's settings
+  metrics | audit
+
+  device list [TAG] | show ID | create ID [NAME] | delete ID
+  device tag ID [TAG ...]               set the device's tags (none: clear)
+  device disable ID | enable ID
+  device token ID                       new target token
+  device rollback ID                    deploy the previous release again
+
+  release list | show ID | create NAME VERSION | delete ID
+  release upload ID FILE                a .swu or .zck file
+
+  deploy DEVICE RELEASE-ID [soft]
+  deployment list [DEVICE] | show ID | cancel ID
+
+  rollout list | show ID
+  rollout create [-tags a,b] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
+  rollout start [-at 2027-01-31T22:00:00Z] ID
+  rollout pause ID | resume ID | stop ID | rollback ID | delete ID
+
+  user list | set EMAIL ROLE | remove EMAIL
+  token NAME [ROLE]                     new API token for the tenant
+  gateway-token                         new gateway token for the tenant
+  ca list | add FILE | remove ID        trusted authorities for device certificates
+
+Environment:
+  BITSTORT_URL     address of the server, for example https://bitstort.example.com
+  BITSTORT_TOKEN   API token
+  BITSTORT_TENANT  tenant the commands work in (not needed for "tenant")
+`
+
+func die(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "bitstort: "+format+"\n", args...)
+	os.Exit(1)
+}
+
+// request sends one API call and prints the answer. path is below
+// /api/v1; body is nil, an io.Reader sent as it is, or a value sent as
+// JSON.
+func request(method, path string, body any) {
+	base := strings.TrimRight(os.Getenv("BITSTORT_URL"), "/")
+	if base == "" {
+		die("BITSTORT_URL is not set")
+	}
+	var rd io.Reader
+	switch b := body.(type) {
+	case nil:
+	case io.Reader:
+		rd = b
+	default:
+		raw, err := json.Marshal(b)
+		if err != nil {
+			die("%v", err)
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, base+"/api/v1"+path, rd)
+	if err != nil {
+		die("%v", err)
+	}
+	if f, ok := body.(*os.File); ok {
+		if st, err := f.Stat(); err == nil {
+			req.ContentLength = st.Size()
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("BITSTORT_TOKEN"))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		die("%v", err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		die("%v", err)
+	}
+	if res.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+			die("%s (%s)", e.Error, res.Status)
+		}
+		die("%s", res.Status)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return
+	}
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, raw, "", "  ") != nil {
+		os.Stdout.Write(raw)
+		return
+	}
+	pretty.WriteByte('\n')
+	os.Stdout.Write(pretty.Bytes())
+}
+
+// tenant is the path of the tenant the commands work in.
+func tenant() string {
+	name := os.Getenv("BITSTORT_TENANT")
+	if name == "" {
+		die("BITSTORT_TENANT is not set")
+	}
+	return "/tenants/" + url.PathEscape(name)
+}
+
+func need(args []string, n int, what string) {
+	if len(args) < n {
+		die("usage: bitstort %s", what)
+	}
+}
+
+func number(s, what string) int64 {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		die("%s must be a number, not %q", what, s)
+	}
+	return n
+}
+
+func esc(s string) string { return url.PathEscape(s) }
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Print(usage)
+		return
+	}
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
+	rest := args[min(2, len(args)):]
+
+	switch args[0] + " " + sub {
+	case "tenant list":
+		request("GET", "/tenants", nil)
+	case "tenant create":
+		need(rest, 1, "tenant create NAME [DISPLAY NAME]")
+		request("POST", "/tenants", map[string]string{"name": rest[0], "display_name": strings.Join(rest[1:], " ")})
+
+	case "device list":
+		q := ""
+		if len(rest) > 0 {
+			q = "?tag=" + url.QueryEscape(rest[0])
+		}
+		request("GET", tenant()+"/devices"+q, nil)
+	case "device show":
+		need(rest, 1, "device show ID")
+		request("GET", tenant()+"/devices/"+esc(rest[0]), nil)
+	case "device create":
+		need(rest, 1, "device create ID [NAME]")
+		request("POST", tenant()+"/devices", map[string]string{"controller_id": rest[0], "name": strings.Join(rest[1:], " ")})
+	case "device delete":
+		need(rest, 1, "device delete ID")
+		request("DELETE", tenant()+"/devices/"+esc(rest[0]), nil)
+	case "device tag":
+		need(rest, 1, "device tag ID [TAG ...]")
+		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{"tags": append([]string{}, rest[1:]...)})
+	case "device disable", "device enable":
+		need(rest, 1, "device "+sub+" ID")
+		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{"disabled": sub == "disable"})
+	case "device token":
+		need(rest, 1, "device token ID")
+		request("POST", tenant()+"/devices/"+esc(rest[0])+"/token", nil)
+	case "device rollback":
+		need(rest, 1, "device rollback ID")
+		request("POST", tenant()+"/devices/"+esc(rest[0])+"/rollback", nil)
+
+	case "release list":
+		request("GET", tenant()+"/releases", nil)
+	case "release show":
+		need(rest, 1, "release show ID")
+		request("GET", tenant()+"/releases/"+esc(rest[0]), nil)
+	case "release create":
+		need(rest, 2, "release create NAME VERSION")
+		request("POST", tenant()+"/releases", map[string]string{"name": rest[0], "version": rest[1]})
+	case "release delete":
+		need(rest, 1, "release delete ID")
+		request("DELETE", tenant()+"/releases/"+esc(rest[0]), nil)
+	case "release upload":
+		need(rest, 2, "release upload ID FILE")
+		f, err := os.Open(rest[1])
+		if err != nil {
+			die("%v", err)
+		}
+		defer f.Close()
+		name := rest[1][strings.LastIndexAny(rest[1], `/\`)+1:]
+		request("PUT", tenant()+"/releases/"+esc(rest[0])+"/artifacts/"+esc(name), f)
+
+	case "deployment list":
+		q := ""
+		if len(rest) > 0 {
+			q = "?device=" + url.QueryEscape(rest[0])
+		}
+		request("GET", tenant()+"/deployments"+q, nil)
+	case "deployment show":
+		need(rest, 1, "deployment show ID")
+		request("GET", tenant()+"/deployments/"+esc(rest[0]), nil)
+	case "deployment cancel":
+		need(rest, 1, "deployment cancel ID")
+		request("POST", tenant()+"/deployments/"+esc(rest[0])+"/cancel", nil)
+
+	case "rollout list":
+		request("GET", tenant()+"/rollouts", nil)
+	case "rollout show":
+		need(rest, 1, "rollout show ID")
+		request("GET", tenant()+"/rollouts/"+esc(rest[0]), nil)
+	case "rollout create":
+		fs := flag.NewFlagSet("rollout create", flag.ExitOnError)
+		tags := fs.String("tags", "", "devices with all of these tags, separated by commas; empty: all devices")
+		steps := fs.String("steps", "100", "share of the devices reached after each group, in percent")
+		success := fs.Int("success", 100, "a group is done when this share has installed, in percent")
+		errorPct := fs.Int("error", 10, "pause when more than this share of a group fails, in percent")
+		soft := fs.Bool("soft", false, "a soft deployment in place of a forced one")
+		fs.Parse(rest)
+		need(fs.Args(), 2, "rollout create [options] NAME RELEASE-ID")
+		body := map[string]any{"name": fs.Arg(0), "release_id": number(fs.Arg(1), "RELEASE-ID"),
+			"success_percent": *success, "error_percent": *errorPct, "filter": map[string]any{}}
+		if *tags != "" {
+			body["filter"] = map[string]any{"tags": strings.Split(*tags, ",")}
+		}
+		var list []int64
+		for _, s := range strings.Split(*steps, ",") {
+			list = append(list, number(strings.TrimSpace(s), "a step"))
+		}
+		body["steps"] = list
+		if *soft {
+			body["type"] = "soft"
+		}
+		request("POST", tenant()+"/rollouts", body)
+	case "rollout start":
+		fs := flag.NewFlagSet("rollout start", flag.ExitOnError)
+		at := fs.String("at", "", "start time, for example 2027-01-31T22:00:00Z; empty: now")
+		fs.Parse(rest)
+		need(fs.Args(), 1, "rollout start [-at TIME] ID")
+		var body any
+		if *at != "" {
+			t, err := time.Parse(time.RFC3339, *at)
+			if err != nil {
+				die("-at must look like 2027-01-31T22:00:00Z")
+			}
+			body = map[string]any{"start_at": t}
+		}
+		request("POST", tenant()+"/rollouts/"+esc(fs.Arg(0))+"/start", body)
+	case "rollout pause", "rollout resume", "rollout stop", "rollout rollback":
+		need(rest, 1, "rollout "+sub+" ID")
+		request("POST", tenant()+"/rollouts/"+esc(rest[0])+"/"+sub, nil)
+	case "rollout delete":
+		need(rest, 1, "rollout delete ID")
+		request("DELETE", tenant()+"/rollouts/"+esc(rest[0]), nil)
+
+	case "user list":
+		request("GET", tenant()+"/users", nil)
+	case "user set":
+		need(rest, 2, "user set EMAIL ROLE")
+		request("POST", tenant()+"/users", map[string]string{"email": rest[0], "role": rest[1]})
+	case "user remove":
+		need(rest, 1, "user remove EMAIL")
+		request("DELETE", tenant()+"/users/"+esc(rest[0]), nil)
+
+	case "ca list":
+		request("GET", tenant()+"/cas", nil)
+	case "ca add":
+		need(rest, 1, "ca add FILE")
+		pem, err := os.ReadFile(rest[0])
+		if err != nil {
+			die("%v", err)
+		}
+		request("POST", tenant()+"/cas", map[string]string{"pem": string(pem)})
+	case "ca remove":
+		need(rest, 1, "ca remove ID")
+		request("DELETE", tenant()+"/cas/"+esc(rest[0]), nil)
+
+	default:
+		// Commands without a sub-command.
+		rest = args[1:]
+		switch args[0] {
+		case "metrics":
+			request("GET", tenant()+"/metrics", nil)
+		case "audit":
+			request("GET", tenant()+"/audit", nil)
+		case "gateway-token":
+			request("POST", tenant()+"/gateway-token", nil)
+		case "token":
+			need(rest, 1, "token NAME [ROLE]")
+			body := map[string]string{"name": rest[0]}
+			if len(rest) > 1 {
+				body["role"] = rest[1]
+			}
+			request("POST", tenant()+"/tokens", body)
+		case "deploy":
+			need(rest, 2, "deploy DEVICE RELEASE-ID [soft]")
+			body := map[string]any{"controller_id": rest[0], "release_id": number(rest[1], "RELEASE-ID")}
+			if len(rest) > 2 {
+				body["type"] = rest[2]
+			}
+			request("POST", tenant()+"/deployments", body)
+		case "settings":
+			if len(rest) == 0 {
+				request("GET", tenant(), nil)
+				return
+			}
+			body := map[string]any{}
+			for _, kv := range rest {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok {
+					die("settings: %q is not KEY=VALUE", kv)
+				}
+				// Numbers, true, false and null as such; anything else
+				// as text.
+				var parsed any
+				if json.Unmarshal([]byte(v), &parsed) != nil {
+					parsed = v
+				}
+				body[k] = parsed
+			}
+			request("PATCH", tenant(), body)
+		default:
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+	}
+}

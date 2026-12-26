@@ -1,0 +1,27 @@
+{{define "content"}}
+{{$t := .Tenant}}
+<h1>Releases</h1>
+{{if .Data.releases}}
+<table>
+<thead><tr><th>Release</th><th>Files</th><th>Created</th><th></th></tr></thead>
+<tbody>
+{{range .Data.releases}}<tr>
+  <td><a href="/ui/t/{{$t}}/releases/{{n .id}}">{{.name}} {{.version}}</a></td>
+  <td>{{range .artifacts}}<span class="tag">{{.filename}}</span> {{end}}</td>
+  <td>{{ts .created_at}}</td>
+  <td>{{if not .deployable}}<span class="state pending">no .swu yet</span>{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No release yet.</p>{{end}}
+{{if .CanEdit}}
+<h2>New release</h2>
+<form method="post" action="/ui/t/{{$t}}/do/release-create" class="row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Name <input name="name" required maxlength="128"></label>
+  <label>Version <input name="version" required maxlength="64"></label>
+  <button>Create release</button>
+</form>
+<p class="hint">A release is one <code>.swu</code>, plus one <code>.zck</code> for each artifact delivered as delta. Upload the files on the release's page.</p>
+{{end}}
+{{end}}

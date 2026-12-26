@@ -1,0 +1,597 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package api
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"bitstort/internal/store"
+)
+
+// The web UI. It is rendered on the server and has no script. Every page
+// and every form goes through the handlers of the management API (call),
+// so a person in the UI may do exactly what the API lets them do.
+
+//go:embed ui
+var uiFS embed.FS
+
+var uiTemplates = func() map[string]*template.Template {
+	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin,
+		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
+		"ops": func(status string) []string {
+			return map[string][]string{
+				"ready":     {"delete"},
+				"scheduled": {"pause", "stop"},
+				"running":   {"pause", "stop", "rollback"},
+				"paused":    {"resume", "stop", "rollback"},
+				"finished":  {"rollback", "delete"},
+				"stopped":   {"delete"},
+			}[status]
+		},
+		"opname": func(op string) string {
+			return map[string]string{"pause": "Pause", "resume": "Resume", "stop": "Stop",
+				"rollback": "Roll back", "delete": "Delete"}[op]
+		},
+	}
+	out := map[string]*template.Template{}
+	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases",
+		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
+		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
+	}
+	return out
+}()
+
+func uiNumber(v any) string {
+	switch x := v.(type) {
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case nil:
+		return "0"
+	}
+	return fmt.Sprint(v)
+}
+
+func uiTime(v any) string {
+	s, _ := v.(string)
+	if s == "" {
+		return "never"
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return s
+	}
+	return t.UTC().Format("2006-01-02 15:04:05") + " UTC"
+}
+
+func uiBytes(v any) string {
+	f, _ := v.(float64)
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB"} {
+		if f < 1024 || unit == "GiB" {
+			if unit == "B" {
+				return fmt.Sprintf("%.0f B", f)
+			}
+			return fmt.Sprintf("%.1f %s", f, unit)
+		}
+		f /= 1024
+	}
+	return ""
+}
+
+func uiJoin(v any) string {
+	list, _ := v.([]any)
+	parts := make([]string, 0, len(list))
+	for _, x := range list {
+		parts = append(parts, fmt.Sprint(x))
+	}
+	return strings.Join(parts, ", ")
+}
+
+type uiPage struct {
+	Title, Tenant, Nav string
+	User, Role, CSRF   string
+	Msg, Err           string
+	CanEdit, IsAdmin   bool
+	Data               map[string]any
+}
+
+func (s *Server) registerUI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+	})
+	mux.HandleFunc("GET /ui/static/app.css", func(w http.ResponseWriter, r *http.Request) {
+		css, _ := uiFS.ReadFile("ui/app.css")
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "max-age=300")
+		w.Write(css)
+	})
+	mux.HandleFunc("GET /api/v1/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		doc, _ := uiFS.ReadFile("ui/openapi.yaml")
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Write(doc)
+	})
+	mux.HandleFunc("GET /ui/{$}", s.uiHome)
+	mux.HandleFunc("POST /ui/tenants", s.uiCreateTenant)
+
+	const t = "/ui/t/{tenant}"
+	mux.HandleFunc("GET "+t+"/{$}", s.uiTenantPage("overview", "overview", func(l *uiLoader) (string, error) {
+		return "Overview", l.get("metrics", s.tenantMetrics)
+	}))
+	mux.HandleFunc("GET "+t+"/devices", s.uiTenantPage("devices", "devices", func(l *uiLoader) (string, error) {
+		return "Devices", l.get("devices", s.listDevices)
+	}))
+	mux.HandleFunc("GET "+t+"/devices/{cid}", s.uiTenantPage("device", "devices", func(l *uiLoader) (string, error) {
+		if err := l.get("device", s.getDevice); err != nil {
+			return "", err
+		}
+		// listDeployments reads the device from the query.
+		q := l.r.URL.Query()
+		q.Set("device", l.r.PathValue("cid"))
+		l.r.URL.RawQuery = q.Encode()
+		if err := l.get("deployments", s.listDeployments); err != nil {
+			return "", err
+		}
+		return l.r.PathValue("cid"), l.get("releases", s.listReleases)
+	}))
+	mux.HandleFunc("GET "+t+"/releases", s.uiTenantPage("releases", "releases", func(l *uiLoader) (string, error) {
+		return "Releases", l.get("releases", s.listReleases)
+	}))
+	mux.HandleFunc("GET "+t+"/releases/{release}", s.uiTenantPage("release", "releases", func(l *uiLoader) (string, error) {
+		return "Release", l.get("release", s.getRelease)
+	}))
+	mux.HandleFunc("POST "+t+"/releases/{release}/upload", s.uiUpload)
+	mux.HandleFunc("GET "+t+"/deployments/{action}", s.uiTenantPage("deployment", "devices", func(l *uiLoader) (string, error) {
+		return "Deployment " + l.r.PathValue("action"), l.get("deployment", s.getDeployment)
+	}))
+	mux.HandleFunc("GET "+t+"/rollouts", s.uiTenantPage("rollouts", "rollouts", func(l *uiLoader) (string, error) {
+		if err := l.get("rollouts", s.listRollouts); err != nil {
+			return "", err
+		}
+		return "Rollouts", l.get("releases", s.listReleases)
+	}))
+	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.uiTenantPage("rollout", "rollouts", func(l *uiLoader) (string, error) {
+		return "Rollout", l.get("rollout", s.getRollout)
+	}))
+	mux.HandleFunc("GET "+t+"/audit", s.uiTenantPage("audit", "audit", func(l *uiLoader) (string, error) {
+		return "Audit log", l.get("audit", s.listAudit)
+	}))
+	mux.HandleFunc("GET "+t+"/settings", s.uiTenantPage("settings", "settings", func(l *uiLoader) (string, error) {
+		if err := l.getRole("admin", "tenant", s.getTenant); err != nil {
+			return "", err
+		}
+		if err := l.getRole("admin", "users", s.listUsers); err != nil {
+			return "", err
+		}
+		return "Settings", l.get("cas", s.listCAs)
+	}))
+	mux.HandleFunc("POST "+t+"/do/{op}", s.uiDo)
+}
+
+// call runs a handler of the management API for a request of the UI and
+// returns its answer as the plain JSON data the API would send. body, if
+// not nil, is sent as the JSON request body; pathValues are name, value
+// pairs added to those of the UI's own address.
+func (s *Server) call(r *http.Request, role string, fn mgmtFunc, body any, pathValues ...string) (any, error) {
+	r2 := r.Clone(r.Context())
+	for i := 0; i+1 < len(pathValues); i += 2 {
+		r2.SetPathValue(pathValues[i], pathValues[i+1])
+	}
+	r2.Body, r2.ContentLength = http.NoBody, 0
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		r2.Body, r2.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+	}
+	if role == "" {
+		role = methodRole(r)
+	}
+	_, out, err := s.runMgmt(r2, role, fn)
+	if err != nil {
+		return nil, err
+	}
+	return plainJSON(out)
+}
+
+func plainJSON(v any) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
+type uiLoader struct {
+	s    *Server
+	r    *http.Request
+	data map[string]any
+}
+
+func (l *uiLoader) get(key string, fn mgmtFunc) error { return l.getRole("", key, fn) }
+
+func (l *uiLoader) getRole(role, key string, fn mgmtFunc) error {
+	out, err := l.s.call(l.r, role, fn, nil)
+	l.data[key] = out
+	return err
+}
+
+func uiHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy",
+		"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Cache-Control", "no-store")
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, p uiPage) {
+	p.Msg, p.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	var buf bytes.Buffer
+	if err := uiTemplates[name].ExecuteTemplate(&buf, "layout", p); err != nil {
+		s.Log.Error("render page", "page", name, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	uiHeaders(w)
+	w.WriteHeader(code)
+	w.Write(buf.Bytes())
+}
+
+// renderMessage shows a page with only a message, for a person who may
+// not be logged in.
+func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, code int, title, message string) {
+	p := uiPage{Title: title, Data: map[string]any{"message": message,
+		"login": code == http.StatusUnauthorized || code == http.StatusForbidden}}
+	if sess, err := s.session(r); err == nil {
+		p.User, p.CSRF = sess.Email, sess.CSRF
+	}
+	s.render(w, r, code, "message", p)
+}
+
+// uiError shows an error of a page. A person who is not logged in is sent
+// to the login.
+func (s *Server) uiError(w http.ResponseWriter, r *http.Request, err error) {
+	code, msg := http.StatusInternalServerError, "Something went wrong on the server."
+	var he *httpError
+	switch {
+	case errors.As(err, &he):
+		code, msg = he.code, he.msg
+	case errors.Is(err, store.ErrNotFound):
+		code, msg = http.StatusNotFound, "not found"
+	default:
+		s.Log.Error("page failed", "path", r.URL.Path, "err", err)
+	}
+	if code == http.StatusUnauthorized {
+		if s.Cfg.OIDCIssuer == "" {
+			s.renderMessage(w, r, http.StatusNotFound, "No login",
+				"No identity provider is configured on this server. The management API works with tokens.")
+			return
+		}
+		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.Path), http.StatusFound)
+		return
+	}
+	s.renderMessage(w, r, code, http.StatusText(code), strings.ToUpper(msg[:1])+msg[1:]+".")
+}
+
+func (s *Server) uiHome(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.session(r)
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	c, err := s.sessionCaller(r)
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	tenants, err := s.Store.Tenants(r.Context())
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	list := []any{}
+	for _, t := range tenants {
+		if role := c.roleIn(t.ID); role != "" {
+			list = append(list, map[string]any{"name": t.Name, "display_name": t.DisplayName,
+				"status": t.Status, "role": role})
+		}
+	}
+	// With a single tenant and nothing else to do here, go straight in.
+	if len(list) == 1 && !c.isProvider() && r.URL.RawQuery == "" {
+		http.Redirect(w, r, "/ui/t/"+url.PathEscape(list[0].(map[string]any)["name"].(string))+"/", http.StatusFound)
+		return
+	}
+	s.render(w, r, http.StatusOK, "home", uiPage{Title: "Tenants", User: sess.Email, CSRF: sess.CSRF,
+		Role: c.memberships[0], Data: map[string]any{"tenants": list, "provider_admin": c.memberships[0] == "admin"}})
+}
+
+func (s *Server) uiCreateTenant(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	raw, _ := json.Marshal(map[string]string{"name": r.PostFormValue("name"),
+		"display_name": r.PostFormValue("display_name")})
+	r2 := r.Clone(r.Context())
+	r2.Body = io.NopCloser(bytes.NewReader(raw))
+	if _, _, err := s.runProvider(r2, s.createTenant); err != nil {
+		uiRedirect(w, r, "/ui/", "", err)
+		return
+	}
+	uiRedirect(w, r, "/ui/", "Tenant created.", nil)
+}
+
+// uiTenantPage is a page inside a tenant: load fetches its data and
+// returns the title.
+func (s *Server) uiTenantPage(name, nav string, load func(l *uiLoader) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess, err := s.session(r)
+		if err != nil {
+			s.uiError(w, r, err)
+			return
+		}
+		c, tenant, err := s.authorizeTenant(r, "viewer")
+		if err != nil {
+			s.uiError(w, r, err)
+			return
+		}
+		l := &uiLoader{s: s, r: r, data: map[string]any{}}
+		title, err := load(l)
+		if err != nil {
+			s.uiError(w, r, err)
+			return
+		}
+		s.render(w, r, http.StatusOK, name, uiPage{Title: title, Tenant: tenant.Name, Nav: nav,
+			User: sess.Email, Role: c.Role, CSRF: sess.CSRF,
+			CanEdit: roleRank[c.Role] >= roleRank["operator"], IsAdmin: c.Role == "admin", Data: l.data})
+	}
+}
+
+// uiRedirect sends the browser back to a page of the UI with a message.
+func uiRedirect(w http.ResponseWriter, r *http.Request, to, msg string, err error) {
+	q := url.Values{}
+	if err != nil {
+		text := "Something went wrong on the server."
+		var he *httpError
+		if errors.As(err, &he) {
+			text = strings.ToUpper(he.msg[:1]) + he.msg[1:] + "."
+		} else if errors.Is(err, store.ErrNotFound) {
+			text = "Not found."
+		}
+		q.Set("err", text)
+	} else if msg != "" {
+		q.Set("msg", msg)
+	}
+	if len(q) > 0 {
+		to += "?" + q.Encode()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// uiBack is where a form asks to go afterwards, if that is a page of the
+// UI; else the fallback.
+func uiBack(r *http.Request, field, fallback string) string {
+	to := r.PostFormValue(field)
+	if !strings.HasPrefix(to, "/ui/") || strings.ContainsAny(to, "\\?#") || strings.Contains(to, "//") {
+		return fallback
+	}
+	return to
+}
+
+func splitList(s string) []string {
+	out := []string{}
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// uiDo handles the forms of the UI: it turns the form into the request
+// the API expects and calls the API's handler.
+func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		s.uiError(w, r, errf(http.StatusBadRequest, "malformed form"))
+		return
+	}
+	f := r.PostFormValue
+	home := "/ui/t/" + url.PathEscape(r.PathValue("tenant"))
+	back := uiBack(r, "back", home+"/")
+	num := func(field string) int64 {
+		n, _ := strconv.ParseInt(f(field), 10, 64)
+		return n
+	}
+	// secret shows a token once in place of the redirect.
+	secret := func(title, what, value, hint string) {
+		sess, _ := s.session(r)
+		s.render(w, r, http.StatusOK, "secret", uiPage{Title: title, Tenant: r.PathValue("tenant"),
+			User: sess.Email, CSRF: sess.CSRF,
+			Data: map[string]any{"what": what, "secret": value, "hint": hint, "back": back}})
+	}
+	field := func(out any, key string) string {
+		m, _ := out.(map[string]any)
+		return fmt.Sprint(m[key])
+	}
+
+	var out any
+	var err error
+	msg := "Saved."
+	switch r.PathValue("op") {
+	case "device-create":
+		out, err = s.call(r, "", s.createDevice, map[string]any{"controller_id": f("controller_id"), "name": f("name")})
+		if err == nil {
+			back = home + "/devices/" + url.PathEscape(f("controller_id"))
+			secret("Device created", "This is the device's target token.", field(out, "target_token"),
+				"SWUpdate: -k <token>, or targettoken in the suricatta section of swupdate.cfg.")
+			return
+		}
+		back = home + "/devices"
+	case "device-edit":
+		_, err = s.call(r, "", s.patchDevice, map[string]any{"name": f("name"), "tags": splitList(f("tags")),
+			"disabled": f("disabled") != ""}, "cid", f("cid"))
+	case "device-token":
+		out, err = s.call(r, "", s.rotateDeviceToken, nil, "cid", f("cid"))
+		if err == nil {
+			secret("New target token", "This is the device's new target token; the old one no longer works.",
+				field(out, "target_token"), "")
+			return
+		}
+	case "device-delete":
+		_, err = s.call(r, "", s.deleteDevice, nil, "cid", f("cid"))
+		msg = "Device deleted."
+	case "device-rollback":
+		_, err = s.call(r, "", s.rollbackDevice, nil, "cid", f("cid"))
+		msg = "The previous release is deployed again."
+	case "deploy":
+		_, err = s.call(r, "", s.createDeployment, map[string]any{"controller_id": f("controller_id"),
+			"release_id": num("release_id"), "type": f("type")})
+		msg = "Deployment created."
+	case "deployment-cancel":
+		_, err = s.call(r, "", s.cancelDeployment, nil, "action", f("action"))
+		msg = "Cancel requested."
+	case "release-create":
+		out, err = s.call(r, "", s.createRelease, map[string]any{"name": f("name"), "version": f("version")})
+		back = home + "/releases"
+		if err == nil {
+			back += "/" + field(out, "id")
+			msg = "Release created. Upload its files."
+		}
+	case "release-delete":
+		_, err = s.call(r, "", s.deleteRelease, nil, "release", f("release"))
+		msg = "Release deleted."
+		if err != nil {
+			back = uiBack(r, "onerror", back)
+		}
+	case "rollout-create":
+		steps := []int{}
+		for _, part := range splitList(f("steps")) {
+			n, convErr := strconv.Atoi(strings.TrimSuffix(part, "%"))
+			if convErr != nil {
+				err = errf(http.StatusBadRequest, "steps must be numbers separated by commas")
+			}
+			steps = append(steps, n)
+		}
+		back = home + "/rollouts"
+		if err == nil {
+			success, errorPct := int(num("success_percent")), int(num("error_percent"))
+			out, err = s.call(r, "", s.createRollout, map[string]any{"name": f("name"), "release_id": num("release_id"),
+				"type": f("type"), "filter": map[string]any{"tags": splitList(f("tags"))}, "steps": steps,
+				"success_percent": success, "error_percent": errorPct})
+		}
+		if err == nil {
+			back += "/" + field(out, "id")
+			msg = "Rollout created. It starts when you start it."
+		}
+	case "rollout-start":
+		var body any
+		if at := f("start_at"); at != "" {
+			t, convErr := time.Parse("2006-01-02T15:04", at)
+			if convErr != nil {
+				err = errf(http.StatusBadRequest, "start time is not a date and time")
+			}
+			body = map[string]any{"start_at": t}
+		}
+		if err == nil {
+			_, err = s.call(r, "", s.startRollout, body, "rollout", f("rollout"))
+		}
+		msg = "Rollout started."
+	case "rollout-pause":
+		_, err = s.call(r, "", s.pauseRollout, nil, "rollout", f("rollout"))
+		msg = "Rollout paused."
+	case "rollout-resume":
+		_, err = s.call(r, "", s.resumeRollout, nil, "rollout", f("rollout"))
+		msg = "Rollout resumed."
+	case "rollout-stop":
+		_, err = s.call(r, "", s.stopRollout, nil, "rollout", f("rollout"))
+		msg = "Rollout stopped."
+	case "rollout-rollback":
+		out, err = s.call(r, "", s.rollbackRollout, nil, "rollout", f("rollout"))
+		msg = "Rolled back: " + field(out, "rolled_back_devices") + " devices get their previous release."
+	case "rollout-delete":
+		_, err = s.call(r, "", s.deleteRollout, nil, "rollout", f("rollout"))
+		msg = "Rollout deleted."
+		if err == nil {
+			back = home + "/rollouts"
+		}
+	case "tenant-edit":
+		_, err = s.call(r, "admin", s.patchTenant, map[string]any{"display_name": f("display_name"),
+			"polling_seconds":    num("polling_seconds"),
+			"auth_target_token":  f("auth_target_token") != "",
+			"auth_gateway_token": f("auth_gateway_token") != "",
+			"auth_certificate":   f("auth_certificate") != ""})
+	case "gateway-token":
+		out, err = s.call(r, "admin", s.rotateGatewayToken, nil)
+		if err == nil {
+			secret("Gateway token", "This is the tenant's gateway token; an earlier one no longer works.",
+				field(out, "gateway_token"), "SWUpdate: -g <token>. It is accepted once the setting is on.")
+			return
+		}
+	case "token-create":
+		out, err = s.call(r, "admin", s.createAPIToken, map[string]any{"name": f("name"), "role": f("role")})
+		if err == nil {
+			secret("API token created", "This is the token.", field(out, "token"),
+				"Send it as: Authorization: Bearer <token>")
+			return
+		}
+	case "user-set":
+		_, err = s.call(r, "admin", s.createUser, map[string]any{"email": f("email"), "role": f("role")})
+	case "user-delete":
+		_, err = s.call(r, "admin", s.deleteUser, nil, "email", f("email"))
+		msg = "Removed."
+	case "ca-create":
+		_, err = s.call(r, "admin", s.createCA, map[string]any{"pem": f("pem")})
+		msg = "The authority is trusted now."
+	case "ca-delete":
+		_, err = s.call(r, "admin", s.deleteCA, nil, "ca", f("ca"))
+		msg = "Removed."
+	default:
+		err = store.ErrNotFound
+	}
+	uiRedirect(w, r, back, msg, err)
+}
+
+// uiUpload takes a file from the release page's form. The form sends the
+// CSRF token first and the file after it, so the file is streamed to the
+// store and never held in memory.
+func (s *Server) uiUpload(w http.ResponseWriter, r *http.Request) {
+	back := "/ui/t/" + url.PathEscape(r.PathValue("tenant")) + "/releases/" + url.PathEscape(r.PathValue("release"))
+	mr, err := r.MultipartReader()
+	if err != nil {
+		uiRedirect(w, r, back, "", errf(http.StatusBadRequest, "not a file upload"))
+		return
+	}
+	token := ""
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			uiRedirect(w, r, back, "", errf(http.StatusBadRequest, "no file was sent"))
+			return
+		}
+		switch part.FormName() {
+		case "csrf":
+			raw, _ := io.ReadAll(io.LimitReader(part, 256))
+			token = string(raw)
+		case "file":
+			r2 := r.Clone(r.Context())
+			r2.Header.Set("X-CSRF-Token", token)
+			_, err := s.upload(r2, part.FileName(), part)
+			uiRedirect(w, r, back, "File uploaded.", err)
+			return
+		}
+	}
+}

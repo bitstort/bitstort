@@ -1,0 +1,31 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$d := .Data.deployment}}
+<p class="crumb"><a href="/ui/t/{{$t}}/devices/{{$d.controller_id}}">{{$d.controller_id}}</a></p>
+<h1>Deployment {{n $d.id}} <span class="state {{$d.status}}">{{$d.status}}</span></h1>
+<dl>
+  <dt>Device</dt><dd><a href="/ui/t/{{$t}}/devices/{{$d.controller_id}}">{{$d.controller_id}}</a></dd>
+  <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $d.release.id}}">{{$d.release.name}} {{$d.release.version}}</a></dd>
+  <dt>Type</dt><dd>{{$d.type}}</dd>
+  <dt>Created</dt><dd>{{ts $d.created_at}}</dd>
+  <dt>Last change</dt><dd>{{ts $d.updated_at}}</dd>
+</dl>
+{{if and .CanEdit (open $d.status)}}
+<form method="post" action="/ui/t/{{$t}}/do/deployment-cancel">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/ui/t/{{$t}}/deployments/{{n $d.id}}">
+  <input type="hidden" name="action" value="{{n $d.id}}">
+  <button class="danger">Cancel deployment</button>
+</form>
+<p class="hint">If the device has fetched the deployment, it is asked to cancel and may refuse while it installs.</p>
+{{end}}
+<h2>History</h2>
+<table>
+<thead><tr><th>Time</th><th>From</th><th>Reported</th><th>Details</th></tr></thead>
+<tbody>
+{{range $d.history}}<tr>
+  <td>{{ts .at}}</td><td>{{.source}}</td>
+  <td>{{.execution}}{{if and .finished (ne .finished "none")}} · {{.finished}}{{end}}</td>
+  <td>{{range .details}}<div class="log">{{.}}</div>{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}

@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package store is the access to Postgres: connection pool, schema
+// migrations and the tenant-scoped transactions every query runs in.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// ErrNotFound is returned when a looked-up row does not exist.
+var ErrNotFound = errors.New("not found")
+
+type Store struct {
+	Pool *pgxpool.Pool
+}
+
+func Open(ctx context.Context, url string) (*Store, error) {
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to database: %w", err)
+	}
+	return &Store{Pool: pool}, nil
+}
+
+func (s *Store) Close() { s.Pool.Close() }
+
+// Migrate applies the embedded migrations that are not yet recorded.
+func (s *Store) Migrate(ctx context.Context) error {
+	conn, err := s.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	// One server migrates at a time.
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(726011)`); err != nil {
+		return err
+	}
+	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(726011)`)
+
+	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		return err
+	}
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		var done bool
+		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`,
+			name).Scan(&done); err != nil {
+			return err
+		}
+		if done {
+			continue
+		}
+		sql, err := migrations.ReadFile("migrations/" + name)
+		if err != nil {
+			return err
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			tx.Rollback(ctx)
+			return fmt.Errorf("migration %s: %w", name, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, name); err != nil {
+			tx.Rollback(ctx)
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RoleBypassesIsolation reports whether the connected role is exempt from
+// row-level security, in which case tenant isolation rests on the code
+// alone.
+func (s *Store) RoleBypassesIsolation(ctx context.Context) (bool, error) {
+	var bypass bool
+	err := s.Pool.QueryRow(ctx,
+		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass)
+	return bypass, err
+}
+
+// InTenant runs fn in a transaction that sees only the rows of one tenant.
+func (s *Store) InTenant(ctx context.Context, tenantID int64, fn func(tx pgx.Tx) error) error {
+	return s.in(ctx, "app.tenant_id", strconv.FormatInt(tenantID, 10), fn)
+}
+
+// InProvider runs fn in a transaction that sees the rows of all tenants.
+// It is for the provider's own operations only.
+func (s *Store) InProvider(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return s.in(ctx, "app.provider", "on", fn)
+}
+
+func (s *Store) in(ctx context.Context, key, value string, fn func(tx pgx.Tx) error) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true)`, key, value); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Secret returns the named server secret, creating a random one of n bytes
+// on first use. All server instances on one database share it.
+func (s *Store) Secret(ctx context.Context, name string, n int) ([]byte, error) {
+	fresh := make([]byte, n)
+	if _, err := rand.Read(fresh); err != nil {
+		return nil, err
+	}
+	if _, err := s.Pool.Exec(ctx,
+		`INSERT INTO server_secrets (name, value) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		name, fresh); err != nil {
+		return nil, err
+	}
+	var value []byte
+	err := s.Pool.QueryRow(ctx, `SELECT value FROM server_secrets WHERE name = $1`, name).Scan(&value)
+	return value, err
+}
+
+type Tenant struct {
+	ID               int64
+	Name             string
+	DisplayName      string
+	Status           string
+	PollingSeconds   int
+	AuthTargetToken  bool
+	AuthGatewayToken bool
+	GatewayTokenHash []byte
+	MaxDevices       *int
+	MaxStorageBytes  *int64
+	AuthCertificate  bool
+}
+
+const tenantColumns = `id, name, display_name, status, polling_seconds, auth_target_token,
+	auth_gateway_token, gateway_token_hash, max_devices, max_storage_bytes, auth_certificate`
+
+func scanTenant(row pgx.Row) (Tenant, error) {
+	var t Tenant
+	err := row.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &t.PollingSeconds, &t.AuthTargetToken,
+		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+// TenantByName finds a tenant by the name used in URLs, ignoring case.
+func (s *Store) TenantByName(ctx context.Context, name string) (Tenant, error) {
+	return scanTenant(s.Pool.QueryRow(ctx,
+		`SELECT `+tenantColumns+` FROM tenants WHERE lower(name) = lower($1)`, name))
+}
+
+func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+tenantColumns+` FROM tenants ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Tenant
+	for rows.Next() {
+		t, err := scanTenant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Audit records an event. tenantID 0 records an event of the provider and
+// needs a provider transaction.
+func Audit(ctx context.Context, tx pgx.Tx, tenantID int64, actor, event string, detail map[string]any) error {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	body, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	var tenant *int64
+	if tenantID != 0 {
+		tenant = &tenantID
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO audit_log (tenant_id, actor, event, detail) VALUES ($1, $2, $3, $4)`,
+		tenant, actor, event, body)
+	return err
+}
+
+// ActiveStatuses are the states in which an action is still offered to the
+// device.
+const ActiveStatuses = `('pending', 'retrieved', 'running', 'canceling')`
+
+// SetActionStatus moves an action to a new state and adds a line to its
+// history.
+func SetActionStatus(ctx context.Context, tx pgx.Tx, tenantID, actionID int64, status, source string,
+	execution, finished string, cnt, of *int, details []string) error {
+	if _, err := tx.Exec(ctx, `UPDATE actions SET status = $2, updated_at = now() WHERE id = $1`,
+		actionID, status); err != nil {
+		return err
+	}
+	return AddActionStatus(ctx, tx, tenantID, actionID, source, execution, finished, cnt, of, details)
+}
+
+// AddActionStatus adds a line to an action's history.
+func AddActionStatus(ctx context.Context, tx pgx.Tx, tenantID, actionID int64, source string,
+	execution, finished string, cnt, of *int, details []string) error {
+	if details == nil {
+		details = []string{}
+	}
+	body, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO action_status
+		(tenant_id, action_id, source, execution, finished, progress_cnt, progress_of, details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		tenantID, actionID, source, execution, finished, cnt, of, body)
+	return err
+}

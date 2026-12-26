@@ -1,0 +1,23 @@
+{{define "content"}}
+<h1>Tenants</h1>
+{{if .Data.tenants}}
+<table>
+<thead><tr><th>Tenant</th><th>Name</th><th>Status</th><th>Your role</th></tr></thead>
+<tbody>
+{{range .Data.tenants}}<tr>
+  <td><a href="/ui/t/{{.name}}/">{{.name}}</a></td><td>{{.display_name}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span></td><td>{{.role}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No tenant yet.</p>{{end}}
+{{if .Data.provider_admin}}
+<h2>New tenant</h2>
+<form method="post" action="/ui/tenants" class="row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Name in addresses <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}"></label>
+  <label>Display name <input name="display_name"></label>
+  <button>Create tenant</button>
+</form>
+{{end}}
+{{end}}

@@ -1,0 +1,371 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/oauth2"
+
+	"bitstort/internal/store"
+)
+
+// People log in through an OpenID Connect identity provider. The server
+// keeps no passwords. A person is entered beforehand with an e-mail
+// address and a role, in a tenant or for the provider; the first login
+// with that address binds the entry to the identity provider's subject,
+// and from then on only that subject may use it.
+//
+// One identity provider serves all tenants (BITSTORT_OIDC_*). The schema
+// already has login settings per tenant (tenants.login_settings) for a
+// tenant's own identity provider; that is not implemented yet.
+
+const (
+	sessionCookie = "bitstort_session"
+	loginCookie   = "bitstort_login"
+	sessionTTL    = 12 * time.Hour
+)
+
+func (s *Server) registerAuth(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/login", s.authLogin)
+	mux.HandleFunc("GET /auth/callback", s.authCallback)
+	mux.HandleFunc("POST /auth/logout", s.authLogout)
+
+	const t = "/api/v1/tenants/{tenant}"
+	mux.HandleFunc("GET "+t+"/users", s.admin(s.listUsers))
+	mux.HandleFunc("POST "+t+"/users", s.admin(s.createUser))
+	mux.HandleFunc("DELETE "+t+"/users/{email}", s.admin(s.deleteUser))
+}
+
+type oidcClient struct {
+	provider *oidc.Provider
+	verifier *oidc.IDTokenVerifier
+}
+
+// oidc returns the client for the identity provider, reading its
+// configuration on first use. A failure is not kept: the next login tries
+// again.
+func (s *Server) oidc(ctx context.Context) (*oidcClient, error) {
+	if s.Cfg.OIDCIssuer == "" {
+		return nil, errf(http.StatusNotFound, "login is not configured on this server")
+	}
+	s.oidcMu.Lock()
+	defer s.oidcMu.Unlock()
+	if s.oidcClient != nil {
+		return s.oidcClient, nil
+	}
+	provider, err := oidc.NewProvider(context.WithoutCancel(ctx), s.Cfg.OIDCIssuer)
+	if err != nil {
+		return nil, err
+	}
+	s.oidcClient = &oidcClient{provider, provider.Verifier(&oidc.Config{ClientID: s.Cfg.OIDCClientID})}
+	return s.oidcClient, nil
+}
+
+func (s *Server) oauthConfig(c *oidcClient, r *http.Request) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     s.Cfg.OIDCClientID,
+		ClientSecret: s.Cfg.OIDCClientSecret,
+		Endpoint:     c.provider.Endpoint(),
+		RedirectURL:  s.baseURL(r) + "/auth/callback",
+		Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
+	}
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, name, value string, ttl time.Duration) {
+	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: strings.HasPrefix(s.baseURL(r), "https://")}
+	if ttl > 0 {
+		c.MaxAge = int(ttl.Seconds())
+	} else {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
+	c, err := s.oidc(r.Context())
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	state, _ := NewToken()
+	nonce, _ := NewToken()
+	verifier := oauth2.GenerateVerifier()
+	// The three values come back in the callback; they stay in the
+	// browser meanwhile.
+	// A page of the UI to go to afterwards.
+	next := r.URL.Query().Get("next")
+	if !strings.HasPrefix(next, "/ui/") || strings.Contains(next, "//") || strings.ContainsAny(next, "\\#") {
+		next = "/ui/"
+	}
+	s.setCookie(w, r, loginCookie, state+"."+nonce+"."+verifier+"."+
+		base64.RawURLEncoding.EncodeToString([]byte(next)), 10*time.Minute)
+	http.Redirect(w, r, s.oauthConfig(c, r).AuthCodeURL(state, oidc.Nonce(nonce),
+		oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+}
+
+func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
+	fail := func(code int, msg string) {
+		s.setCookie(w, r, loginCookie, "", 0)
+		s.renderMessage(w, r, code, "Login failed", msg)
+	}
+	c, err := s.oidc(r.Context())
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	cookie, err := r.Cookie(loginCookie)
+	if err != nil {
+		fail(http.StatusBadRequest, "The login took too long or cookies are off. Start again.")
+		return
+	}
+	parts := strings.Split(cookie.Value, ".")
+	if len(parts) != 4 || subtle.ConstantTimeCompare([]byte(parts[0]), []byte(r.URL.Query().Get("state"))) != 1 {
+		fail(http.StatusBadRequest, "The answer of the identity provider does not belong to this login. Start again.")
+		return
+	}
+	if e := r.URL.Query().Get("error"); e != "" {
+		fail(http.StatusForbidden, "The identity provider refused the login.")
+		return
+	}
+	token, err := s.oauthConfig(c, r).Exchange(r.Context(), r.URL.Query().Get("code"),
+		oauth2.VerifierOption(parts[2]))
+	if err != nil {
+		s.Log.Warn("login: code exchange failed", "err", err)
+		fail(http.StatusBadGateway, "The identity provider did not confirm the login.")
+		return
+	}
+	raw, _ := token.Extra("id_token").(string)
+	idToken, err := c.verifier.Verify(r.Context(), raw)
+	if err != nil || idToken.Nonce != parts[1] {
+		s.Log.Warn("login: id token refused", "err", err)
+		fail(http.StatusBadGateway, "The identity provider's answer could not be verified.")
+		return
+	}
+	var claims struct {
+		Email         string `json:"email"`
+		EmailVerified *bool  `json:"email_verified"`
+		Name          string `json:"name"`
+	}
+	if err := idToken.Claims(&claims); err != nil || claims.Email == "" {
+		fail(http.StatusForbidden, "The identity provider gave no e-mail address.")
+		return
+	}
+	if !s.Cfg.OIDCAllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+		fail(http.StatusForbidden, "The e-mail address is not verified at the identity provider.")
+		return
+	}
+	email := strings.ToLower(claims.Email)
+	subject := idToken.Issuer + "|" + idToken.Subject
+
+	// Bind the entries waiting for this address, then see what the person
+	// has. An entry bound to another subject stays out of reach.
+	ctx := r.Context()
+	var memberships int
+	sid, _ := NewToken()
+	csrf, _ := NewToken()
+	err = pgx.BeginFunc(ctx, s.Store.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE users SET subject = $2 WHERE email = $1 AND subject IS NULL`,
+			email, subject); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE users SET last_login = now(),
+			name = CASE WHEN $3 = '' THEN name ELSE $3 END WHERE email = $1 AND subject = $2`,
+			email, subject, claims.Name)
+		if err != nil {
+			return err
+		}
+		if memberships = int(tag.RowsAffected()); memberships == 0 {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO sessions (id_hash, email, subject, name, csrf, expires_at)
+			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`,
+			HashToken(sid), email, subject, claims.Name, csrf, sessionTTL.Seconds())
+		return err
+	})
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if memberships == 0 {
+		s.Log.Info("login refused: no access", "email", email)
+		fail(http.StatusForbidden, "You are logged in as "+email+", but have no access here. Ask an admin to add you.")
+		return
+	}
+	s.setCookie(w, r, loginCookie, "", 0)
+	s.setCookie(w, r, sessionCookie, sid, sessionTTL)
+	next, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil || !strings.HasPrefix(string(next), "/ui/") {
+		next = []byte("/ui/")
+	}
+	http.Redirect(w, r, string(next), http.StatusFound)
+}
+
+func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.sessionCaller(r); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		if _, err := s.Store.Pool.Exec(r.Context(), `DELETE FROM sessions WHERE id_hash = $1`,
+			HashToken(cookie.Value)); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+	}
+	s.setCookie(w, r, sessionCookie, "", 0)
+	http.Redirect(w, r, "/ui/", http.StatusSeeOther)
+}
+
+type session struct {
+	Email, Subject, Name, CSRF string
+}
+
+func (s *Server) session(r *http.Request) (session, error) {
+	var sess session
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil || cookie.Value == "" {
+		return sess, errf(http.StatusUnauthorized, "not authorized")
+	}
+	err = s.Store.Pool.QueryRow(r.Context(), `SELECT email, subject, name, csrf FROM sessions
+		WHERE id_hash = $1 AND expires_at > now()`, HashToken(cookie.Value)).
+		Scan(&sess.Email, &sess.Subject, &sess.Name, &sess.CSRF)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sess, errf(http.StatusUnauthorized, "not authorized")
+	}
+	return sess, err
+}
+
+// sessionCaller is the person logged in with the request's session cookie.
+// A request that changes something must also carry the session's CSRF
+// token, in the header X-CSRF-Token or in the form field csrf: a cookie
+// alone is sent by the browser on requests the person did not make.
+func (s *Server) sessionCaller(r *http.Request) (caller, error) {
+	c := caller{Person: true}
+	sess, err := s.session(r)
+	if err != nil {
+		return c, err
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		token := r.Header.Get("X-CSRF-Token")
+		if token == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			token = r.PostFormValue("csrf")
+		}
+		if subtle.ConstantTimeCompare([]byte(token), []byte(sess.CSRF)) != 1 {
+			return c, errf(http.StatusForbidden, "missing or wrong CSRF token")
+		}
+	}
+	c.Name = sess.Email
+	c.memberships = map[int64]string{}
+	rows, err := s.Store.Pool.Query(r.Context(), `SELECT coalesce(tenant_id, 0), role FROM users
+		WHERE email = $1 AND subject = $2`, sess.Email, sess.Subject)
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tenantID int64
+		var role string
+		if err := rows.Scan(&tenantID, &role); err != nil {
+			return c, err
+		}
+		c.memberships[tenantID] = role
+	}
+	if err := rows.Err(); err != nil {
+		return c, err
+	}
+	if len(c.memberships) == 0 {
+		return c, errf(http.StatusUnauthorized, "not authorized")
+	}
+	return c, nil
+}
+
+// People of a tenant.
+
+func (s *Server) listUsers(m *mgmtCtx) (int, any, error) {
+	rows, err := m.tx.Query(m.ctx(), `SELECT email, name, role, subject IS NOT NULL, created_at, last_login
+		FROM users WHERE tenant_id = $1 ORDER BY email`, m.tenant.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var email, name, role string
+		var bound bool
+		var created time.Time
+		var lastLogin *time.Time
+		if err := rows.Scan(&email, &name, &role, &bound, &created, &lastLogin); err != nil {
+			return 0, nil, err
+		}
+		out = append(out, map[string]any{"email": email, "name": name, "role": role,
+			"has_logged_in": bound, "created_at": created, "last_login": lastLogin})
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+// createUser gives the person with this e-mail address a role in the
+// tenant, or changes the role.
+func (s *Server) createUser(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		Email string `json:"email"`
+		Role  string `json:"role"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	if roleRank[in.Role] == 0 {
+		return 0, nil, errf(http.StatusBadRequest, "role must be admin, operator or viewer")
+	}
+	_, err := m.tx.Exec(m.ctx(), `INSERT INTO users (tenant_id, email, role) VALUES ($1, $2, $3)
+		ON CONFLICT (tenant_id, email) DO UPDATE SET role = EXCLUDED.role`, m.tenant.ID, in.Email, in.Role)
+	if isCheckViolation(err) {
+		return 0, nil, errf(http.StatusBadRequest, "not an e-mail address")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("user.set", map[string]any{"email": in.Email, "role": in.Role}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, map[string]any{"email": in.Email, "role": in.Role}, nil
+}
+
+func (s *Server) deleteUser(m *mgmtCtx) (int, any, error) {
+	email := strings.ToLower(m.r.PathValue("email"))
+	tag, err := m.tx.Exec(m.ctx(), `DELETE FROM users WHERE tenant_id = $1 AND email = $2`, m.tenant.ID, email)
+	if err != nil {
+		return 0, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, nil, store.ErrNotFound
+	}
+	return http.StatusNoContent, nil, m.audit("user.removed", map[string]any{"email": email})
+}
+
+// RunHousekeeping removes what has expired, until ctx ends.
+func (s *Server) RunHousekeeping(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		if _, err := s.Store.Pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil && ctx.Err() == nil {
+			s.Log.Error("housekeeping", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

@@ -1,0 +1,45 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$r := .Data.rollout}}{{$back := printf "/ui/t/%s/rollouts/%s" .Tenant (n $r.id)}}{{$csrf := .CSRF}}
+<p class="crumb"><a href="/ui/t/{{$t}}/rollouts">Rollouts</a></p>
+<h1>{{$r.name}} <span class="state {{$r.status}}">{{$r.status}}</span></h1>
+{{if $r.note}}<p class="banner{{if eq $r.status "paused"}} err{{end}}">{{$r.note}}</p>{{end}}
+<dl>
+  <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $r.release.id}}">{{$r.release.name}} {{$r.release.version}}</a> ({{$r.type}})</dd>
+  <dt>Devices</dt><dd>{{n $r.devices}}: {{n $r.installed}} installed, {{n $r.failed}} failed, {{n $r.canceled}} cancelled, {{n $r.open}} open</dd>
+  <dt>Filter</dt><dd>{{if $r.filter.tags}}tags {{join $r.filter.tags}}{{else if $r.filter.controller_ids}}devices {{join $r.filter.controller_ids}}{{else}}all devices{{end}}</dd>
+  <dt>Thresholds</dt><dd>group done at {{n $r.success_percent}} % installed; pause above {{n $r.error_percent}} % failed</dd>
+  <dt>Start</dt><dd>{{if $r.start_at}}{{ts $r.start_at}}{{else}}by hand{{end}}</dd>
+  <dt>Created</dt><dd>{{ts $r.created_at}} by {{$r.created_by}}</dd>
+</dl>
+<h2>Groups</h2>
+<table>
+<thead><tr><th>Group</th><th>Up to</th><th>State</th><th class="num">Devices</th><th>Installed</th><th class="num">Failed</th><th class="num">Open</th><th>Started</th></tr></thead>
+<tbody>
+{{range $r.groups}}<tr>
+  <td>{{n .position}}</td><td>{{n .percent}} %</td><td><span class="state {{.status}}">{{.status}}</span></td>
+  <td class="num">{{n .devices}}</td>
+  <td><progress max="{{n .devices}}" value="{{n .installed}}">{{n .installed}}</progress> {{n .installed}}</td>
+  <td class="num{{if .failed}} bad{{end}}">{{n .failed}}</td><td class="num">{{n .open}}</td><td>{{ts .started_at}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{if .CanEdit}}
+<h2>Actions</h2>
+<div class="row">
+{{if or (eq $r.status "ready") (eq $r.status "scheduled")}}
+<form method="post" action="/ui/t/{{$t}}/do/rollout-start" class="row">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
+  <label>Start time in UTC (empty: now) <input type="datetime-local" name="start_at"></label>
+  <button>Start</button>
+</form>
+{{end}}
+{{range $op := ops $r.status}}
+<form method="post" action="/ui/t/{{$t}}/do/rollout-{{$op}}">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
+  <button class="{{if eq $op "resume"}}{{else if eq $op "pause"}}secondary{{else}}danger{{end}}">{{opname $op}}</button>
+</form>
+{{end}}
+</div>
+<p class="hint">Stop ends the rollout and cancels its open deployments. Roll back also deploys, to each device that installed this release, the release it ran before.</p>
+{{end}}
+{{end}}

@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The server and its database. Copy env.example to .env and set the
+# passwords and the public address first:
+#   docker compose --env-file .env up -d
+#   docker compose exec bitstortd bitstortd token -name admin
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      BITSTORT_DB_PASSWORD: ${BITSTORT_DB_PASSWORD:?set BITSTORT_DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./initdb.sh:/docker-entrypoint-initdb.d/10-bitstort.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "bitstort", "-d", "bitstort"]
+      interval: 5s
+      retries: 20
+  bitstortd:
+    build: ..
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BITSTORT_DATABASE_URL: postgres://bitstort:${BITSTORT_DB_PASSWORD}@db/bitstort
+      BITSTORT_PUBLIC_URL: ${BITSTORT_PUBLIC_URL:?set BITSTORT_PUBLIC_URL}
+      BITSTORT_TRUST_PROXY: ${BITSTORT_TRUST_PROXY:-false}
+      BITSTORT_OIDC_ISSUER: ${BITSTORT_OIDC_ISSUER:-}
+      BITSTORT_OIDC_CLIENT_ID: ${BITSTORT_OIDC_CLIENT_ID:-}
+      BITSTORT_OIDC_CLIENT_SECRET: ${BITSTORT_OIDC_CLIENT_SECRET:-}
+    volumes:
+      - artifacts:/data
+    ports:
+      - "8080:8080"
+volumes:
+  db:
+  artifacts:

@@ -1,0 +1,273 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Acceptance test: an unmodified SWUpdate, built with the suricatta hawkBit
+# backend, updates itself from this server.
+#
+#   SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
+#
+# SWUpdate needs CONFIG_SURICATTA_HAWKBIT, CONFIG_RAW and CONFIG_BOOTLOADER_NONE,
+# and no CONFIG_SIGNED_IMAGES or CONFIG_HW_COMPATIBILITY. With SWUPDATE_TLS=1
+# the test also runs over HTTPS with a device certificate; that needs
+# CONFIG_SURICATTA_SSL and openssl. The database is
+# migrated and gets one new tenant per run. Needs curl, jq and cpio.
+
+set -eu
+
+: "${SWUPDATE:?set SWUPDATE to the swupdate binary}"
+: "${BITSTORT_DATABASE_URL:?set BITSTORT_DATABASE_URL}"
+PORT="${BITSTORT_TEST_PORT:-18080}"
+URL="http://127.0.0.1:$PORT"
+TENANT="acc$$"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+SERVER_PID=""
+SWUPDATE_PID=""
+
+stop_swupdate() {
+	if [ -n "$SWUPDATE_PID" ]; then
+		kill "$SWUPDATE_PID" 2>/dev/null || true
+		wait "$SWUPDATE_PID" 2>/dev/null || true
+		SWUPDATE_PID=""
+	fi
+}
+
+cleanup() {
+	status=$?
+	stop_swupdate
+	if [ -n "$SERVER_PID" ]; then
+		kill "$SERVER_PID" 2>/dev/null || true
+		wait "$SERVER_PID" 2>/dev/null || true
+	fi
+	if [ "$status" -ne 0 ]; then
+		echo "--- FAILED; last lines of the logs ---" >&2
+		tail -n 25 "$WORK"/*.log >&2 || true
+	fi
+	rm -rf "$WORK"
+	exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+step() { echo "== $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# api METHOD PATH [JSON]: a management call; prints the answer.
+api() {
+	method="$1"; path="$2"; body="${3:-}"
+	if [ -n "$body" ]; then
+		curl -sS --fail-with-body -X "$method" -H "Authorization: Bearer $TOKEN" \
+			-H 'Content-Type: application/json' --data "$body" "$URL/api/v1$path"
+	else
+		curl -sS --fail-with-body -X "$method" -H "Authorization: Bearer $TOKEN" "$URL/api/v1$path"
+	fi
+}
+
+# wait_for SECONDS DESCRIPTION COMMAND...: until the command succeeds.
+wait_for() {
+	n=$(($1 * 5)); what="$2"; shift 2
+	while ! "$@" >/dev/null 2>&1; do
+		n=$((n - 1))
+		[ "$n" -gt 0 ] || fail "timed out waiting for $what"
+		sleep 0.2
+	done
+}
+
+deployment_is() {
+	[ "$(api GET "/tenants/$TENANT/deployments/$1" | jq -r .status)" = "$2" ]
+}
+
+# make_swu VERSION: a .swu that writes hello.txt, with VERSION in it.
+make_swu() {
+	dir="$WORK/swu-$1"
+	mkdir -p "$dir"
+	echo "installed by release $1" >"$dir/hello.txt"
+	cat >"$dir/sw-description" <<EOF
+software =
+{
+	version = "$1";
+	files: (
+		{
+			filename = "hello.txt";
+			path = "$WORK/target/hello.txt";
+		}
+	);
+}
+EOF
+	(cd "$dir" && printf 'sw-description\nhello.txt\n' | cpio -o -H crc --quiet >"$WORK/image-$1.swu")
+}
+
+# start_swupdate [EXTRA SURICATTA OPTIONS]
+start_swupdate() {
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
+		"-t $TENANT -u $URL -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
+		>>"$WORK/swupdate.log" 2>&1 &
+	SWUPDATE_PID=$!
+}
+
+mkdir -p "$WORK/tmp" "$WORK/target" "$WORK/data"
+
+step "build and start the server"
+(cd "$ROOT" && go build -o "$WORK/bitstortd" ./cmd/bitstortd && go build -o "$WORK/bitstort" ./cmd/bitstort)
+export BITSTORT_DATA_DIR="$WORK/data" BITSTORT_LISTEN="127.0.0.1:$PORT"
+TOKEN="$("$WORK/bitstortd" token -name "acceptance-$$" 2>>"$WORK/bitstortd.log")"
+"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
+SERVER_PID=$!
+wait_for 10 "the server" curl -sf "$URL/healthz"
+
+step "tenant $TENANT, device, release 1.0.0"
+api POST /tenants "{\"name\":\"$TENANT\"}" >/dev/null
+api PATCH "/tenants/$TENANT" '{"polling_seconds":10}' >/dev/null
+DEVICE_TOKEN="$(api POST "/tenants/$TENANT/devices" '{"controller_id":"dev1"}' | jq -r .target_token)"
+make_swu 1.0.0
+RELEASE="$(api POST "/tenants/$TENANT/releases" '{"name":"image","version":"1.0.0"}' | jq -r .id)"
+curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $TOKEN" --data-binary "@$WORK/image-1.0.0.swu" \
+	"$URL/api/v1/tenants/$TENANT/releases/$RELEASE/artifacts/image-1.0.0.swu" >/dev/null
+ACTION="$(api POST "/tenants/$TENANT/deployments" "{\"controller_id\":\"dev1\",\"release_id\":$RELEASE}" | jq -r .id)"
+
+step "SWUpdate polls, downloads and installs deployment $ACTION"
+start_swupdate
+wait_for 60 "the installed file" grep -q "release 1.0.0" "$WORK/target/hello.txt"
+wait_for 20 "progress feedback" deployment_is "$ACTION" running
+api GET "/tenants/$TENANT/deployments/$ACTION" |
+	jq -e '[.history[] | select(.source == "device")] | length > 0' >/dev/null ||
+	fail "no feedback from the device in the history"
+api GET "/tenants/$TENANT/devices/dev1" | jq -e '.attributes.board == "acceptance"' >/dev/null ||
+	fail "device attributes did not arrive"
+stop_swupdate
+
+step "after the restart SWUpdate confirms the update"
+start_swupdate "-c 2"
+wait_for 30 "the deployment to finish" deployment_is "$ACTION" finished
+api GET "/tenants/$TENANT/devices/dev1" | jq -e '.installed.version == "1.0.0"' >/dev/null ||
+	fail "the device does not show release 1.0.0 as installed"
+stop_swupdate
+
+step "a failing update is reported as an error"
+# The destination directory does not exist, so the installation fails.
+mkdir -p "$WORK/swu-bad"
+echo "must not be installed" >"$WORK/swu-bad/hello.txt"
+cat >"$WORK/swu-bad/sw-description" <<EOF
+software =
+{
+	version = "1.0.1";
+	files: (
+		{
+			filename = "hello.txt";
+			path = "$WORK/no-such-directory/hello.txt";
+		}
+	);
+}
+EOF
+(cd "$WORK/swu-bad" && printf 'sw-description\nhello.txt\n' | cpio -o -H crc --quiet >"$WORK/image-bad.swu")
+RELEASE="$(api POST "/tenants/$TENANT/releases" '{"name":"image","version":"1.0.1"}' | jq -r .id)"
+curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $TOKEN" --data-binary "@$WORK/image-bad.swu" \
+	"$URL/api/v1/tenants/$TENANT/releases/$RELEASE/artifacts/image-bad.swu" >/dev/null
+ACTION="$(api POST "/tenants/$TENANT/deployments" "{\"controller_id\":\"dev1\",\"release_id\":$RELEASE}" | jq -r .id)"
+start_swupdate
+wait_for 60 "the failed deployment" deployment_is "$ACTION" error
+grep -q "release 1.0.0" "$WORK/target/hello.txt" || fail "the failed update changed the installed file"
+stop_swupdate
+
+step "a cancelled deployment is acknowledged by SWUpdate"
+make_swu 2.0.0
+RELEASE="$(api POST "/tenants/$TENANT/releases" '{"name":"image","version":"2.0.0"}' | jq -r .id)"
+curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $TOKEN" --data-binary "@$WORK/image-2.0.0.swu" \
+	"$URL/api/v1/tenants/$TENANT/releases/$RELEASE/artifacts/image-2.0.0.swu" >/dev/null
+ACTION="$(api POST "/tenants/$TENANT/deployments" "{\"controller_id\":\"dev1\",\"release_id\":$RELEASE}" | jq -r .id)"
+# Fetch the deployment as the device would, so that the cancel has to go
+# through the device.
+curl -sS --fail-with-body -H "Authorization: TargetToken $DEVICE_TOKEN" \
+	"$URL/$TENANT/controller/v1/dev1/deploymentBase/$ACTION" >/dev/null
+api POST "/tenants/$TENANT/deployments/$ACTION/cancel" >/dev/null
+deployment_is "$ACTION" canceling || fail "deployment is not waiting for the device to cancel"
+start_swupdate
+wait_for 30 "the cancel to be acknowledged" deployment_is "$ACTION" canceled
+grep -q "release 1.0.0" "$WORK/target/hello.txt" || fail "the cancelled release was installed"
+stop_swupdate
+
+step "a rollout, made with the command-line client, reaches the device"
+export BITSTORT_URL="$URL" BITSTORT_TOKEN="$TOKEN" BITSTORT_TENANT="$TENANT"
+"$WORK/bitstort" device tag dev1 field >/dev/null
+make_swu 3.0.0
+RELEASE="$("$WORK/bitstort" release create image 3.0.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-3.0.0.swu" >/dev/null
+ROLLOUT="$("$WORK/bitstort" rollout create -tags field -steps 100 "to the field" "$RELEASE" | jq -r .id)"
+"$WORK/bitstort" rollout start "$ROLLOUT" >/dev/null
+rollout_is() { [ "$("$WORK/bitstort" rollout show "$ROLLOUT" | jq -r .status)" = "$1" ]; }
+start_swupdate
+wait_for 60 "release 3.0.0 on the device" grep -q "release 3.0.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the rollout to finish" rollout_is finished
+"$WORK/bitstort" metrics | jq -e '.installed[0].release.version == "3.0.0" and .devices.online == 1' >/dev/null ||
+	fail "the figures do not show release 3.0.0 on one online device"
+stop_swupdate
+
+if [ -n "${SWUPDATE_TLS:-}" ]; then
+	step "HTTPS with a device certificate (SWUpdate built with CONFIG_SURICATTA_SSL)"
+	kill "$SERVER_PID" && wait "$SERVER_PID" 2>/dev/null || true
+	(
+		cd "$WORK" && mkdir pki && cd pki
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Server CA" \
+			-keyout server-ca.key -out server-ca.crt 2>/dev/null
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=127.0.0.1" \
+			-keyout server.key -out server.csr 2>/dev/null
+		printf 'subjectAltName=IP:127.0.0.1\n' >san.cnf
+		openssl x509 -req -in server.csr -CA server-ca.crt -CAkey server-ca.key -CAcreateserial -days 2 \
+			-extfile san.cnf -out server.crt 2>/dev/null
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Device CA" \
+			-keyout device-ca.key -out device-ca.crt 2>/dev/null
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=certdev" \
+			-keyout device.key -out device.csr 2>/dev/null
+		openssl x509 -req -in device.csr -CA device-ca.crt -CAkey device-ca.key -CAcreateserial -days 2 \
+			-out device.crt 2>/dev/null
+	)
+	URL="https://127.0.0.1:$PORT"
+	BITSTORT_TLS_CERT="$WORK/pki/server.crt" BITSTORT_TLS_KEY="$WORK/pki/server.key" \
+		"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
+	SERVER_PID=$!
+	wait_for 10 "the server on HTTPS" curl -sf --cacert "$WORK/pki/server-ca.crt" "$URL/healthz"
+	export BITSTORT_URL="$URL" SSL_CERT_FILE="$WORK/pki/server-ca.crt"
+	"$WORK/bitstort" settings auth_certificate=true >/dev/null
+	"$WORK/bitstort" ca add "$WORK/pki/device-ca.crt" >/dev/null
+	make_swu 4.0.0
+	RELEASE="$("$WORK/bitstort" release create image 4.0.0 | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.0.0.swu" >/dev/null
+	cat >"$WORK/swupdate.cfg" <<EOF
+globals :
+{
+	verbose = true;
+};
+suricatta :
+{
+	tenant = "$TENANT";
+	id = "certdev";
+	url = "$URL";
+	polldelay = 1;
+	cafile = "$WORK/pki/server-ca.crt";
+	sslkey = "$WORK/pki/device.key";
+	sslcert = "$WORK/pki/device.crt";
+};
+EOF
+	# The first poll registers the device by its certificate.
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -f "$WORK/swupdate.cfg" -u "" >>"$WORK/swupdate.log" 2>&1 &
+	SWUPDATE_PID=$!
+	wait_for 30 "the device to register by its certificate" "$WORK/bitstort" device show certdev
+	ACTION="$("$WORK/bitstort" deploy certdev "$RELEASE" | jq -r .id)"
+	deployment_tls_is() { [ "$("$WORK/bitstort" deployment show "$ACTION" | jq -r .status)" = "$1" ]; }
+	wait_for 90 "release 4.0.0 on the device" grep -q "release 4.0.0" "$WORK/target/hello.txt"
+	wait_for 20 "progress feedback over HTTPS" deployment_tls_is running
+	stop_swupdate
+	"$WORK/bitstort" device disable certdev >/dev/null
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -f "$WORK/swupdate.cfg" -u "-c 2" >>"$WORK/swupdate.log" 2>&1 &
+	SWUPDATE_PID=$!
+	sleep 3
+	deployment_tls_is running || fail "a disabled device closed its deployment"
+	"$WORK/bitstort" device enable certdev >/dev/null
+	wait_for 40 "the deployment to finish over HTTPS" deployment_tls_is finished
+	stop_swupdate
+fi
+
+echo "PASS"

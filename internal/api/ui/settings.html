@@ -1,0 +1,57 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$s := .Data.tenant}}{{$back := printf "/ui/t/%s/settings" .Tenant}}{{$csrf := .CSRF}}
+<h1>Settings</h1>
+<h2>Devices</h2>
+<form method="post" action="/ui/t/{{$t}}/do/tenant-edit" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <label>Display name <input name="display_name" value="{{$s.display_name}}"></label>
+  <label>Polling interval in seconds <input name="polling_seconds" type="number" min="10" max="86399" value="{{n $s.polling_seconds}}" required></label>
+  <label class="check"><input type="checkbox" name="auth_target_token"{{if $s.auth_target_token}} checked{{end}}> Accept the target token of each device</label>
+  <label class="check"><input type="checkbox" name="auth_gateway_token"{{if $s.auth_gateway_token}} checked{{end}}> Accept the gateway token; unknown devices register by their first poll</label>
+  <label class="check"><input type="checkbox" name="auth_certificate"{{if $s.auth_certificate}} checked{{end}}> Accept device certificates of the authorities below; unknown devices register by their first poll</label>
+  <button>Save</button>
+</form>
+<form method="post" action="/ui/t/{{$t}}/do/gateway-token">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <button class="secondary">{{if $s.gateway_token_set}}Replace the gateway token{{else}}Create a gateway token{{end}}</button>
+</form>
+
+<h2>Certificate authorities for device certificates</h2>
+{{if .Data.cas}}
+<table>
+<thead><tr><th>Name</th><th>Subject</th><th>Valid until</th><th></th></tr></thead>
+<tbody>{{range .Data.cas}}<tr><td>{{.name}}</td><td>{{.subject}}</td><td>{{ts .not_after}}</td>
+<td><form method="post" action="/ui/t/{{$t}}/do/ca-delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="ca" value="{{n .id}}"><button class="link danger">Remove</button></form></td></tr>{{end}}</tbody>
+</table>
+{{else}}<p class="muted">None. Device certificates are refused.</p>{{end}}
+<form method="post" action="/ui/t/{{$t}}/do/ca-create" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <label>Certificate of the authority, PEM <textarea name="pem" rows="6" required placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+  <button>Trust this authority</button>
+</form>
+<p class="hint">The server only checks certificates; it does not issue them. The common name of a device certificate is the device id.</p>
+
+<h2>People</h2>
+{{if .Data.users}}
+<table>
+<thead><tr><th>E-mail</th><th>Role</th><th>Last login</th><th></th></tr></thead>
+<tbody>{{range .Data.users}}<tr><td>{{.email}}</td><td>{{.role}}</td><td>{{ts .last_login}}</td>
+<td><form method="post" action="/ui/t/{{$t}}/do/user-delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="email" value="{{.email}}"><button class="link danger">Remove</button></form></td></tr>{{end}}</tbody>
+</table>
+{{else}}<p class="muted">Nobody yet.</p>{{end}}
+<form method="post" action="/ui/t/{{$t}}/do/user-set" class="row">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <label>E-mail address <input name="email" type="email" required></label>
+  <label>Role <select name="role"><option>viewer</option><option>operator</option><option>admin</option></select></label>
+  <button>Add or change</button>
+</form>
+<p class="hint">Viewers read. Operators also work with devices, releases, deployments and rollouts. Admins also change these settings. A person logs in at the identity provider with this address.</p>
+
+<h2>API tokens</h2>
+<form method="post" action="/ui/t/{{$t}}/do/token-create" class="row">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <label>Name <input name="name" required maxlength="64"></label>
+  <label>Role <select name="role"><option>viewer</option><option>operator</option><option>admin</option></select></label>
+  <button>Create token</button>
+</form>
+{{end}}

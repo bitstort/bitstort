@@ -1,0 +1,28 @@
+{{define "content"}}
+{{$t := .Tenant}}
+<h1>Devices</h1>
+{{if .Data.devices}}
+<table>
+<thead><tr><th>Device</th><th>Name</th><th>Installed</th><th>Tags</th><th>Last poll</th></tr></thead>
+<tbody>
+{{range .Data.devices}}<tr>
+  <td><a href="/ui/t/{{$t}}/devices/{{.controller_id}}">{{.controller_id}}</a>{{if .disabled}} <span class="state error">disabled</span>{{end}}</td>
+  <td>{{.name}}</td>
+  <td>{{if .installed}}{{.installed.name}} {{.installed.version}}{{else}}<span class="muted">unknown</span>{{end}}</td>
+  <td>{{range .tags}}<span class="tag">{{.}}</span> {{end}}</td>
+  <td>{{ts .last_poll}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No device yet.</p>{{end}}
+{{if .CanEdit}}
+<h2>New device</h2>
+<form method="post" action="/ui/t/{{$t}}/do/device-create" class="row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Device id <input name="controller_id" required pattern="[A-Za-z0-9_.:@\-]{1,128}"></label>
+  <label>Name <input name="name"></label>
+  <button>Create device</button>
+</form>
+<p class="hint">The device id is what SWUpdate is started with (<code>-i</code>). Creating the device shows its target token once.</p>
+{{end}}
+{{end}}

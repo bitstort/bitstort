@@ -1,0 +1,317 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package api
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"math/big"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeIDP is a minimal OpenID Connect identity provider: whoever asks is
+// logged in as the person set in its fields.
+type fakeIDP struct {
+	srv      *httptest.Server
+	key      *rsa.PrivateKey
+	nonce    string
+	email    string
+	subject  string
+	verified bool
+}
+
+func newFakeIDP(t *testing.T) *fakeIDP {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp := &fakeIDP{key: key, verified: true}
+	b64 := base64.RawURLEncoding.EncodeToString
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"issuer": idp.srv.URL,
+			"authorization_endpoint": idp.srv.URL + "/authorize", "token_endpoint": idp.srv.URL + "/token",
+			"jwks_uri": idp.srv.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{"kty": "RSA", "alg": "RS256",
+			"use": "sig", "kid": "k1", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes())}}})
+	})
+	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		idp.nonce = q.Get("nonce")
+		if q.Get("code_challenge") == "" {
+			http.Error(w, "no PKCE challenge", http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, q.Get("redirect_uri")+"?code=c0de&state="+url.QueryEscape(q.Get("state")), http.StatusFound)
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		header := b64([]byte(`{"alg":"RS256","kid":"k1"}`))
+		claims, _ := json.Marshal(map[string]any{"iss": idp.srv.URL, "aud": "bitstort", "sub": idp.subject,
+			"email": idp.email, "email_verified": idp.verified, "name": "Test Person", "nonce": idp.nonce,
+			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+		signed := header + "." + b64(claims)
+		sum := sha256.Sum256([]byte(signed))
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "x", "token_type": "Bearer",
+			"id_token": signed + "." + b64(sig)})
+	})
+	idp.srv = httptest.NewServer(mux)
+	t.Cleanup(idp.srv.Close)
+	return idp
+}
+
+// browser is a person's browser: it keeps cookies and follows redirects.
+type browser struct {
+	t      *testing.T
+	e      *env
+	client *http.Client
+}
+
+func (e *env) browser() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{t: e.t, e: e, client: &http.Client{Jar: jar}}
+}
+
+func (b *browser) send(req *http.Request) (int, string) {
+	b.t.Helper()
+	res, err := b.client.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(body)
+}
+
+func (b *browser) get(path string) (int, string) {
+	b.t.Helper()
+	req, _ := http.NewRequest("GET", b.e.srv.URL+path, nil)
+	return b.send(req)
+}
+
+var csrfRE = regexp.MustCompile(`name="csrf" value="([0-9a-f]+)"`)
+
+// csrf reads the CSRF token from a page of the UI.
+func (b *browser) csrf(path string) string {
+	b.t.Helper()
+	_, body := b.get(path)
+	m := csrfRE.FindStringSubmatch(body)
+	if m == nil {
+		b.t.Fatalf("no CSRF token in %s", path)
+	}
+	return m[1]
+}
+
+func (b *browser) post(path string, form url.Values) (int, string) {
+	b.t.Helper()
+	req, _ := http.NewRequest("POST", b.e.srv.URL+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return b.send(req)
+}
+
+func (b *browser) mustGet(path, want string) string {
+	b.t.Helper()
+	code, body := b.get(path)
+	if code != 200 || !strings.Contains(body, want) {
+		b.t.Fatalf("GET %s: status %d, %q not in the page:\n%s", path, code, want, body)
+	}
+	return body
+}
+
+func TestLoginAndUI(t *testing.T) {
+	idp := newFakeIDP(t)
+	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
+	api := e.tenant("acme")
+	e.tenant("other")
+	idp.email, idp.subject = "Ada@Example.com", "sub-ada"
+
+	// A person nobody entered is logged in at the identity provider but
+	// has no access.
+	b := e.browser()
+	if code, body := b.get("/ui/"); code != 403 || !strings.Contains(body, "no access") {
+		t.Fatalf("unknown person: %d\n%s", code, body)
+	}
+	// Entered as operator in acme: the login leads into the tenant.
+	e.want(201, "POST", "/api/v1/tenants/acme/users", api, map[string]any{"email": "ada@example.com", "role": "operator"})
+	e.want(400, "POST", "/api/v1/tenants/acme/users", api, map[string]any{"email": "nonsense", "role": "viewer"})
+	b = e.browser()
+	b.mustGet("/ui/", "Overview")
+	b.mustGet("/ui/t/acme/devices", "No device yet")
+	if code, _ := b.get("/ui/t/other/"); code != 404 {
+		t.Fatalf("another tenant's page: %d", code)
+	}
+	if code, body := b.get("/ui/t/acme/settings"); code != 403 || !strings.Contains(body, "admin") {
+		t.Fatalf("settings as operator: %d", code)
+	}
+
+	// Forms need the CSRF token of the session.
+	if _, body := b.post("/ui/t/acme/do/device-create", url.Values{"controller_id": {"dev1"}}); !strings.Contains(body, "CSRF token") {
+		t.Fatalf("form without CSRF token:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/devices", "No device yet") // and nothing was created
+	csrf := b.csrf("/ui/t/acme/devices")
+	code, body := b.post("/ui/t/acme/do/device-create", url.Values{"csrf": {csrf}, "controller_id": {"dev1"}, "name": {"Lab unit"}})
+	token := regexp.MustCompile(`<pre class="secret">([0-9a-f]{64})</pre>`).FindStringSubmatch(body)
+	if code != 200 || token == nil {
+		t.Fatalf("create device: %d\n%s", code, body)
+	}
+	e.want(200, "GET", "/acme/controller/v1/dev1", "TargetToken "+token[1], nil) // the shown token works
+	b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {"Lab unit"}, "tags": {"lab, eu"},
+		"back": {"/ui/t/acme/devices/dev1"}})
+	b.mustGet("/ui/t/acme/devices/dev1", `<span class="tag">eu</span>`)
+	// A value that tries to be markup stays text.
+	b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {`<script>alert(1)</script>`}, "tags": {"lab"}})
+	if page := b.mustGet("/ui/t/acme/devices/dev1", "&lt;script&gt;"); strings.Contains(page, "<script>") {
+		t.Fatal("a device name reached the page as markup")
+	}
+
+	// A release with an uploaded file, a deployment, a rollout.
+	_, body = b.post("/ui/t/acme/do/release-create", url.Values{"csrf": {csrf}, "name": {"image"}, "version": {"1.0"}})
+	if !strings.Contains(body, "image 1.0") || !strings.Contains(body, "Upload a file") {
+		t.Fatalf("release page after create:\n%s", body)
+	}
+	var upload bytes.Buffer
+	mw := multipart.NewWriter(&upload)
+	mw.WriteField("csrf", csrf)
+	fw, _ := mw.CreateFormFile("file", "image.swu")
+	fw.Write(randomBytes(t, 70<<10))
+	mw.Close()
+	req, _ := http.NewRequest("POST", e.srv.URL+"/ui/t/acme/releases/1/upload", &upload)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if _, body = b.send(req); !strings.Contains(body, "File uploaded") || !strings.Contains(body, "image.swu") {
+		t.Fatalf("upload:\n%s", body)
+	}
+	_, body = b.post("/ui/t/acme/do/deploy", url.Values{"csrf": {csrf}, "controller_id": {"dev1"}, "release_id": {"1"},
+		"type": {"forced"}, "back": {"/ui/t/acme/devices/dev1"}})
+	if !strings.Contains(body, "Deployment created") || !strings.Contains(body, "pending") {
+		t.Fatalf("deploy:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/deployments/1", "Deployment created by user:ada@example.com")
+	_, body = b.post("/ui/t/acme/do/rollout-create", url.Values{"csrf": {csrf}, "name": {"to the lab"}, "release_id": {"1"},
+		"tags": {"lab"}, "steps": {"100"}, "success_percent": {"100"}, "error_percent": {"10"}, "type": {"forced"}})
+	if !strings.Contains(body, "to the lab") || !strings.Contains(body, "ready") {
+		t.Fatalf("rollout page after create:\n%s", body)
+	}
+	_, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"}})
+	if !strings.Contains(body, "Rollout started") {
+		t.Fatalf("rollout start:\n%s", body)
+	}
+	// An error of the API comes back as a message on the page.
+	_, body = b.post("/ui/t/acme/do/rollout-create", url.Values{"csrf": {csrf}, "name": {"x"}, "release_id": {"1"},
+		"tags": {"nosuch"}, "steps": {"100"}, "success_percent": {"100"}, "error_percent": {"10"}})
+	if !strings.Contains(body, "The filter matches no device") {
+		t.Fatalf("rollout error:\n%s", body)
+	}
+	for path, want := range map[string]string{"/ui/t/acme/": "Installed releases", "/ui/t/acme/releases": "image 1.0",
+		"/ui/t/acme/rollouts": "to the lab", "/ui/t/acme/audit": "rollout.started"} {
+		b.mustGet(path, want)
+	}
+
+	// The session also works on the API, for reading; changing needs the
+	// CSRF token in a header.
+	req, _ = http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
+	if code, _ := b.send(req); code != 200 {
+		t.Fatalf("API with the session cookie: %d", code)
+	}
+	req, _ = http.NewRequest("POST", e.srv.URL+"/api/v1/tenants/acme/devices", strings.NewReader(`{"controller_id":"dev2"}`))
+	if code, _ := b.send(req); code != 403 {
+		t.Fatalf("API change with the cookie alone: %d", code)
+	}
+	req, _ = http.NewRequest("POST", e.srv.URL+"/api/v1/tenants/acme/devices", strings.NewReader(`{"controller_id":"dev2"}`))
+	req.Header.Set("X-CSRF-Token", csrf)
+	if code, _ := b.send(req); code != 201 {
+		t.Fatalf("API change with cookie and CSRF token: %d", code)
+	}
+
+	// The entry is bound to the first subject: the same address from
+	// another account of the identity provider gets nothing.
+	idp.subject = "sub-impostor"
+	if code, _ := e.browser().get("/ui/"); code != 403 {
+		t.Fatalf("same address, other subject: %d", code)
+	}
+	// An address the identity provider did not verify is refused.
+	idp.email, idp.subject, idp.verified = "bob@example.com", "sub-bob", false
+	e.want(201, "POST", "/api/v1/tenants/acme/users", api, map[string]any{"email": "bob@example.com", "role": "admin"})
+	if code, body := e.browser().get("/ui/"); code != 403 || !strings.Contains(body, "not verified") {
+		t.Fatalf("unverified address: %d", code)
+	}
+	// Verified, as admin: the settings.
+	idp.verified = true
+	admin := e.browser()
+	admin.mustGet("/ui/t/acme/settings", "ada@example.com")
+	csrf = admin.csrf("/ui/t/acme/settings")
+	_, body = admin.post("/ui/t/acme/do/token-create", url.Values{"csrf": {csrf}, "name": {"ci"}, "role": {"viewer"}})
+	if token = regexp.MustCompile(`<pre class="secret">([0-9a-f]{64})</pre>`).FindStringSubmatch(body); token == nil {
+		t.Fatalf("token page:\n%s", body)
+	}
+	e.want(200, "GET", "/api/v1/tenants/acme/devices", "Bearer "+token[1], nil)
+	e.want(403, "POST", "/api/v1/tenants/acme/devices", "Bearer "+token[1], map[string]any{"controller_id": "dev3"})
+	admin.post("/ui/t/acme/do/tenant-edit", url.Values{"csrf": {csrf}, "polling_seconds": {"120"}, "auth_target_token": {"on"},
+		"back": {"/ui/t/acme/settings"}})
+	if s := e.want(200, "GET", "/api/v1/tenants/acme", api, nil).json(t); s["polling_seconds"] != float64(120) || s["auth_gateway_token"] != false {
+		t.Fatalf("settings after the form: %v", s)
+	}
+	// Removing a person ends their access at once.
+	admin.post("/ui/t/acme/do/user-delete", url.Values{"csrf": {csrf}, "email": {"ada@example.com"}})
+	req, _ = http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
+	if code, _ := b.send(req); code != 401 {
+		t.Fatalf("a removed person's session: %d", code)
+	}
+
+	// Logout ends the session. (The fake identity provider would log the
+	// browser straight in again; make it someone without access.)
+	idp.email, idp.subject = "nobody@example.com", "sub-nobody"
+	admin.post("/auth/logout", url.Values{"csrf": {csrf}})
+	req, _ = http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
+	if code, _ := admin.send(req); code != 401 {
+		t.Fatalf("API after logout: %d", code)
+	}
+}
+
+// A person of the provider sees all tenants and creates them.
+func TestProviderUI(t *testing.T) {
+	idp := newFakeIDP(t)
+	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
+	e.tenant("acme")
+	if _, err := e.st.Pool.Exec(t.Context(), `INSERT INTO users (email, role) VALUES ('root@example.com', 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	idp.email, idp.subject = "root@example.com", "sub-root"
+	b := e.browser()
+	b.mustGet("/ui/", "New tenant")
+	csrf := b.csrf("/ui/")
+	if _, body := b.post("/ui/tenants", url.Values{"csrf": {csrf}, "name": {"globex"}}); !strings.Contains(body, "globex") {
+		t.Fatalf("after creating a tenant:\n%s", body)
+	}
+	b.mustGet("/ui/t/globex/settings", "Polling interval")
+	b.mustGet("/ui/t/acme/", "Overview")
+}
+
+// Without an identity provider the UI says so and the API is unaffected.
+func TestNoLoginConfigured(t *testing.T) {
+	e := newEnv(t)
+	if r := e.do("GET", "/ui/", "", nil); r.code != 404 || !strings.Contains(string(r.body), "No identity provider") {
+		t.Fatalf("UI without login: %d", r.code)
+	}
+	e.want(404, "GET", "/auth/login", "", nil)
+}

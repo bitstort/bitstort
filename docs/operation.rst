@@ -1,0 +1,159 @@
+.. SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+.. SPDX-License-Identifier: AGPL-3.0-only
+
+=====================
+Operating the server
+=====================
+
+Installation
+============
+
+The server is one program, ``bitstortd``, and needs PostgreSQL. ``bitstortd``
+without arguments lists its commands and all settings; settings are
+environment variables.
+
+The database role of the server must be an ordinary one: no superuser and
+no ``BYPASSRLS``. Tenants are kept apart by row-level security as well as
+by the server's own checks, and PostgreSQL does not apply row-level
+security to such roles. The server logs a warning at start if it has one.
+
+``deploy/compose.yaml`` runs the server and PostgreSQL in containers.
+
+Put a reverse proxy that ends TLS in front of the server, or give the
+server a certificate itself with ``BITSTORT_TLS_CERT`` and ``BITSTORT_TLS_KEY``.
+``BITSTORT_PUBLIC_URL`` is the address devices and browsers use; download
+addresses and the login redirect are built from it. Set
+``BITSTORT_TRUST_PROXY=true`` only behind a proxy that sets the
+``X-Forwarded-*`` headers itself and removes those a client sent.
+
+Provider and tenants
+====================
+
+The provider runs the server and creates tenants. A tenant has its own
+devices, releases, deployments, rollouts, people, tokens and audit log,
+and sees nothing of another tenant: another tenant's address answers
+"not found".
+
+People and tokens belong either to one tenant or to the provider. Those of
+the provider work in every tenant. Only a provider admin creates tenants,
+suspends them and sets their limits.
+
+Roles
+-----
+
+viewer
+    reads everything in the tenant.
+operator
+    also works with devices, releases, deployments and rollouts.
+admin
+    also changes the tenant's settings, people, tokens and certificate
+    authorities.
+
+People
+------
+
+People log in at an OpenID Connect identity provider
+(``BITSTORT_OIDC_ISSUER``, ``BITSTORT_OIDC_CLIENT_ID``,
+``BITSTORT_OIDC_CLIENT_SECRET``; redirect address
+``<public URL>/auth/callback``). There is one identity provider for the
+whole server. Without it there is no web UI, and the API works with tokens
+only.
+
+Logging in at the identity provider gives no access by itself. An admin
+enters a person's e-mail address with a role (web UI: Settings; API:
+``/users``; first person: ``bitstortd user``). At the first login the entry
+is bound to that account of the identity provider; the same address from
+another account is refused afterwards. An address the identity provider
+does not mark as verified is refused, unless
+``BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL=true``.
+
+Devices
+=======
+
+A tenant chooses how its devices authenticate (Settings):
+
+target token
+    one secret per device, shown once when the device is created.
+gateway token
+    one secret for the tenant. A device the server does not know is
+    registered by its first poll.
+certificate
+    the device presents a TLS client certificate. See below.
+
+A disabled device is refused whatever it presents; this is how a single
+device is revoked.
+
+Device certificates
+-------------------
+
+The server checks device certificates; it does not issue them. The tenant
+uploads the certificates of the authorities it issues device certificates
+with. A device is accepted if its certificate chains to one of the
+*tenant's* authorities, is valid now, allows client authentication, and
+has the controller id as common name. A device the server does not know
+is registered by its first poll.
+
+To revoke one device, disable it. To revoke all devices of an authority,
+remove the authority. Certificate revocation lists are not supported.
+
+If the server ends TLS itself, it asks each client for a certificate.
+Behind a reverse proxy, the proxy must ask for the certificate (without
+checking it against a fixed authority, or against all authorities of all
+tenants) and pass it on in the header ``X-Client-Cert``, as URL-encoded
+PEM. The server reads that header only with ``BITSTORT_TRUST_PROXY=true``;
+the proxy must remove the header from requests of clients. With nginx::
+
+    ssl_verify_client optional_no_ca;
+    proxy_set_header X-Client-Cert $ssl_client_escaped_cert;
+
+On the device, SWUpdate is configured with ``sslkey`` and ``sslcert`` in
+the ``suricatta`` section of ``swupdate.cfg``.
+
+Releases and deployments
+========================
+
+A release is one ``.swu`` file, plus one ``.zck`` file for each artifact
+delivered as delta update. Files can be added until the release is first
+deployed.
+
+A deployment gives one release to one device. A device has at most one
+open deployment; a new one cancels the open one. The device reports progress while it installs; the final result
+arrives after it restarted into the new software and SWUpdate confirmed
+it. What the server shows is what the device last reported at a poll, so
+it can be as old as the polling interval.
+
+Rollback
+--------
+
+A device that fails to start new software rolls back by itself (this is
+SWUpdate's and the bootloader's job) and reports the failure. To go back
+on purpose, "deploy the previous release again" creates a deployment of
+the release the device ran before its last deployment.
+
+Rollouts
+========
+
+A rollout gives one release to many devices in steps.
+
+- The devices are chosen by a filter (tags, or all devices) when the
+  rollout is created, and split into groups by the steps: ``10, 50, 100``
+  makes three groups that reach 10 %, 50 % and all of the devices. Devices
+  added later are not part of it.
+- A rollout starts when it is started, at once or at a given time.
+- The next group starts when ``success_percent`` of the current group has
+  installed the release.
+- If more than ``error_percent`` of a group fails, the rollout pauses.
+  Resume it, stop it, or roll it back.
+- Stop cancels the open deployments. Roll back also deploys, to each
+  device that installed the release, the release it ran before.
+
+Figures and audit log
+=====================
+
+The overview page and ``/api/v1/tenants/{tenant}/metrics`` show devices
+(online, overdue, never seen), installed releases, and results per
+release. ``/metrics`` gives figures of all tenants in the Prometheus text
+format; it needs a provider token.
+
+The audit log records who changed what: people by e-mail address, tokens
+by name, devices by controller id.

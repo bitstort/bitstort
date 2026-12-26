@@ -1,0 +1,37 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Bitstort</title>
+<link rel="stylesheet" href="/ui/static/app.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/ui/">Bitstort</a>
+  {{if .Tenant}}
+  <nav aria-label="Tenant {{.Tenant}}">
+    <span class="tenant">{{.Tenant}}</span>
+    <a href="/ui/t/{{.Tenant}}/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
+    <a href="/ui/t/{{.Tenant}}/devices"{{if eq .Nav "devices"}} aria-current="page"{{end}}>Devices</a>
+    <a href="/ui/t/{{.Tenant}}/releases"{{if eq .Nav "releases"}} aria-current="page"{{end}}>Releases</a>
+    <a href="/ui/t/{{.Tenant}}/rollouts"{{if eq .Nav "rollouts"}} aria-current="page"{{end}}>Rollouts</a>
+    <a href="/ui/t/{{.Tenant}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit log</a>
+    {{if .IsAdmin}}<a href="/ui/t/{{.Tenant}}/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
+  </nav>
+  {{end}}
+  {{if .User}}
+  <form class="who" method="post" action="/auth/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <span>{{.User}}{{if .Role}} · {{.Role}}{{end}}</span>
+    <button class="link">Log out</button>
+  </form>
+  {{end}}
+</header>
+<main>
+{{if .Err}}<p class="banner err" role="alert">{{.Err}}</p>{{end}}
+{{if .Msg}}<p class="banner ok" role="status">{{.Msg}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}

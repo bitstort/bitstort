@@ -1,0 +1,36 @@
+{{define "content"}}
+{{$t := .Tenant}}
+<h1>Rollouts</h1>
+{{if .Data.rollouts}}
+<table>
+<thead><tr><th>Rollout</th><th>Release</th><th>State</th><th class="num">Devices</th><th>Installed</th><th class="num">Failed</th></tr></thead>
+<tbody>
+{{range .Data.rollouts}}<tr>
+  <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
+  <td>{{.release.name}} {{.release.version}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td class="num">{{n .devices}}</td>
+  <td><progress max="{{n .devices}}" value="{{n .installed}}">{{n .installed}}</progress> {{n .installed}}</td>
+  <td class="num{{if .failed}} bad{{end}}">{{n .failed}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No rollout yet.</p>{{end}}
+{{if .CanEdit}}
+<h2>New rollout</h2>
+{{if .Data.releases}}
+<form method="post" action="/ui/t/{{$t}}/do/rollout-create" class="stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Name <input name="name" required maxlength="128"></label>
+  <label>Release <select name="release_id">{{range .Data.releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select></label>
+  <label>Devices with all of these tags (empty: all devices) <input name="tags" placeholder="prod, eu"></label>
+  <label>Steps: share of the devices reached after each group, in percent <input name="steps" value="10, 50, 100" required></label>
+  <label>A group is done when this share has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>
+  <label>Pause when more than this share of a group fails, in percent <input name="error_percent" type="number" min="0" max="100" value="10" required></label>
+  <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
+  <button>Create rollout</button>
+</form>
+<p class="hint">The devices and their groups are fixed when the rollout is created. It does not start by itself.</p>
+{{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
+{{end}}
+{{end}}

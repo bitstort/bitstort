@@ -1,0 +1,138 @@
+# Bitstort
+
+A fleet management server for SWUpdate.
+
+An update server for devices running [SWUpdate](https://swupdate.org).
+It speaks the hawkBit DDI API, so a device that uses SWUpdate's suricatta
+hawkBit backend works with it unchanged. One server hosts several tenants;
+each tenant sees only its own devices, releases and deployments.
+
+## The name
+
+Bitstort is named in the tradition of its predecessor: hawkBit took its
+name from the hawkbit flower (Hypochaeris / Leontodon), a hardy
+wildflower. Bitstort continues that: a bistort is a wildflower with a
+characteristically twisted root, and "bitstort" is what happens when
+software bits meet a stubborn plant. The update agent takes root on your
+devices and pulls, again and again, until it gets what it needs.
+
+## Status
+
+Two milestones are done: the device API, and what people need to run a
+fleet with it.
+
+- device API (hawkBit DDI): poll, download, install, progress, result,
+  cancel, device attributes
+- devices authenticate with a target token, a gateway token, or a client
+  certificate checked against the tenant's own certificate authorities
+  (the server checks certificates; it does not issue them)
+- releases of one `.swu` plus `.zck` files for delta update, served with
+  Range requests
+- deployments to one device, and rollouts to many: groups by percent
+  steps, start time, pause, stop on failures, roll back
+- web UI, with login at an OpenID Connect identity provider, and roles
+  viewer, operator, admin
+- management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
+  with a role, and the command-line client `bitstort`
+- audit log, figures per tenant, Prometheus metrics at `/metrics`
+
+Tested against a real SWUpdate (`test/acceptance.sh`): install and
+confirmation, a failing update, cancel, a rollout, and HTTPS with a device
+certificate. Delta update is covered by the Go tests on the server side
+only; it has not been run against a real SWUpdate yet.
+
+Not there yet: an identity provider per tenant, certificate revocation
+lists, maintenance windows, the native SWUpdate protocol.
+
+## Build and run
+
+Go 1.26 and PostgreSQL are needed. The database role must be an ordinary
+one (no superuser, no `BYPASSRLS`): the isolation between tenants is also
+enforced by row-level security, which such roles skip.
+
+```sh
+createuser --pwprompt bitstort
+createdb --owner bitstort bitstort
+
+go build -o bitstortd ./cmd/bitstortd
+export BITSTORT_DATABASE_URL=postgres://bitstort:PASSWORD@localhost/bitstort
+export BITSTORT_PUBLIC_URL=http://bitstort.example.com:8080   # as devices reach it
+./bitstortd token -name admin      # prints a provider token, once
+./bitstortd serve
+```
+
+`./bitstortd` without arguments lists all settings.
+
+## First update
+
+```sh
+API=http://localhost:8080/api/v1
+AUTH="Authorization: Bearer <provider token>"
+
+curl -H "$AUTH" -d '{"name":"acme"}' $API/tenants
+curl -H "$AUTH" -d '{"controller_id":"dev1"}' $API/tenants/acme/devices
+#   -> "target_token", shown once
+curl -H "$AUTH" -d '{"name":"image","version":"1.0"}' $API/tenants/acme/releases
+#   -> "id" of the release
+curl -H "$AUTH" -T image.swu $API/tenants/acme/releases/1/artifacts/image.swu
+curl -H "$AUTH" -d '{"controller_id":"dev1","release_id":1}' $API/tenants/acme/deployments
+curl -H "$AUTH" $API/tenants/acme/deployments/1
+```
+
+On the device:
+
+```sh
+swupdate -u "-t acme -u http://bitstort.example.com:8080 -i dev1 -k <target token>"
+```
+
+A token for one tenant only: `POST $API/tenants/acme/tokens` with
+`{"name":"ci","role":"operator"}`, or
+`./bitstortd token -tenant acme -role operator -name ci`.
+
+The same with the command-line client:
+
+```sh
+go build -o bitstort ./cmd/bitstort
+export BITSTORT_URL=http://localhost:8080 BITSTORT_TOKEN=<token> BITSTORT_TENANT=acme
+./bitstort device create dev1
+./bitstort release create image 1.0
+./bitstort release upload 1 image.swu
+./bitstort deploy dev1 1
+```
+
+## Web UI
+
+Set `BITSTORT_OIDC_ISSUER`, `BITSTORT_OIDC_CLIENT_ID` and
+`BITSTORT_OIDC_CLIENT_SECRET`, register `<public URL>/auth/callback` at the
+identity provider, and let the first person in:
+
+```sh
+./bitstortd user -email you@example.com -role admin           # provider
+./bitstortd user -tenant acme -email them@example.com -role operator
+```
+
+## Docker
+
+`deploy/compose.yaml` runs the server with PostgreSQL; see the comment at
+its top.
+
+## Tests
+
+```sh
+# Go tests; the database is wiped
+BITSTORT_TEST_DATABASE_URL=postgres://bitstort:PASSWORD@localhost/bitstort_test go test ./...
+
+# a real SWUpdate against the server
+SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
+```
+
+## Documentation
+
+- [docs/operation.rst](docs/operation.rst): installation, people and
+  roles, device certificates, rollouts
+- [docs/ddi-contract.rst](docs/ddi-contract.rst): the device API
+- [docs/openapi.yaml](docs/openapi.yaml): the management API
+
+## Licence
+
+AGPL-3.0-only, see [LICENSE](LICENSE).

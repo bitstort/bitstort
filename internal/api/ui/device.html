@@ -1,0 +1,75 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$d := .Data.device}}{{$back := printf "/ui/t/%s/devices/%s" .Tenant $d.controller_id}}
+<p class="crumb"><a href="/ui/t/{{$t}}/devices">Devices</a></p>
+<h1>{{$d.controller_id}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}</h1>
+<dl>
+  <dt>Name</dt><dd>{{or $d.name "—"}}</dd>
+  <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
+  <dt>Installed</dt><dd>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</dd>
+  <dt>Last poll</dt><dd>{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>
+  <dt>Created</dt><dd>{{ts $d.created_at}}</dd>
+</dl>
+
+<h2>Attributes sent by the device</h2>
+{{if $d.attributes}}
+<table class="narrow"><tbody>{{range $k, $v := $d.attributes}}<tr><th>{{$k}}</th><td>{{$v}}</td></tr>{{end}}</tbody></table>
+{{else}}<p class="muted">None yet.</p>{{end}}
+
+<h2>Deployments</h2>
+{{if .Data.deployments}}
+<table>
+<thead><tr><th>Id</th><th>Release</th><th>State</th><th>Created</th><th>Last change</th></tr></thead>
+<tbody>
+{{range .Data.deployments}}<tr>
+  <td><a href="/ui/t/{{$t}}/deployments/{{n .id}}">{{n .id}}</a></td>
+  <td>{{.release.name}} {{.release.version}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td>{{ts .created_at}}</td><td>{{ts .updated_at}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">None yet.</p>{{end}}
+
+{{if .CanEdit}}
+<h2>Deploy a release</h2>
+{{if .Data.releases}}
+<form method="post" action="/ui/t/{{$t}}/do/deploy" class="row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
+  <input type="hidden" name="controller_id" value="{{$d.controller_id}}">
+  <label>Release <select name="release_id">{{range .Data.releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select></label>
+  <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
+  <button>Deploy</button>
+</form>
+<form method="post" action="/ui/t/{{$t}}/do/device-rollback">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
+  <input type="hidden" name="cid" value="{{$d.controller_id}}">
+  <button class="secondary">Deploy the previous release again</button>
+</form>
+{{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
+
+<h2>Edit</h2>
+<form method="post" action="/ui/t/{{$t}}/do/device-edit" class="row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
+  <input type="hidden" name="cid" value="{{$d.controller_id}}">
+  <label>Name <input name="name" value="{{$d.name}}"></label>
+  <label>Tags, separated by commas <input name="tags" value="{{join $d.tags}}"></label>
+  <label class="check"><input type="checkbox" name="disabled"{{if $d.disabled}} checked{{end}}> Disabled: refuse this device</label>
+  <button>Save</button>
+</form>
+
+<h2>Token and removal</h2>
+<div class="row">
+<form method="post" action="/ui/t/{{$t}}/do/device-token">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
+  <input type="hidden" name="cid" value="{{$d.controller_id}}">
+  <button class="secondary">New target token</button>
+</form>
+<form method="post" action="/ui/t/{{$t}}/do/device-delete">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/ui/t/{{$t}}/devices">
+  <input type="hidden" name="cid" value="{{$d.controller_id}}">
+  <button class="danger">Delete device and its history</button>
+</form>
+</div>
+<p class="hint">A new target token replaces the old one at once: the device must be given the new one.</p>
+{{end}}
+{{end}}

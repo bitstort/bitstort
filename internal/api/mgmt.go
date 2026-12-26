@@ -1,0 +1,1130 @@
+// SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"bitstort/internal/artifact"
+	"bitstort/internal/store"
+)
+
+// The management API, under /api/v1. A provider token may do everything in
+// every tenant; a tenant token only works inside its own tenant.
+
+const maxMgmtBody = 64 << 10
+
+func (s *Server) registerMgmt(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/tenants", s.provider(s.listTenants))
+	mux.HandleFunc("POST /api/v1/tenants", s.provider(s.createTenant))
+
+	const t = "/api/v1/tenants/{tenant}"
+	mux.HandleFunc("GET "+t, s.mgmt(s.getTenant))
+	mux.HandleFunc("PATCH "+t, s.admin(s.patchTenant))
+	mux.HandleFunc("POST "+t+"/gateway-token", s.admin(s.rotateGatewayToken))
+	mux.HandleFunc("POST "+t+"/tokens", s.admin(s.createAPIToken))
+
+	mux.HandleFunc("GET "+t+"/devices", s.mgmt(s.listDevices))
+	mux.HandleFunc("POST "+t+"/devices", s.mgmt(s.createDevice))
+	mux.HandleFunc("GET "+t+"/devices/{cid}", s.mgmt(s.getDevice))
+	mux.HandleFunc("PATCH "+t+"/devices/{cid}", s.mgmt(s.patchDevice))
+	mux.HandleFunc("DELETE "+t+"/devices/{cid}", s.mgmt(s.deleteDevice))
+	mux.HandleFunc("POST "+t+"/devices/{cid}/token", s.mgmt(s.rotateDeviceToken))
+
+	mux.HandleFunc("GET "+t+"/releases", s.mgmt(s.listReleases))
+	mux.HandleFunc("POST "+t+"/releases", s.mgmt(s.createRelease))
+	mux.HandleFunc("GET "+t+"/releases/{release}", s.mgmt(s.getRelease))
+	mux.HandleFunc("DELETE "+t+"/releases/{release}", s.mgmt(s.deleteRelease))
+	mux.HandleFunc("PUT "+t+"/releases/{release}/artifacts/{file}", s.uploadArtifact)
+
+	mux.HandleFunc("GET "+t+"/deployments", s.mgmt(s.listDeployments))
+	mux.HandleFunc("POST "+t+"/deployments", s.mgmt(s.createDeployment))
+	mux.HandleFunc("GET "+t+"/deployments/{action}", s.mgmt(s.getDeployment))
+	mux.HandleFunc("POST "+t+"/deployments/{action}/cancel", s.mgmt(s.cancelDeployment))
+
+	mux.HandleFunc("GET "+t+"/audit", s.mgmt(s.listAudit))
+	s.registerRollouts(mux)
+	s.registerCAs(mux)
+	s.registerMetrics(mux)
+}
+
+// caller is who makes a management request: an API token, or a person
+// logged in to the web UI.
+type caller struct {
+	Name     string // token name or e-mail address
+	Person   bool
+	TenantID int64  // 0: provider
+	Role     string // admin, operator or viewer; within TenantID
+	// memberships of a person: tenant id (0: provider) to role. A token
+	// has one, from TenantID and Role.
+	memberships map[int64]string
+}
+
+func (c caller) actor() string {
+	if c.Person {
+		return "user:" + c.Name
+	}
+	return "token:" + c.Name
+}
+
+var roleRank = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+
+// roleIn is the caller's role in a tenant; the provider's people and
+// tokens have their role in every tenant.
+func (c caller) roleIn(tenantID int64) string {
+	role := c.memberships[tenantID]
+	if roleRank[c.memberships[0]] > roleRank[role] {
+		role = c.memberships[0]
+	}
+	return role
+}
+
+func (c caller) isProvider() bool { return c.memberships[0] != "" }
+
+func (s *Server) authenticateCaller(r *http.Request) (caller, error) {
+	var c caller
+	scheme, credentials := authorization(r)
+	if scheme == "" {
+		return s.sessionCaller(r)
+	}
+	if scheme != "Bearer" || credentials == "" {
+		return c, errf(http.StatusUnauthorized, "not authorized")
+	}
+	var tenantID *int64
+	err := s.Store.Pool.QueryRow(r.Context(), `UPDATE api_tokens SET last_used = now()
+		WHERE token_hash = $1 RETURNING name, tenant_id, role`, HashToken(credentials)).
+		Scan(&c.Name, &tenantID, &c.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, errf(http.StatusUnauthorized, "not authorized")
+	}
+	if err != nil {
+		return c, err
+	}
+	if tenantID != nil {
+		c.TenantID = *tenantID
+	}
+	c.memberships = map[int64]string{c.TenantID: c.Role}
+	return c, nil
+}
+
+// runProvider runs a handler only the provider's admins may call.
+func (s *Server) runProvider(r *http.Request, fn func(r *http.Request, c caller) (int, any, error)) (int, any, error) {
+	c, err := s.authenticateCaller(r)
+	if err != nil {
+		return 0, nil, err
+	}
+	if c.memberships[0] != "admin" {
+		return 0, nil, errf(http.StatusForbidden, "only an admin of the provider may do this")
+	}
+	return fn(r, c)
+}
+
+func (s *Server) provider(fn func(r *http.Request, c caller) (int, any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxMgmtBody)
+		code, body, err := s.runProvider(r, fn)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		writeJSON(w, code, body)
+	}
+}
+
+// mgmtCtx is one authorized management request inside the transaction of
+// the tenant named in the URL.
+type mgmtCtx struct {
+	r      *http.Request
+	tx     pgx.Tx
+	caller caller
+	tenant store.Tenant
+}
+
+func (m *mgmtCtx) ctx() context.Context { return m.r.Context() }
+
+func (m *mgmtCtx) audit(event string, detail map[string]any) error {
+	return store.Audit(m.ctx(), m.tx, m.tenant.ID, m.caller.actor(), event, detail)
+}
+
+func (m *mgmtCtx) decode(v any) error {
+	if err := json.NewDecoder(m.r.Body).Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return err
+		}
+		return errf(http.StatusBadRequest, "malformed JSON: "+err.Error())
+	}
+	return nil
+}
+
+// authorizeTenant authenticates the caller and checks that it has at
+// least the role in the tenant named in the URL. Without any role there,
+// the answer is the same as for a tenant that does not exist.
+func (s *Server) authorizeTenant(r *http.Request, role string) (caller, store.Tenant, error) {
+	c, err := s.authenticateCaller(r)
+	if err != nil {
+		return c, store.Tenant{}, err
+	}
+	tenant, err := s.Store.TenantByName(r.Context(), r.PathValue("tenant"))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && c.roleIn(tenant.ID) == "") {
+		return c, tenant, errf(http.StatusNotFound, "no such tenant")
+	}
+	if err != nil {
+		return c, tenant, err
+	}
+	c.TenantID, c.Role = tenant.ID, c.roleIn(tenant.ID)
+	if roleRank[c.Role] < roleRank[role] {
+		return c, tenant, errf(http.StatusForbidden, "this needs the role "+role)
+	}
+	return c, tenant, nil
+}
+
+// methodRole is the role a request needs by default: reading needs a
+// viewer, changing an operator.
+func methodRole(r *http.Request) string {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return "viewer"
+	}
+	return "operator"
+}
+
+type mgmtFunc func(m *mgmtCtx) (int, any, error)
+
+// runMgmt authorizes the request for the tenant in its URL and runs fn in
+// the tenant's transaction. The API and the web UI both go through it.
+func (s *Server) runMgmt(r *http.Request, role string, fn mgmtFunc) (code int, body any, err error) {
+	c, tenant, err := s.authorizeTenant(r, role)
+	if err != nil {
+		return 0, nil, err
+	}
+	err = s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
+		var err error
+		code, body, err = fn(&mgmtCtx{r: r, tx: tx, caller: c, tenant: tenant})
+		return err
+	})
+	return code, body, err
+}
+
+func (s *Server) mgmtRole(role string, fn mgmtFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxMgmtBody)
+		need := role
+		if need == "" {
+			need = methodRole(r)
+		}
+		code, body, err := s.runMgmt(r, need, fn)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		writeJSON(w, code, body)
+	}
+}
+
+// mgmt wraps a handler that viewers may read and operators may change.
+func (s *Server) mgmt(fn mgmtFunc) http.HandlerFunc { return s.mgmtRole("", fn) }
+
+// admin wraps a handler for the tenant's admins.
+func (s *Server) admin(fn mgmtFunc) http.HandlerFunc { return s.mgmtRole("admin", fn) }
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func isCheckViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514"
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
+// Tenants
+
+func tenantJSON(t store.Tenant) map[string]any {
+	return map[string]any{
+		"name":               t.Name,
+		"display_name":       t.DisplayName,
+		"status":             t.Status,
+		"polling_seconds":    t.PollingSeconds,
+		"auth_target_token":  t.AuthTargetToken,
+		"auth_gateway_token": t.AuthGatewayToken,
+		"auth_certificate":   t.AuthCertificate,
+		"gateway_token_set":  len(t.GatewayTokenHash) > 0,
+		"max_devices":        t.MaxDevices,
+		"max_storage_bytes":  t.MaxStorageBytes,
+	}
+}
+
+func (s *Server) listTenants(r *http.Request, c caller) (int, any, error) {
+	tenants, err := s.Store.Tenants(r.Context())
+	if err != nil {
+		return 0, nil, err
+	}
+	out := make([]map[string]any, 0, len(tenants))
+	for _, t := range tenants {
+		out = append(out, tenantJSON(t))
+	}
+	return http.StatusOK, out, nil
+}
+
+func (s *Server) createTenant(r *http.Request, c caller) (int, any, error) {
+	var in struct {
+		Name        string `json:"name"`
+		DisplayName string `json:"display_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return 0, nil, errf(http.StatusBadRequest, "malformed JSON: "+err.Error())
+	}
+	err := s.Store.InProvider(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO tenants (name, display_name) VALUES ($1, $2)`,
+			in.Name, in.DisplayName); err != nil {
+			return err
+		}
+		return store.Audit(r.Context(), tx, 0, c.actor(), "tenant.created", map[string]any{"tenant": in.Name})
+	})
+	switch {
+	case isUniqueViolation(err):
+		return 0, nil, errf(http.StatusConflict, "a tenant with this name exists")
+	case isCheckViolation(err):
+		return 0, nil, errf(http.StatusBadRequest,
+			"tenant name must be 1 to 63 characters of A-Z a-z 0-9 _ . - and start with a letter or digit")
+	case err != nil:
+		return 0, nil, err
+	}
+	tenant, err := s.Store.TenantByName(r.Context(), in.Name)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, tenantJSON(tenant), nil
+}
+
+func (s *Server) getTenant(m *mgmtCtx) (int, any, error) {
+	return http.StatusOK, tenantJSON(m.tenant), nil
+}
+
+func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		DisplayName      *string `json:"display_name"`
+		PollingSeconds   *int    `json:"polling_seconds"`
+		AuthTargetToken  *bool   `json:"auth_target_token"`
+		AuthGatewayToken *bool   `json:"auth_gateway_token"`
+		AuthCertificate  *bool   `json:"auth_certificate"`
+		// The provider's part.
+		Status          *string          `json:"status"`
+		MaxDevices      *json.RawMessage `json:"max_devices"`
+		MaxStorageBytes *json.RawMessage `json:"max_storage_bytes"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	t := m.tenant
+	if in.Status != nil || in.MaxDevices != nil || in.MaxStorageBytes != nil {
+		if m.caller.memberships[0] != "admin" {
+			return 0, nil, errf(http.StatusForbidden, "only the provider may change status and quotas")
+		}
+		if in.Status != nil {
+			t.Status = *in.Status
+		}
+		// A JSON null lifts a quota.
+		if in.MaxDevices != nil {
+			t.MaxDevices = nil
+			if err := json.Unmarshal(*in.MaxDevices, &t.MaxDevices); err != nil {
+				return 0, nil, errf(http.StatusBadRequest, "max_devices must be a number or null")
+			}
+		}
+		if in.MaxStorageBytes != nil {
+			t.MaxStorageBytes = nil
+			if err := json.Unmarshal(*in.MaxStorageBytes, &t.MaxStorageBytes); err != nil {
+				return 0, nil, errf(http.StatusBadRequest, "max_storage_bytes must be a number or null")
+			}
+		}
+	}
+	if in.DisplayName != nil {
+		t.DisplayName = *in.DisplayName
+	}
+	if in.PollingSeconds != nil {
+		t.PollingSeconds = *in.PollingSeconds
+	}
+	if in.AuthTargetToken != nil {
+		t.AuthTargetToken = *in.AuthTargetToken
+	}
+	if in.AuthGatewayToken != nil {
+		t.AuthGatewayToken = *in.AuthGatewayToken
+	}
+	if in.AuthCertificate != nil {
+		t.AuthCertificate = *in.AuthCertificate
+	}
+	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
+		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
+		max_storage_bytes = $8, auth_certificate = $9 WHERE id = $1`,
+		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
+		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate)
+	if isCheckViolation(err) {
+		return 0, nil, errf(http.StatusBadRequest,
+			"polling_seconds must be 10 to 86399, status active or suspended")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("tenant.changed", nil); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, tenantJSON(t), nil
+}
+
+// rotateGatewayToken sets a new gateway token and shows it once.
+func (s *Server) rotateGatewayToken(m *mgmtCtx) (int, any, error) {
+	token, err := NewToken()
+	if err != nil {
+		return 0, nil, err
+	}
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET gateway_token_hash = $2 WHERE id = $1`,
+		m.tenant.ID, HashToken(token)); err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("tenant.gateway_token.rotated", nil); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, map[string]any{"gateway_token": token}, nil
+}
+
+// createAPIToken makes a management token for this tenant and shows it
+// once.
+func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	if in.Name == "" || len(in.Name) > 64 {
+		return 0, nil, errf(http.StatusBadRequest, "name must be 1 to 64 characters")
+	}
+	if in.Role == "" {
+		in.Role = "admin"
+	}
+	if roleRank[in.Role] == 0 {
+		return 0, nil, errf(http.StatusBadRequest, "role must be admin, operator or viewer")
+	}
+	token, err := NewToken()
+	if err != nil {
+		return 0, nil, err
+	}
+	if _, err := m.tx.Exec(m.ctx(), `INSERT INTO api_tokens (tenant_id, name, token_hash, role) VALUES ($1, $2, $3, $4)`,
+		m.tenant.ID, in.Name, HashToken(token), in.Role); err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("token.created", map[string]any{"name": in.Name}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, map[string]any{"name": in.Name, "role": in.Role, "token": token}, nil
+}
+
+// Devices
+
+const deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
+	d.tags, d.disabled, r.id, r.name, r.version
+	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id`
+
+func scanDevice(row pgx.Row) (map[string]any, error) {
+	var cid, name, address string
+	var attributes []byte
+	var lastPoll *time.Time
+	var created time.Time
+	var relID *int64
+	var relName, relVersion *string
+	var tags []string
+	var disabled bool
+	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
+		&tags, &disabled, &relID, &relName, &relVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, store.ErrNotFound
+		}
+		return nil, err
+	}
+	out := map[string]any{
+		"controller_id": cid,
+		"name":          name,
+		"attributes":    json.RawMessage(attributes),
+		"last_poll":     lastPoll,
+		"address":       address,
+		"created_at":    created,
+		"tags":          tags,
+		"disabled":      disabled,
+		"installed":     nil,
+	}
+	if relID != nil {
+		out["installed"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
+	}
+	return out, nil
+}
+
+// listDevices lists devices, all or those with the tag in ?tag=.
+func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
+	query, args := deviceSelect, []any{}
+	if tag := m.r.URL.Query().Get("tag"); tag != "" {
+		query += ` WHERE d.tags @> $1`
+		args = append(args, []string{tag})
+	}
+	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY d.controller_id LIMIT 1000`, args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return 0, nil, err
+		}
+		out = append(out, d)
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+func (s *Server) getDevice(m *mgmtCtx) (int, any, error) {
+	d, err := scanDevice(m.tx.QueryRow(m.ctx(), deviceSelect+` WHERE d.controller_id = $1`,
+		m.r.PathValue("cid")))
+	return http.StatusOK, d, err
+}
+
+var tagRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$`)
+
+// patchDevice changes a device's name, tags or disabled flag. A disabled
+// device is refused whatever it presents; this is how a single device's
+// access is revoked.
+func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		Name     *string   `json:"name"`
+		Tags     *[]string `json:"tags"`
+		Disabled *bool     `json:"disabled"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	cid := m.r.PathValue("cid")
+	if in.Tags != nil {
+		if len(*in.Tags) > 32 {
+			return 0, nil, errf(http.StatusBadRequest, "at most 32 tags")
+		}
+		for _, tag := range *in.Tags {
+			if !tagRE.MatchString(tag) {
+				return 0, nil, errf(http.StatusBadRequest,
+					"a tag is 1 to 63 characters of A-Z a-z 0-9 _ . : - and starts with a letter or digit")
+			}
+		}
+	}
+	tag, err := m.tx.Exec(m.ctx(), `UPDATE devices SET name = coalesce($2, name),
+		tags = coalesce($3, tags), disabled = coalesce($4, disabled) WHERE controller_id = $1`,
+		cid, in.Name, in.Tags, in.Disabled)
+	if err != nil {
+		return 0, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, nil, store.ErrNotFound
+	}
+	detail := map[string]any{"device": cid}
+	if in.Tags != nil {
+		detail["tags"] = *in.Tags
+	}
+	if in.Disabled != nil {
+		detail["disabled"] = *in.Disabled
+	}
+	if err := m.audit("device.changed", detail); err != nil {
+		return 0, nil, err
+	}
+	return s.getDevice(m)
+}
+
+// createDevice registers a device beforehand and shows its target token
+// once.
+func (s *Server) createDevice(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		ControllerID string `json:"controller_id"`
+		Name         string `json:"name"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	if !controllerIDRE.MatchString(in.ControllerID) {
+		return 0, nil, errf(http.StatusBadRequest,
+			"controller_id must be 1 to 128 characters of A-Z a-z 0-9 _ . : @ -")
+	}
+	if m.tenant.MaxDevices != nil {
+		var n int
+		if err := m.tx.QueryRow(m.ctx(), `SELECT count(*) FROM devices`).Scan(&n); err != nil {
+			return 0, nil, err
+		}
+		if n >= *m.tenant.MaxDevices {
+			return 0, nil, errf(http.StatusForbidden, "device quota of the tenant is reached")
+		}
+	}
+	token, err := NewToken()
+	if err != nil {
+		return 0, nil, err
+	}
+	_, err = m.tx.Exec(m.ctx(), `INSERT INTO devices (tenant_id, controller_id, name, token_hash)
+		VALUES ($1, $2, $3, $4)`, m.tenant.ID, in.ControllerID, in.Name, HashToken(token))
+	if isUniqueViolation(err) {
+		return 0, nil, errf(http.StatusConflict, "a device with this controller_id exists")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("device.created", map[string]any{"device": in.ControllerID}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, map[string]any{"controller_id": in.ControllerID, "target_token": token}, nil
+}
+
+func (s *Server) rotateDeviceToken(m *mgmtCtx) (int, any, error) {
+	token, err := NewToken()
+	if err != nil {
+		return 0, nil, err
+	}
+	cid := m.r.PathValue("cid")
+	tag, err := m.tx.Exec(m.ctx(), `UPDATE devices SET token_hash = $2 WHERE controller_id = $1`,
+		cid, HashToken(token))
+	if err != nil {
+		return 0, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, nil, store.ErrNotFound
+	}
+	if err := m.audit("device.token.rotated", map[string]any{"device": cid}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, map[string]any{"controller_id": cid, "target_token": token}, nil
+}
+
+func (s *Server) deleteDevice(m *mgmtCtx) (int, any, error) {
+	cid := m.r.PathValue("cid")
+	tag, err := m.tx.Exec(m.ctx(), `DELETE FROM devices WHERE controller_id = $1`, cid)
+	if err != nil {
+		return 0, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, nil, store.ErrNotFound
+	}
+	return http.StatusNoContent, nil, m.audit("device.deleted", map[string]any{"device": cid})
+}
+
+// Releases
+
+func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
+	var name, version string
+	var created time.Time
+	err := m.tx.QueryRow(m.ctx(), `SELECT name, version, created_at FROM releases WHERE id = $1`, id).
+		Scan(&name, &version, &created)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), `SELECT filename, kind, size, sha1, md5, sha256 FROM artifacts
+		WHERE release_id = $1 ORDER BY kind, filename`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	artifacts := []map[string]any{}
+	deployable := false
+	for rows.Next() {
+		var filename, kind, sha1, md5, sha256 string
+		var size int64
+		if err := rows.Scan(&filename, &kind, &size, &sha1, &md5, &sha256); err != nil {
+			return nil, err
+		}
+		deployable = deployable || kind == "swu"
+		artifacts = append(artifacts, map[string]any{"filename": filename, "kind": kind, "size": size,
+			"sha1": sha1, "md5": md5, "sha256": sha256})
+	}
+	return map[string]any{"id": id, "name": name, "version": version, "created_at": created,
+		"artifacts": artifacts, "deployable": deployable}, rows.Err()
+}
+
+func (m *mgmtCtx) releaseID() (int64, error) {
+	id, err := strconv.ParseInt(m.r.PathValue("release"), 10, 64)
+	if err != nil {
+		return 0, store.ErrNotFound
+	}
+	return id, nil
+}
+
+func (s *Server) listReleases(m *mgmtCtx) (int, any, error) {
+	rows, err := m.tx.Query(m.ctx(), `SELECT id FROM releases ORDER BY id DESC LIMIT 1000`)
+	if err != nil {
+		return 0, nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return 0, nil, err
+	}
+	out := []map[string]any{}
+	for _, id := range ids {
+		rel, err := m.releaseJSON(id)
+		if err != nil {
+			return 0, nil, err
+		}
+		out = append(out, rel)
+	}
+	return http.StatusOK, out, nil
+}
+
+func (s *Server) createRelease(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	if in.Name == "" || len(in.Name) > 128 || in.Version == "" || len(in.Version) > 64 {
+		return 0, nil, errf(http.StatusBadRequest, "name (1 to 128) and version (1 to 64 characters) are required")
+	}
+	var id int64
+	err := m.tx.QueryRow(m.ctx(), `INSERT INTO releases (tenant_id, name, version) VALUES ($1, $2, $3)
+		RETURNING id`, m.tenant.ID, in.Name, in.Version).Scan(&id)
+	if isUniqueViolation(err) {
+		return 0, nil, errf(http.StatusConflict, "this release name and version exist")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("release.created", map[string]any{"release": id, "name": in.Name,
+		"version": in.Version}); err != nil {
+		return 0, nil, err
+	}
+	rel, err := m.releaseJSON(id)
+	return http.StatusCreated, rel, err
+}
+
+func (s *Server) getRelease(m *mgmtCtx) (int, any, error) {
+	id, err := m.releaseID()
+	if err != nil {
+		return 0, nil, err
+	}
+	rel, err := m.releaseJSON(id)
+	return http.StatusOK, rel, err
+}
+
+// deleteRelease removes a release that was never deployed, with its files.
+func (s *Server) deleteRelease(m *mgmtCtx) (int, any, error) {
+	id, err := m.releaseID()
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), `SELECT DISTINCT sha256 FROM artifacts WHERE release_id = $1`, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	blobs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, nil, err
+	}
+	// A savepoint, so that a refused delete leaves the transaction usable.
+	sp, err := m.tx.Begin(m.ctx())
+	if err != nil {
+		return 0, nil, err
+	}
+	tag, err := sp.Exec(m.ctx(), `DELETE FROM releases WHERE id = $1`, id)
+	if isForeignKeyViolation(err) {
+		sp.Rollback(m.ctx())
+		return 0, nil, errf(http.StatusConflict, "the release has deployments and is kept for their history")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := sp.Commit(m.ctx()); err != nil {
+		return 0, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, nil, store.ErrNotFound
+	}
+	for _, sha := range blobs {
+		if err := s.removeBlobIfUnused(m.ctx(), m.tx, m.tenant.ID, sha); err != nil {
+			return 0, nil, err
+		}
+	}
+	return http.StatusNoContent, nil, m.audit("release.deleted", map[string]any{"release": id})
+}
+
+// removeBlobIfUnused deletes a stored file no artifact of the tenant
+// refers to. The row lock on the tenant keeps an upload of the same
+// content from racing with it.
+func (s *Server) removeBlobIfUnused(ctx context.Context, tx pgx.Tx, tenantID int64, sha256hex string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE`, tenantID); err != nil {
+		return err
+	}
+	var used bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM artifacts WHERE sha256 = $1)`,
+		sha256hex).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return nil
+	}
+	return s.Artifacts.Remove(tenantID, sha256hex)
+}
+
+// uploadArtifact stores the request body as a file of a release. It does
+// not use the mgmt wrapper: the upload runs before the transaction, so a
+// slow upload holds no database connection.
+func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request) {
+	out, err := s.upload(r, r.PathValue("file"), r.Body)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// upload stores body as the file filename of the release in the URL.
+func (s *Server) upload(r *http.Request, filename string, body io.Reader) (map[string]any, error) {
+	c, tenant, err := s.authorizeTenant(r, "operator")
+	if err != nil {
+		return nil, err
+	}
+	kind, err := artifact.Kind(filename)
+	if err != nil {
+		return nil, errf(http.StatusBadRequest, err.Error())
+	}
+	releaseID, err := strconv.ParseInt(r.PathValue("release"), 10, 64)
+	if err != nil {
+		return nil, store.ErrNotFound
+	}
+	// Check the release before taking the upload.
+	err = s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM releases WHERE id = $1)`,
+			releaseID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return store.ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	info, err := s.Artifacts.Put(tenant.ID, body, s.Cfg.MaxArtifactBytes)
+	if errors.Is(err, artifact.ErrTooLarge) {
+		return nil, errf(http.StatusRequestEntityTooLarge, "file is larger than the server accepts")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if info.Size == 0 {
+		err = errf(http.StatusBadRequest, "empty file")
+	}
+	if err == nil {
+		err = s.recordArtifact(r, c, tenant, releaseID, filename, kind, info, &out)
+	}
+	if err != nil {
+		// The file is on disk but not recorded: remove it unless another
+		// artifact has the same content.
+		cleanup := context.WithoutCancel(r.Context())
+		if cerr := s.Store.InTenant(cleanup, tenant.ID, func(tx pgx.Tx) error {
+			return s.removeBlobIfUnused(cleanup, tx, tenant.ID, info.SHA256)
+		}); cerr != nil {
+			s.Log.Error("remove unrecorded upload", "err", cerr)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, releaseID int64,
+	filename, kind string, info artifact.Info, out *map[string]any) error {
+	return s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
+		ctx := r.Context()
+		m := &mgmtCtx{r: r, tx: tx, caller: c, tenant: tenant}
+		// Serializes uploads and blob removal within the tenant.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE`, tenant.ID); err != nil {
+			return err
+		}
+		var deployed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM actions WHERE release_id = $1)`,
+			releaseID).Scan(&deployed); err != nil {
+			return err
+		}
+		if deployed {
+			return errf(http.StatusConflict, "the release was deployed and can no longer change")
+		}
+		if tenant.MaxStorageBytes != nil {
+			var used int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM
+				(SELECT DISTINCT sha256, size FROM artifacts) a`).Scan(&used); err != nil {
+				return err
+			}
+			if used+info.Size > *tenant.MaxStorageBytes {
+				return errf(http.StatusForbidden, "storage quota of the tenant is reached")
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO artifacts (tenant_id, release_id, filename, kind, size, sha1, md5, sha256)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			tenant.ID, releaseID, filename, kind, info.Size, info.SHA1, info.MD5, info.SHA256)
+		if isUniqueViolation(err) {
+			return errf(http.StatusConflict, "the release has this file already, or already has a .swu")
+		}
+		if isForeignKeyViolation(err) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := m.audit("artifact.uploaded", map[string]any{"release": releaseID, "filename": filename,
+			"sha256": info.SHA256, "size": info.Size}); err != nil {
+			return err
+		}
+		*out, err = m.releaseJSON(releaseID)
+		return err
+	})
+}
+
+// Deployments
+
+const deploymentSelect = `SELECT a.id, a.kind, a.status, a.created_at, a.updated_at,
+	d.controller_id, r.id, r.name, r.version
+	FROM actions a JOIN devices d ON d.id = a.device_id JOIN releases r ON r.id = a.release_id`
+
+func scanDeployment(row pgx.Row) (map[string]any, error) {
+	var id, relID int64
+	var kind, status, cid, relName, relVersion string
+	var created, updated time.Time
+	if err := row.Scan(&id, &kind, &status, &created, &updated, &cid, &relID, &relName, &relVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, store.ErrNotFound
+		}
+		return nil, err
+	}
+	return map[string]any{"id": id, "type": kind, "status": status, "created_at": created,
+		"updated_at": updated, "controller_id": cid,
+		"release": map[string]any{"id": relID, "name": relName, "version": relVersion}}, nil
+}
+
+func (s *Server) listDeployments(m *mgmtCtx) (int, any, error) {
+	query, args := deploymentSelect, []any{}
+	if cid := m.r.URL.Query().Get("device"); cid != "" {
+		query += ` WHERE d.controller_id = $1`
+		args = append(args, cid)
+	}
+	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY a.id DESC LIMIT 1000`, args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		d, err := scanDeployment(rows)
+		if err != nil {
+			return 0, nil, err
+		}
+		out = append(out, d)
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+func (m *mgmtCtx) actionID() (int64, error) {
+	id, err := strconv.ParseInt(m.r.PathValue("action"), 10, 64)
+	if err != nil {
+		return 0, store.ErrNotFound
+	}
+	return id, nil
+}
+
+func (s *Server) getDeployment(m *mgmtCtx) (int, any, error) {
+	id, err := m.actionID()
+	if err != nil {
+		return 0, nil, err
+	}
+	d, err := scanDeployment(m.tx.QueryRow(m.ctx(), deploymentSelect+` WHERE a.id = $1`, id))
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), `SELECT at, source, execution, finished, progress_cnt, progress_of, details
+		FROM action_status WHERE action_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	history := []map[string]any{}
+	for rows.Next() {
+		var at time.Time
+		var source, execution, finished string
+		var cnt, of *int
+		var details []byte
+		if err := rows.Scan(&at, &source, &execution, &finished, &cnt, &of, &details); err != nil {
+			return 0, nil, err
+		}
+		history = append(history, map[string]any{"at": at, "source": source, "execution": execution,
+			"finished": finished, "progress_cnt": cnt, "progress_of": of, "details": json.RawMessage(details)})
+	}
+	d["history"] = history
+	return http.StatusOK, d, rows.Err()
+}
+
+// createDeployment assigns a release to a device. A deployment the device
+// still has open is cancelled first: at once if the device never fetched
+// it, otherwise by asking the device.
+func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		ControllerID string `json:"controller_id"`
+		ReleaseID    int64  `json:"release_id"`
+		Type         string `json:"type"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	if in.Type == "" {
+		in.Type = "forced"
+	}
+	if in.Type != "forced" && in.Type != "soft" {
+		return 0, nil, errf(http.StatusBadRequest, "type must be forced or soft")
+	}
+	var deviceID int64
+	err := m.tx.QueryRow(m.ctx(), `SELECT id FROM devices WHERE controller_id = $1 FOR UPDATE`,
+		in.ControllerID).Scan(&deviceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, errf(http.StatusBadRequest, "no such device")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	var hasSWU bool
+	if err := m.tx.QueryRow(m.ctx(), `SELECT EXISTS (SELECT 1 FROM artifacts
+		WHERE release_id = $1 AND kind = 'swu')`, in.ReleaseID).Scan(&hasSWU); err != nil {
+		return 0, nil, err
+	}
+	if !hasSWU {
+		return 0, nil, errf(http.StatusBadRequest, "no such release, or it has no .swu yet")
+	}
+
+	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, in.ReleaseID, in.Type, m.caller.actor(), nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := m.audit("deployment.created", map[string]any{"deployment": id, "device": in.ControllerID,
+		"release": in.ReleaseID, "type": in.Type}); err != nil {
+		return 0, nil, err
+	}
+	d, err := scanDeployment(m.tx.QueryRow(m.ctx(), deploymentSelect+` WHERE a.id = $1`, id))
+	return http.StatusCreated, d, err
+}
+
+// assign creates the action that deploys a release to a device. An action
+// the device still has open is cancelled first. rolloutID is nil for a
+// deployment made by hand.
+func assign(ctx context.Context, tx pgx.Tx, tenantID, deviceID, releaseID int64, kind, actor string,
+	rolloutID *int64) (int64, error) {
+	rows, err := tx.Query(ctx, `SELECT id, status FROM actions WHERE device_id = $1
+		AND status IN ('pending', 'retrieved', 'running') ORDER BY id`, deviceID)
+	if err != nil {
+		return 0, err
+	}
+	type open struct {
+		ID     int64
+		Status string
+	}
+	opens, err := pgx.CollectRows(rows, pgx.RowToStructByPos[open])
+	if err != nil {
+		return 0, err
+	}
+	for _, o := range opens {
+		if err := requestCancel(ctx, tx, tenantID, o.ID, o.Status, "Replaced by a new deployment."); err != nil {
+			return 0, err
+		}
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO actions
+		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id)
+		SELECT $1, d.id, $3, $4, $5, d.installed_release_id FROM devices d WHERE d.id = $2
+		RETURNING id`, tenantID, deviceID, releaseID, kind, rolloutID).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, store.AddActionStatus(ctx, tx, tenantID, id, "server", "", "", nil, nil,
+		[]string{"Deployment created by " + actor + "."})
+}
+
+// requestCancel cancels an open action: directly when the device has not
+// fetched it, else by offering the device a cancel action.
+func requestCancel(ctx context.Context, tx pgx.Tx, tenantID, actionID int64, status, reason string) error {
+	next := "canceling"
+	if status == "pending" {
+		next = "canceled"
+	}
+	return store.SetActionStatus(ctx, tx, tenantID, actionID, next, "server", "", "", nil, nil,
+		[]string{reason})
+}
+
+func (s *Server) cancelDeployment(m *mgmtCtx) (int, any, error) {
+	id, err := m.actionID()
+	if err != nil {
+		return 0, nil, err
+	}
+	var status string
+	err = m.tx.QueryRow(m.ctx(), `SELECT status FROM actions WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, store.ErrNotFound
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	switch status {
+	case "pending", "retrieved", "running":
+		if err := requestCancel(m.ctx(), m.tx, m.tenant.ID, id, status,
+			"Cancel requested by "+m.caller.actor()+"."); err != nil {
+			return 0, nil, err
+		}
+		if err := m.audit("deployment.cancel_requested", map[string]any{"deployment": id}); err != nil {
+			return 0, nil, err
+		}
+	case "canceling":
+		// Already asked.
+	default:
+		return 0, nil, errf(http.StatusConflict, "the deployment is closed")
+	}
+	d, err := scanDeployment(m.tx.QueryRow(m.ctx(), deploymentSelect+` WHERE a.id = $1`, id))
+	return http.StatusOK, d, err
+}
+
+func (s *Server) listAudit(m *mgmtCtx) (int, any, error) {
+	rows, err := m.tx.Query(m.ctx(), `SELECT at, actor, event, detail FROM audit_log
+		ORDER BY id DESC LIMIT 1000`)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var at time.Time
+		var actor, event string
+		var detail []byte
+		if err := rows.Scan(&at, &actor, &event, &detail); err != nil {
+			return 0, nil, err
+		}
+		out = append(out, map[string]any{"at": at, "actor": actor, "event": event,
+			"detail": json.RawMessage(detail)})
+	}
+	return http.StatusOK, out, rows.Err()
+}
