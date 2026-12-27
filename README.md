@@ -32,8 +32,8 @@ fleet with it.
   Range requests
 - groups of devices by hardware type, location and tags, and rollouts
   for a group
-- deployments to one device, and rollouts to many: groups by percent
-  steps, start time, pause, stop on failures, roll back
+- deployments to one device, and rollouts to many: in steps by percent,
+  start time, pause, stop on failures, roll back
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key

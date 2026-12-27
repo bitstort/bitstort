@@ -426,7 +426,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
     post:
-      summary: "Create a rollout; devices and groups are fixed now"
+      summary: "Create a rollout; devices and steps are fixed now"
       description: "Role: operator."
       requestBody:
         content:
@@ -451,7 +451,7 @@ paths:
       - {name: tenant, in: path, required: true, schema: {type: string}}
       - {name: rollout, in: path, required: true, schema: {type: string}}
     get:
-      summary: "One rollout with its groups"
+      summary: "One rollout with its steps"
       description: "Role: viewer."
       responses:
         "2XX":

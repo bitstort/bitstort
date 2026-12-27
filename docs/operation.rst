@@ -325,13 +325,14 @@ Rollouts
 A rollout gives one release to many devices in steps.
 
 - The devices are chosen by a filter (tags, or all devices) when the
-  rollout is created, and split into groups by the steps: ``10, 50, 100``
-  makes three groups that reach 10 %, 50 % and all of the devices. Devices
+  rollout is created, and split over the steps: ``10, 50, 100`` makes
+  three steps that reach 10 %, 50 % and all of the devices. Devices
   added later are not part of it.
 - A rollout starts when it is started, at once or at a given time.
-- The next group starts when ``success_percent`` of the current group has
-  installed the release.
-- If more than ``error_percent`` of a group fails, the rollout pauses.
+- The next step starts when ``success_percent`` of the current step's
+  devices have installed the release.
+- If more than ``error_percent`` of a step's devices fail, the rollout
+  pauses.
   Resume it, stop it, or roll it back.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.

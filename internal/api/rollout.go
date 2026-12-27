@@ -17,10 +17,14 @@ import (
 	"bitstort/internal/store"
 )
 
-// Rollouts: one release for the devices matching a filter, group by group.
-// The devices and the groups are fixed when the rollout is created. The
-// engine (RolloutTick) starts a group, watches its deployments and then
-// either starts the next group or pauses the rollout.
+// Rollouts: one release for the devices matching a filter, step by step.
+// The devices and the steps are fixed when the rollout is created. The
+// engine (RolloutTick) starts a step, watches its deployments and then
+// either starts the next step or pauses the rollout.
+//
+// A step was called a group before there were groups of devices, and
+// still is in the tables and in the names here (rollout_groups,
+// groupState); to a user it is a step.
 
 func (s *Server) registerRollouts(mux *http.ServeMux) {
 	const t = "/api/v1/tenants/{tenant}"
@@ -266,7 +270,7 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	out["devices"], out["installed"], out["failed"] = total.Devices, total.Installed, total.Failed
 	out["canceled"], out["open"] = total.Canceled, total.Open
 	if withGroups {
-		out["groups"] = groups
+		out["steps"] = groups
 	}
 	return out, nil
 }
@@ -609,7 +613,7 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 			}
 		}
 		if g == nil {
-			return finish("finished", "All groups are done.", "rollout.finished")
+			return finish("finished", "All steps are done.", "rollout.finished")
 		}
 		if g.Status == "scheduled" {
 			if err := startGroup(ctx, tx, tenantID, id, g.ID, releaseID, kind); err != nil {
@@ -619,7 +623,7 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 		}
 		switch {
 		case g.Failed*100 > errorPct*g.Devices:
-			return finish("paused", fmt.Sprintf("Group %d: %d of %d devices failed, more than %d %%.",
+			return finish("paused", fmt.Sprintf("Step %d: %d of %d devices failed, more than %d %%.",
 				g.Position, g.Failed, g.Devices, errorPct), "rollout.paused")
 		case g.Installed*100 >= success*g.Devices:
 			if _, err := tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now()
@@ -630,7 +634,7 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 		case g.Open == 0:
 			// Nothing is running any more and the group did not get
 			// there: a person has to decide.
-			return finish("paused", fmt.Sprintf("Group %d ended with %d of %d devices installed, below %d %%.",
+			return finish("paused", fmt.Sprintf("Step %d ended with %d of %d devices installed, below %d %%.",
 				g.Position, g.Installed, g.Devices, success), "rollout.paused")
 		}
 		return nil // the group is still at work

@@ -26,13 +26,13 @@
   <label>Devices with all of these tags (empty: all devices) <input name="tags" placeholder="prod, eu"></label>
   <label>Devices of this group <select name="group"><option value="">any</option>{{range .Data.groups}}<option value="{{.name}}">{{.name}} ({{n .devices}})</option>{{end}}</select></label>
   <label>Devices of this channel <select name="channel"><option value="">any</option>{{range .Data.channels}}<option value="{{.name}}">{{.name}}</option>{{end}}</select></label>
-  <label>Steps: share of the devices reached after each group, in percent <input name="steps" value="10, 50, 100" required></label>
-  <label>A group is done when this share has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>
-  <label>Pause when more than this share of a group fails, in percent <input name="error_percent" type="number" min="0" max="100" value="10" required></label>
+  <label>Steps: share of the devices reached after each step, in percent <input name="steps" value="10, 50, 100" required></label>
+  <label>A step is done when this share of its devices has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>
+  <label>Pause when more than this share of a step's devices fails, in percent <input name="error_percent" type="number" min="0" max="100" value="10" required></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <button>Create rollout</button>
 </form>
-<p class="hint">The devices and their groups are fixed when the rollout is created. It does not start by itself.</p>
+<p class="hint">The devices and their steps are fixed when the rollout is created. It does not start by itself.</p>
 {{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
 {{end}}
 {{end}}

@@ -110,7 +110,7 @@ func TestRollout(t *testing.T) {
 	r = e.want(201, "POST", "/api/v1/tenants/acme/rollouts", api, map[string]any{
 		"name": "two", "release_id": rel2, "filter": prod, "steps": []int{20, 100}, "error_percent": 20}).json(t)
 	second := jsonNumber(r["id"].(float64))
-	groups := r["groups"].([]any)
+	groups := r["steps"].([]any)
 	if len(groups) != 2 || groups[0].(map[string]any)["devices"] != float64(2) || groups[1].(map[string]any)["devices"] != float64(8) {
 		t.Fatalf("groups: %v", groups)
 	}
@@ -134,7 +134,7 @@ func TestRollout(t *testing.T) {
 	}
 	e.tick()
 	r = e.rollout(api, second)
-	if r["status"] != "running" || r["open"] != float64(8) || r["groups"].([]any)[0].(map[string]any)["status"] != "finished" {
+	if r["status"] != "running" || r["open"] != float64(8) || r["steps"].([]any)[0].(map[string]any)["status"] != "finished" {
 		t.Fatalf("after the first group: %v", r)
 	}
 	// Two of the eight fail: 25 %.
