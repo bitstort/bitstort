@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"math/big"
 	"mime/multipart"
@@ -138,10 +139,24 @@ func (b *browser) send(req *http.Request) (int, string) {
 	return res.StatusCode, string(body)
 }
 
-func (b *browser) get(path string) (int, string) {
+// open gets a page as it comes.
+func (b *browser) open(path string) (int, string) {
 	b.t.Helper()
 	req, _ := http.NewRequest("GET", b.e.srv.URL+path, nil)
 	return b.send(req)
+}
+
+var landingRE = regexp.MustCompile(`<a class="button" id="login" href="([^"]+)">Log in</a>`)
+
+// get gets a page as a person does who wants to see it: on the landing
+// page, which somebody without a session gets, it presses "Log in".
+func (b *browser) get(path string) (int, string) {
+	b.t.Helper()
+	code, body := b.open(path)
+	if m := landingRE.FindStringSubmatch(body); code == 401 && m != nil {
+		return b.open(html.UnescapeString(m[1]))
+	}
+	return code, body
 }
 
 var csrfRE = regexp.MustCompile(`name="csrf" value="([0-9a-f]+)"`)
@@ -180,6 +195,31 @@ func TestLoginAndUI(t *testing.T) {
 	api := e.tenant("acme")
 	e.tenant("other")
 	idp.email, idp.subject = "Ada@Example.com", "sub-ada"
+
+	// A visitor without a session gets the landing page, with the logo
+	// and a way to the login, and is not sent anywhere unasked. It is the
+	// same page whether the tenant in the address exists or not.
+	v := e.browser()
+	for path, login := range map[string]string{
+		"/ui/":                          `href="/auth/login?next=%2Fui%2F"`,
+		"/ui/t/acme/devices?group=east": `href="/auth/login?next=%2Fui%2Ft%2Facme%2Fdevices%3Fgroup%3Deast&amp;tenant=acme"`,
+		"/ui/t/nosuch/":                 `href="/auth/login?next=%2Fui%2Ft%2Fnosuch%2F&amp;tenant=nosuch"`,
+	} {
+		code, body := v.open(path)
+		if code != 401 || !strings.Contains(body, login) || !strings.Contains(body, `<img src="/ui/static/logo.svg" alt="" width="220"`) ||
+			!strings.Contains(body, "Software updates for fleets of devices") || strings.Contains(body, "Acme") {
+			t.Fatalf("landing page for %s: %d, want 401 with %s\n%s", path, code, login, body)
+		}
+	}
+	// A form sent without a session leads to the page it was on, without
+	// the complaint that there was no session.
+	if code, body := v.post("/ui/t/acme/do/device-create", url.Values{"controller_id": {"x"}}); code != 401 ||
+		!strings.Contains(body, `href="/auth/login?next=%2Fui%2Ft%2Facme%2Fdevices&amp;tenant=acme"`) {
+		t.Fatalf("form without a session: %d\n%s", code, body)
+	}
+	if idp.logins != 0 {
+		t.Fatalf("the landing page sent the visitor to the identity provider %d times", idp.logins)
+	}
 
 	// A person nobody entered is logged in at the identity provider but
 	// has no access.

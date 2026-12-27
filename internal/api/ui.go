@@ -46,7 +46,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -320,8 +320,9 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, code int, t
 	s.render(w, r, code, "message", p)
 }
 
-// uiError shows an error of a page. A person who is not logged in is sent
-// to the login.
+// uiError shows an error of a page. A person who is not logged in gets
+// the landing page, which leads to the login and back to the page asked
+// for.
 func (s *Server) uiError(w http.ResponseWriter, r *http.Request, err error) {
 	code, msg := http.StatusInternalServerError, "Something went wrong on the server."
 	var he *httpError
@@ -342,11 +343,30 @@ func (s *Server) uiError(w http.ResponseWriter, r *http.Request, err error) {
 				"No identity provider is configured on this server. The management API works with tokens.")
 			return
 		}
-		to := "/auth/login?next=" + url.QueryEscape(r.URL.Path)
+		// Back to this page after the login; after a form that was
+		// sent without a session, to where the pages start.
+		next := "/ui/"
+		if r.Method == http.MethodGet {
+			// Without the message of an action that was refused for
+			// want of a session: it would greet the person after the
+			// login.
+			u := *r.URL
+			q := u.Query()
+			q.Del("err")
+			q.Del("msg")
+			u.RawQuery = q.Encode()
+			next = u.RequestURI()
+		} else if tenant != "" {
+			next = "/ui/t/" + url.PathEscape(tenant) + "/"
+		}
+		to := "/auth/login?next=" + url.QueryEscape(next)
 		if tenant != "" {
 			to += "&tenant=" + url.QueryEscape(tenant)
 		}
-		http.Redirect(w, r, to, http.StatusFound)
+		// The same page for every address, whether there is such a
+		// tenant or not: it tells a visitor nothing about who is here.
+		w.Header().Set("Cache-Control", "no-store")
+		s.render(w, r, http.StatusUnauthorized, "landing", uiPage{Title: "Log in", Data: map[string]any{"login": to}})
 		return
 	}
 	s.renderMessage(w, r, code, http.StatusText(code), strings.ToUpper(msg[:1])+msg[1:]+".")
