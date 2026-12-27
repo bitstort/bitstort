@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/bitstort-logo.svg" alt="Bitstort" width="220"></p>
+
 # Bitstort
 
 A fleet management server for SWUpdate.

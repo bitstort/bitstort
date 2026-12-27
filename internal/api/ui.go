@@ -118,6 +118,13 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "max-age=300")
 		w.Write(css)
 	})
+	mux.HandleFunc("GET /ui/static/logo.svg", func(w http.ResponseWriter, r *http.Request) {
+		logo, _ := uiFS.ReadFile("ui/logo.svg")
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "max-age=300")
+		w.Write(logo)
+	})
 	mux.HandleFunc("GET /api/v1/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		doc, _ := uiFS.ReadFile("ui/openapi.yaml")
 		w.Header().Set("Content-Type", "application/yaml")
@@ -250,7 +257,7 @@ func uiHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
