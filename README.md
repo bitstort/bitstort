@@ -41,9 +41,9 @@ fleet with it.
 
 Tested against a real SWUpdate (`test/acceptance.sh`): install and
 confirmation, a failing update, cancel, a rollout, HTTPS with a device
-certificate, and the same over the native protocol with the patched
-SWUpdate. Delta update is covered by the Go tests on the server side
-only; it has not been run against a real SWUpdate yet.
+certificate, delta update, and the same over the native protocol with
+the patched SWUpdate. In the delta test the device rebuilt a 4 MiB image
+from its old one and downloaded less than half of the `.zck` file.
 
 Not there yet: an identity provider per tenant, certificate revocation
 lists, maintenance windows, enrolment of a device with a key of its own.
@@ -128,6 +128,8 @@ BITSTORT_TEST_DATABASE_URL=postgres://bitstort:PASSWORD@localhost/bitstort_test 
 
 # a real SWUpdate against the server
 SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
+# also HTTPS with a device certificate, and delta update
+SWUPDATE_TLS=1 SWUPDATE_DELTA=1 SWUPDATE=... BITSTORT_DATABASE_URL=... test/acceptance.sh
 ```
 
 ## Documentation

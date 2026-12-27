@@ -10,7 +10,8 @@
 # SWUpdate needs CONFIG_SURICATTA_HAWKBIT, CONFIG_RAW and CONFIG_BOOTLOADER_NONE,
 # and no CONFIG_SIGNED_IMAGES or CONFIG_HW_COMPATIBILITY. With SWUPDATE_TLS=1
 # the test also runs over HTTPS with a device certificate; that needs
-# CONFIG_SURICATTA_SSL and openssl. The database is
+# CONFIG_SURICATTA_SSL and openssl. With SWUPDATE_DELTA=1 it also runs a delta
+# update; that needs CONFIG_DELTA and CONFIG_ZSTD, and the zchunk tools. The database is
 # migrated and gets one new tenant per run. Needs curl, jq and cpio.
 
 set -eu
@@ -44,6 +45,10 @@ cleanup() {
 	if [ "$status" -ne 0 ]; then
 		echo "--- FAILED; last lines of the logs ---" >&2
 		tail -n 25 "$WORK"/*.log >&2 || true
+		# ACCEPTANCE_KEEP_LOGS=DIR keeps the whole logs of a failed run.
+		if [ -n "${ACCEPTANCE_KEEP_LOGS:-}" ]; then
+			mkdir -p "$ACCEPTANCE_KEEP_LOGS" && cp "$WORK"/*.log "$ACCEPTANCE_KEEP_LOGS"/ || true
+		fi
 	fi
 	rm -rf "$WORK"
 	exit "$status"
@@ -100,6 +105,65 @@ EOF
 }
 
 # start_swupdate [EXTRA SURICATTA OPTIONS]
+# make_delta VERSION: a release for delta update. delta-VERSION.img is the
+# old image with a part changed; the SWU holds only the header of its ZCK
+# file, and the device gets the ZCK file's address from the server.
+make_delta() {
+	local dir="$WORK/delta-$1" hsize
+	mkdir -p "$dir"
+	cp "$WORK/delta-old.img" "$WORK/delta-$1.img"
+	# Change 200 KiB in the middle and add the version at the start.
+	head -c 204800 /dev/urandom | dd of="$WORK/delta-$1.img" bs=1024 seek=1500 conv=notrunc status=none
+	printf 'release %s' "$1" | dd of="$WORK/delta-$1.img" conv=notrunc status=none
+	zck --output "$WORK/rootfs-$1.zck" -u --chunk-hash-type sha256 "$WORK/delta-$1.img" >/dev/null
+	hsize="$(zck_read_header -v "$WORK/rootfs-$1.zck" | grep "Header size" | cut -d: -f2 | tr -d ' ')"
+	head -c "$hsize" "$WORK/rootfs-$1.zck" >"$dir/rootfs.zck.header"
+	cat >"$dir/sw-description" <<EOF
+software = {
+	version = "$1";
+	images: (
+		{
+			filename = "rootfs.zck.header";
+			type = "delta";
+			device = "$WORK/target/delta.img";
+			properties: {
+				url = "dynamic";
+				zckfile = "rootfs-$1.zck";
+				chain = "raw";
+				source = "$WORK/target/delta-source.img";
+				zckloglevel = "error";
+			};
+		}
+	);
+}
+EOF
+	(cd "$dir" && printf 'sw-description\nrootfs.zck.header\n' | cpio -o -H crc --quiet >"$WORK/delta-$1.swu")
+}
+
+# delta_release VERSION: upload a delta release, print its id.
+delta_release() {
+	local id
+	id="$("$WORK/bitstort" release create delta "$1" | jq -r .id)"
+	"$WORK/bitstort" release upload "$id" "$WORK/delta-$1.swu" >/dev/null
+	"$WORK/bitstort" release upload "$id" "$WORK/rootfs-$1.zck" >/dev/null
+	echo "$id"
+}
+
+# delta_installed VERSION: the device has built the new image.
+delta_installed() {
+	cmp -s "$WORK/target/delta.img" "$WORK/delta-$1.img"
+}
+
+# delta_was_partial VERSION: the device downloaded less than half of the
+# ZCK file, by its own account.
+delta_was_partial() {
+	local fetched whole
+	fetched="$(grep "Total bytes to be downloaded" "$WORK/swupdate.log" | tail -n 1 | sed 's/.*: *//')"
+	whole="$(stat -c %s "$WORK/rootfs-$1.zck")"
+	[ -n "$fetched" ] && [ "$fetched" -gt 0 ] && [ "$fetched" -lt $((whole / 2)) ] ||
+		fail "delta update downloaded ${fetched:-?} of $whole bytes"
+}
+
 start_swupdate() {
 	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
 		"-S hawkbit -t $TENANT -u $URL -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
@@ -206,6 +270,23 @@ wait_for 30 "the rollout to finish" rollout_is finished
 	fail "the figures do not show release 3.0.0 on one online device"
 stop_swupdate
 
+if [ -n "${SWUPDATE_DELTA:-}" ]; then
+	step "delta update over DDI (SWUpdate built with CONFIG_DELTA)"
+	head -c 4194304 /dev/urandom >"$WORK/delta-old.img"
+	cp "$WORK/delta-old.img" "$WORK/target/delta-source.img"
+	: >"$WORK/target/delta.img"
+	make_delta 1.0
+	RELEASE="$(delta_release 1.0)"
+	"$WORK/bitstort" deploy dev1 "$RELEASE" >/dev/null
+	start_swupdate
+	wait_for 90 "the image built from the old one and the downloaded chunks" delta_installed 1.0
+	delta_was_partial 1.0
+	stop_swupdate
+	start_swupdate "-c 2"
+	wait_for 30 "the delta deployment to finish" sh -c "'$WORK/bitstort' device show dev1 | jq -e '.installed.name == \"delta\"' >/dev/null"
+	stop_swupdate
+fi
+
 if [ -n "${SWUPDATE_TLS:-}" ]; then
 	step "HTTPS with a device certificate (SWUpdate built with CONFIG_SURICATTA_SSL)"
 	kill "$SERVER_PID" && wait "$SERVER_PID" 2>/dev/null || true
@@ -252,6 +333,10 @@ suricatta :
 	cafile = "$WORK/pki/server-ca.crt";
 	sslkey = "$WORK/pki/device.key";
 	sslcert = "$WORK/pki/device.crt";
+};
+delta :
+{
+	cafile = "$WORK/pki/server-ca.crt";
 };
 EOF
 	# The first poll registers the device by its certificate.
@@ -308,6 +393,19 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	wait_for 20 "the deployment to finish" deployment_now finished
 	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "5.0.0"' >/dev/null ||
 		fail "the device does not show release 5.0.0 as installed"
+
+	if [ -n "${SWUPDATE_DELTA:-}" ]; then
+		step "native protocol: delta update"
+		[ -f "$WORK/delta-old.img" ] || fail "the delta scenario over DDI did not run"
+		make_delta 2.0
+		RELEASE="$(delta_release 2.0)"
+		ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+		wait_for 60 "the image built from the old one and the downloaded chunks" delta_installed 2.0
+		delta_was_partial 2.0
+		stop_swupdate
+		start_native "-c 2"
+		wait_for 20 "the delta deployment to finish" deployment_now finished
+	fi
 
 	step "native protocol: a failing update is reported with the device's log"
 	RELEASE="$("$WORK/bitstort" release create image bad-native | jq -r .id)"
