@@ -28,4 +28,8 @@
 </tr>{{end}}
 </tbody>
 </table>
+{{if $d.log}}
+<h2>Log of the device</h2>
+<pre class="secret">{{$d.log}}</pre>
+{{end}}
 {{end}}

@@ -34,10 +34,13 @@ type Server struct {
 
 	oidcMu     sync.Mutex
 	oidcClient *oidcClient
+
+	hub deviceHub
 }
 
 func New(st *store.Store, art *artifact.Storage, cfg config.Config, log *slog.Logger, urlKey []byte) *Server {
-	return &Server{Store: st, Artifacts: art, Cfg: cfg, Log: log, urlKey: urlKey}
+	return &Server{Store: st, Artifacts: art, Cfg: cfg, Log: log, urlKey: urlKey,
+		hub: deviceHub{conns: map[int64]*nativeConn{}}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -50,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 		io.WriteString(w, "ok\n")
 	})
 	s.registerDDI(mux)
+	s.registerNative(mux)
 	s.registerMgmt(mux)
 	s.registerAuth(mux)
 	s.registerUI(mux)

@@ -110,6 +110,10 @@ func (s *Server) ddi(fn func(c *ddiCtx) (int, any, error)) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			if _, err := tx.Exec(r.Context(), `UPDATE devices SET protocol = 'ddi'
+				WHERE id = $1 AND protocol <> 'ddi'`, dev.ID); err != nil {
+				return err
+			}
 			code, body, err = fn(&ddiCtx{w: w, r: r, tx: tx, tenant: tenant, dev: dev})
 			return err
 		})
@@ -472,20 +476,24 @@ func (s *Server) ddiDeploymentFeedback(c *ddiCtx) (int, any, error) {
 		return http.StatusOK, nil, nil
 	}
 
-	// The action is closed. What the device runs may have changed, so ask
-	// for its attributes again.
+	return http.StatusOK, nil, actionClosed(c.ctx(), c.tx, c.tenant.ID, c.dev, act, status)
+}
+
+// actionClosed notes what follows from the end of an action. What the
+// device runs may have changed, so it is asked for its attributes again.
+func actionClosed(ctx context.Context, tx pgx.Tx, tenantID int64, dev ddiDevice, act ddiAction, status string) error {
+	var err error
 	if status == "finished" {
-		_, err = c.tx.Exec(c.ctx(), `UPDATE devices SET request_attributes = true,
-			installed_release_id = $2 WHERE id = $1`, c.dev.ID, act.ReleaseID)
+		_, err = tx.Exec(ctx, `UPDATE devices SET request_attributes = true,
+			installed_release_id = $2 WHERE id = $1`, dev.ID, act.ReleaseID)
 	} else {
-		_, err = c.tx.Exec(c.ctx(), `UPDATE devices SET request_attributes = true WHERE id = $1`, c.dev.ID)
+		_, err = tx.Exec(ctx, `UPDATE devices SET request_attributes = true WHERE id = $1`, dev.ID)
 	}
 	if err != nil {
-		return 0, nil, err
+		return err
 	}
-	err = store.Audit(c.ctx(), c.tx, c.tenant.ID, "device:"+c.dev.ControllerID, "deployment."+status,
+	return store.Audit(ctx, tx, tenantID, "device:"+dev.ControllerID, "deployment."+status,
 		map[string]any{"deployment": act.ID, "release": act.ReleaseID})
-	return http.StatusOK, nil, err
 }
 
 func (s *Server) ddiCancel(c *ddiCtx) (int, any, error) {

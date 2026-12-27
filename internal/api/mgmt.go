@@ -439,7 +439,7 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 // Devices
 
 const deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
-	d.tags, d.disabled, r.id, r.name, r.version
+	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate
 	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id`
 
 func scanDevice(row pgx.Row) (map[string]any, error) {
@@ -451,8 +451,10 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var relName, relVersion *string
 	var tags []string
 	var disabled bool
+	var protocol, ustate, slot, swupdate string
+	var bootcount *int
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
-		&tags, &disabled, &relID, &relName, &relVersion); err != nil {
+		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -468,6 +470,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"tags":          tags,
 		"disabled":      disabled,
 		"installed":     nil,
+		"protocol":      protocol,
+		"ustate":        ustate,
+		"slot":          slot,
+		"bootcount":     bootcount,
+		"swupdate":      swupdate,
 	}
 	if relID != nil {
 		out["installed"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
@@ -981,7 +988,18 @@ func (s *Server) getDeployment(m *mgmtCtx) (int, any, error) {
 			"finished": finished, "progress_cnt": cnt, "progress_of": of, "details": json.RawMessage(details)})
 	}
 	d["history"] = history
-	return http.StatusOK, d, rows.Err()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	rows.Close()
+	// The device's log of a failed update, if it sent one.
+	var log string
+	err = m.tx.QueryRow(m.ctx(), `SELECT log FROM action_logs WHERE action_id = $1`, id).Scan(&log)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, err
+	}
+	d["log"] = log
+	return http.StatusOK, d, nil
 }
 
 // createDeployment assigns a release to a device. A deployment the device

@@ -130,6 +130,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		}
 		go server.RunRolloutEngine(ctx, 5*time.Second)
 		go server.RunHousekeeping(ctx, time.Hour)
+		go server.RunDeviceHub(ctx)
 		errc := make(chan error, 1)
 		go func() {
 			log.Info("listening", "address", cfg.Listen, "tls", cfg.TLSCert != "")

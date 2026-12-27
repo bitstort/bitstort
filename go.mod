@@ -3,6 +3,7 @@ module bitstort
 go 1.26.8
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/jackc/pgx/v5 v5.14.0
 	golang.org/x/oauth2 v0.38.0
