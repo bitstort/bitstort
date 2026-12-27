@@ -347,7 +347,7 @@ func (s *Server) uiHome(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uiCreateTenant(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 	raw, _ := json.Marshal(map[string]string{"name": r.PostFormValue("name"),
-		"display_name": r.PostFormValue("display_name")})
+		"display_name": r.PostFormValue("display_name"), "admin_email": r.PostFormValue("admin_email")})
 	r2 := r.Clone(r.Context())
 	r2.Body = io.NopCloser(bytes.NewReader(raw))
 	if _, _, err := s.runProvider(r2, s.createTenant); err != nil {

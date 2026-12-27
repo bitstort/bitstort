@@ -21,7 +21,7 @@ import (
 
 const usage = `usage: bitstort <command>
 
-  tenant list | create NAME [DISPLAY NAME]
+  tenant list | create [-admin EMAIL] NAME [DISPLAY NAME]
   settings [KEY=VALUE ...]              show or change the tenant's settings
   metrics | audit
 
@@ -168,8 +168,15 @@ func main() {
 	case "tenant list":
 		request("GET", "/tenants", nil)
 	case "tenant create":
-		need(rest, 1, "tenant create NAME [DISPLAY NAME]")
-		request("POST", "/tenants", map[string]string{"name": rest[0], "display_name": strings.Join(rest[1:], " ")})
+		need(rest, 1, "tenant create [-admin EMAIL] NAME [DISPLAY NAME]")
+		body := map[string]string{}
+		if rest[0] == "-admin" {
+			need(rest, 3, "tenant create [-admin EMAIL] NAME [DISPLAY NAME]")
+			body["admin_email"] = rest[1]
+			rest = rest[2:]
+		}
+		body["name"], body["display_name"] = rest[0], strings.Join(rest[1:], " ")
+		request("POST", "/tenants", body)
 
 	case "device list":
 		q := ""

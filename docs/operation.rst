@@ -92,6 +92,13 @@ devices, releases, deployments, rollouts, people, tokens and audit log,
 and sees nothing of another tenant: another tenant's address answers
 "not found".
 
+Handing a tenant to a customer: a provider admin creates the tenant
+together with its first admin, in the UI ("First admin") or with
+``bitstort tenant create -admin carol@example.com NAME``. That person logs
+in at the identity provider with this address, lands directly in the
+tenant, and adds further people there under Settings. Somebody who
+belongs to one tenant never sees the list of tenants.
+
 People and tokens belong either to one tenant or to the provider. Those of
 the provider work in every tenant. Only a provider admin creates tenants,
 suspends them and sets their limits.

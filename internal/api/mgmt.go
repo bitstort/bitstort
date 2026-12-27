@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -290,18 +291,35 @@ func (s *Server) createTenant(r *http.Request, c caller) (int, any, error) {
 	var in struct {
 		Name        string `json:"name"`
 		DisplayName string `json:"display_name"`
+		// AdminEmail is the tenant's first admin: the person the tenant
+		// is handed to. More people are added in the tenant.
+		AdminEmail string `json:"admin_email"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		return 0, nil, errf(http.StatusBadRequest, "malformed JSON: "+err.Error())
 	}
+	in.AdminEmail = strings.ToLower(strings.TrimSpace(in.AdminEmail))
+	badEmail := false
 	err := s.Store.InProvider(r.Context(), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), `INSERT INTO tenants (name, display_name) VALUES ($1, $2)`,
-			in.Name, in.DisplayName); err != nil {
+		var id int64
+		if err := tx.QueryRow(r.Context(), `INSERT INTO tenants (name, display_name) VALUES ($1, $2)
+			RETURNING id`, in.Name, in.DisplayName).Scan(&id); err != nil {
 			return err
 		}
-		return store.Audit(r.Context(), tx, 0, c.actor(), "tenant.created", map[string]any{"tenant": in.Name})
+		detail := map[string]any{"tenant": in.Name}
+		if in.AdminEmail != "" {
+			if _, err := tx.Exec(r.Context(), `INSERT INTO users (tenant_id, email, role)
+				VALUES ($1, $2, 'admin')`, id, in.AdminEmail); err != nil {
+				badEmail = isCheckViolation(err)
+				return err
+			}
+			detail["admin"] = in.AdminEmail
+		}
+		return store.Audit(r.Context(), tx, 0, c.actor(), "tenant.created", detail)
 	})
 	switch {
+	case badEmail:
+		return 0, nil, errf(http.StatusBadRequest, "admin_email is not an e-mail address")
 	case isUniqueViolation(err):
 		return 0, nil, errf(http.StatusConflict, "a tenant with this name exists")
 	case isCheckViolation(err):

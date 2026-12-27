@@ -17,7 +17,9 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Name in addresses <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}"></label>
   <label>Display name <input name="display_name"></label>
+  <label>First admin, e-mail address <input name="admin_email" type="email" placeholder="optional"></label>
   <button>Create tenant</button>
 </form>
+<p class="hint">The first admin is the person the tenant is handed to. They log in at the identity provider with this address, land in their tenant, and add further people there under Settings. They see nothing of other tenants.</p>
 {{end}}
 {{end}}

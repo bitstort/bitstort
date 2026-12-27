@@ -343,6 +343,46 @@ func TestProviderUI(t *testing.T) {
 	}
 	b.mustGet("/ui/t/globex/settings", "Polling interval")
 	b.mustGet("/ui/t/acme/", "Overview")
+
+	// A tenant is handed to a customer: created with its first admin.
+	if code, body := b.post("/ui/tenants", url.Values{"csrf": {csrf}, "name": {"bad"}, "admin_email": {"not an address"}}); code != 200 ||
+		!strings.Contains(body, "not an e-mail address") || strings.Contains(body, `href="/ui/t/bad/"`) {
+		t.Fatalf("tenant with a bad address for its admin: %d", code)
+	}
+	b.post("/ui/tenants", url.Values{"csrf": {csrf}, "name": {"initech"}, "admin_email": {"Carol@Example.com"}})
+	api := "Bearer " + e.provider
+	e.device("initech", api, "carols-device")
+	e.device("acme", api, "acme-device")
+
+	// The customer logs in and lands in their tenant, and only there.
+	idp.email, idp.subject = "carol@example.com", "sub-carol"
+	carol := e.browser()
+	body := carol.mustGet("/ui/", "Overview")
+	if !strings.Contains(body, `aria-label="Tenant initech"`) || strings.Contains(body, "New tenant") {
+		t.Fatalf("the customer's first page:\n%s", body)
+	}
+	carol.mustGet("/ui/t/initech/devices", "carols-device")
+	carol.mustGet("/ui/t/initech/settings", "carol@example.com")
+	for _, path := range []string{"/ui/t/acme/", "/ui/t/acme/devices", "/ui/t/acme/devices/acme-device", "/ui/t/acme/settings"} {
+		if code, body := carol.get(path); code != 404 || strings.Contains(body, "acme-device") {
+			t.Fatalf("the customer at %s of another tenant: %d", path, code)
+		}
+	}
+	ccsrf := carol.csrf("/ui/t/initech/settings")
+	// The customer adds a colleague, and cannot create tenants.
+	carol.post("/ui/t/initech/do/user-set", url.Values{"csrf": {ccsrf}, "email": {"dave@example.com"}, "role": {"operator"},
+		"back": {"/ui/t/initech/settings"}})
+	carol.mustGet("/ui/t/initech/settings", "dave@example.com")
+	carol.post("/ui/tenants", url.Values{"csrf": {ccsrf}, "name": {"mine"}})
+	e.want(404, "GET", "/api/v1/tenants/mine", api, nil)
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/tenants", nil)
+	if code, body := carol.send(req); code != 403 || strings.Contains(body, "acme") {
+		t.Fatalf("the customer asking the API for all tenants: %d %s", code, body)
+	}
+	req, _ = http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
+	if code, _ := carol.send(req); code != 404 {
+		t.Fatalf("the customer at the API of another tenant: %d", code)
+	}
 }
 
 // Without an identity provider the UI says so and the API is unaffected.

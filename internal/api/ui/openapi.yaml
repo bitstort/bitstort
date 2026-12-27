@@ -54,6 +54,7 @@ paths:
               properties:
                 name: {type: string}
                 display_name: {type: string}
+                admin_email: {type: string, description: "The tenant's first admin"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
