@@ -270,6 +270,23 @@ wait_for 30 "the rollout to finish" rollout_is finished
 	fail "the figures do not show release 3.0.0 on one online device"
 stop_swupdate
 
+step "a release published to a channel reaches the device on it"
+"$WORK/bitstort" channel create stable >/dev/null
+"$WORK/bitstort" device channel dev1 stable >/dev/null
+make_swu 3.5.0
+RELEASE="$("$WORK/bitstort" release create image 3.5.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-3.5.0.swu" >/dev/null
+[ "$("$WORK/bitstort" channel publish stable "$RELEASE" | jq -r .deployed_devices)" = 1 ] ||
+	fail "publishing to the channel did not deploy to its one device"
+start_swupdate
+wait_for 60 "release 3.5.0 on the device" grep -q "release 3.5.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+channel_up_to_date() { [ "$("$WORK/bitstort" channel list | jq -r '.[0].up_to_date')" = 1 ]; }
+wait_for 30 "the channel to show the device as up to date" channel_up_to_date
+stop_swupdate
+"$WORK/bitstort" device channel dev1 >/dev/null
+
 if [ -n "${SWUPDATE_DELTA:-}" ]; then
 	step "delta update over DDI (SWUpdate built with CONFIG_DELTA)"
 	head -c 4194304 /dev/urandom >"$WORK/delta-old.img"

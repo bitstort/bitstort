@@ -204,7 +204,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List devices; ?tag=NAME filters by tag"
+      summary: "List devices; ?tag=NAME and ?channel=NAME filter"
       description: "Role: viewer."
       responses:
         "2XX":
@@ -240,7 +240,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
     patch:
-      summary: "Change name, tags or disabled"
+      summary: "Change name, tags, disabled or channel"
       description: "Role: operator."
       requestBody:
         content:
@@ -251,6 +251,7 @@ paths:
                 name: {type: string}
                 tags: {type: array, items: {}}
                 disabled: {type: boolean}
+                channel: {type: string}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -541,6 +542,72 @@ paths:
     get:
       summary: "The last 1000 audit events"
       description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List channels with their release and device counts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a channel"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels/{channel}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: channel, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One channel"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a channel; its devices follow no channel then"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels/{channel}/publish:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: channel, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Set the channel's release and deploy it to the channel's devices that do not run it; release_id null takes the release away"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                release_id: {type: integer, nullable: true}
+                type: {type: string}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

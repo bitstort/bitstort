@@ -6,7 +6,7 @@
 <dl>
   <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $r.release.id}}">{{$r.release.name}} {{$r.release.version}}</a> ({{$r.type}})</dd>
   <dt>Devices</dt><dd>{{n $r.devices}}: {{n $r.installed}} installed, {{n $r.failed}} failed, {{n $r.canceled}} cancelled, {{n $r.open}} open</dd>
-  <dt>Filter</dt><dd>{{if $r.filter.tags}}tags {{join $r.filter.tags}}{{else if $r.filter.controller_ids}}devices {{join $r.filter.controller_ids}}{{else}}all devices{{end}}</dd>
+  <dt>Filter</dt><dd>{{if $r.filter.channel}}channel {{$r.filter.channel}}{{if $r.filter.tags}}, {{end}}{{end}}{{if $r.filter.tags}}tags {{join $r.filter.tags}}{{else if $r.filter.controller_ids}}devices {{join $r.filter.controller_ids}}{{else if not $r.filter.channel}}all devices{{end}}</dd>
   <dt>Thresholds</dt><dd>group done at {{n $r.success_percent}} % installed; pause above {{n $r.error_percent}} % failed</dd>
   <dt>Start</dt><dd>{{if $r.start_at}}{{ts $r.start_at}}{{else}}by hand{{end}}</dd>
   <dt>Created</dt><dd>{{ts $r.created_at}} by {{$r.created_by}}</dd>

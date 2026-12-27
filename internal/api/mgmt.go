@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -56,6 +57,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+t+"/audit", s.mgmt(s.listAudit))
 	s.registerRollouts(mux)
 	s.registerCAs(mux)
+	s.registerChannels(mux)
 	s.registerMetrics(mux)
 }
 
@@ -439,8 +441,10 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 // Devices
 
 const deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
-	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate
-	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id`
+	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate,
+	coalesce(ch.name, '')
+	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id
+	LEFT JOIN channels ch ON ch.id = d.channel_id`
 
 func scanDevice(row pgx.Row) (map[string]any, error) {
 	var cid, name, address string
@@ -451,10 +455,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var relName, relVersion *string
 	var tags []string
 	var disabled bool
-	var protocol, ustate, slot, swupdate string
+	var protocol, ustate, slot, swupdate, channel string
 	var bootcount *int
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
-		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate); err != nil {
+		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate,
+		&channel); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -475,6 +480,7 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"slot":          slot,
 		"bootcount":     bootcount,
 		"swupdate":      swupdate,
+		"channel":       channel,
 	}
 	if relID != nil {
 		out["installed"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
@@ -482,12 +488,18 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	return out, nil
 }
 
-// listDevices lists devices, all or those with the tag in ?tag=.
+// listDevices lists devices, all or those with the tag in ?tag= and on the
+// channel in ?channel=.
 func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 	query, args := deviceSelect, []any{}
+	query += ` WHERE true`
 	if tag := m.r.URL.Query().Get("tag"); tag != "" {
-		query += ` WHERE d.tags @> $1`
 		args = append(args, []string{tag})
+		query += fmt.Sprintf(` AND d.tags @> $%d`, len(args))
+	}
+	if channel := m.r.URL.Query().Get("channel"); channel != "" {
+		args = append(args, channel)
+		query += fmt.Sprintf(` AND ch.name = $%d`, len(args))
 	}
 	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY d.controller_id LIMIT 1000`, args...)
 	if err != nil {
@@ -521,11 +533,23 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 		Name     *string   `json:"name"`
 		Tags     *[]string `json:"tags"`
 		Disabled *bool     `json:"disabled"`
+		// Channel is the channel the device follows; "" for none.
+		Channel *string `json:"channel"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
 	}
 	cid := m.r.PathValue("cid")
+	var channelID *int64
+	if in.Channel != nil && *in.Channel != "" {
+		err := m.tx.QueryRow(m.ctx(), `SELECT id FROM channels WHERE name = $1`, *in.Channel).Scan(&channelID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errf(http.StatusBadRequest, "no such channel")
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+	}
 	if in.Tags != nil {
 		if len(*in.Tags) > 32 {
 			return 0, nil, errf(http.StatusBadRequest, "at most 32 tags")
@@ -537,16 +561,28 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 			}
 		}
 	}
-	tag, err := m.tx.Exec(m.ctx(), `UPDATE devices SET name = coalesce($2, name),
-		tags = coalesce($3, tags), disabled = coalesce($4, disabled) WHERE controller_id = $1`,
-		cid, in.Name, in.Tags, in.Disabled)
+	var deviceID int64
+	err := m.tx.QueryRow(m.ctx(), `UPDATE devices SET name = coalesce($2, name),
+		tags = coalesce($3, tags), disabled = coalesce($4, disabled),
+		channel_id = CASE WHEN $5 THEN $6 ELSE channel_id END WHERE controller_id = $1 RETURNING id`,
+		cid, in.Name, in.Tags, in.Disabled, in.Channel != nil, channelID).Scan(&deviceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, store.ErrNotFound
+	}
 	if err != nil {
 		return 0, nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return 0, nil, store.ErrNotFound
-	}
 	detail := map[string]any{"device": cid}
+	if in.Channel != nil {
+		detail["channel"] = *in.Channel
+	}
+	// A device that joins a channel, or is enabled again, gets the
+	// channel's release if it is due.
+	if in.Channel != nil || in.Disabled != nil {
+		if _, err := channelSync(m.ctx(), m.tx, m.tenant.ID, nil, &deviceID, false); err != nil {
+			return 0, nil, err
+		}
+	}
 	if in.Tags != nil {
 		detail["tags"] = *in.Tags
 	}
@@ -754,7 +790,8 @@ func (s *Server) deleteRelease(m *mgmtCtx) (int, any, error) {
 	tag, err := sp.Exec(m.ctx(), `DELETE FROM releases WHERE id = $1`, id)
 	if isForeignKeyViolation(err) {
 		sp.Rollback(m.ctx())
-		return 0, nil, errf(http.StatusConflict, "the release has deployments and is kept for their history")
+		return 0, nil, errf(http.StatusConflict,
+			"the release has deployments, or is published in a channel, and is kept")
 	}
 	if err != nil {
 		return 0, nil, err

@@ -45,6 +45,8 @@ type deviceFilter struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 	// ControllerIDs limits the filter to these devices.
 	ControllerIDs []string `json:"controller_ids,omitempty"`
+	// Channel limits the filter to the devices that follow this channel.
+	Channel string `json:"channel,omitempty"`
 }
 
 // where is the filter as an SQL condition on the table devices, with its
@@ -66,6 +68,10 @@ func (f deviceFilter) where() (string, []any, error) {
 	if len(f.ControllerIDs) > 0 {
 		args = append(args, f.ControllerIDs)
 		cond += fmt.Sprintf(` AND controller_id = ANY($%d)`, len(args))
+	}
+	if f.Channel != "" {
+		args = append(args, f.Channel)
+		cond += fmt.Sprintf(` AND channel_id = (SELECT id FROM channels WHERE name = $%d)`, len(args))
 	}
 	return cond, args, nil
 }

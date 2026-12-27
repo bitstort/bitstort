@@ -222,9 +222,22 @@ func TestLoginAndUI(t *testing.T) {
 		t.Fatalf("rollout error:\n%s", body)
 	}
 	for path, want := range map[string]string{"/ui/t/acme/": "Installed releases", "/ui/t/acme/releases": "image 1.0",
-		"/ui/t/acme/rollouts": "to the lab", "/ui/t/acme/audit": "rollout.started"} {
+		"/ui/t/acme/rollouts": "to the lab", "/ui/t/acme/audit": "rollout.started",
+		"/ui/t/acme/channels": "No channel yet"} {
 		b.mustGet(path, want)
 	}
+
+	// Channels: create, put the device on it, publish.
+	b.post("/ui/t/acme/do/channel-create", url.Values{"csrf": {csrf}, "name": {"stable"}, "back": {"/ui/t/acme/channels"}})
+	b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {"Lab unit"}, "tags": {"lab"},
+		"channel": {"stable"}})
+	_, body = b.post("/ui/t/acme/do/channel-publish", url.Values{"csrf": {csrf}, "channel": {"stable"}, "release_id": {"1"},
+		"back": {"/ui/t/acme/channels"}})
+	if !strings.Contains(body, "Published: ") || !strings.Contains(body, "image 1.0") {
+		t.Fatalf("channel page after publish:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/devices?channel=stable", "dev1")
+	b.mustGet("/ui/t/acme/devices/dev1", `<option value="stable" selected>`)
 
 	// The session also works on the API, for reading; changing needs the
 	// CSRF token in a header.

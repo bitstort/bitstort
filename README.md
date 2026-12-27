@@ -30,6 +30,8 @@ fleet with it.
   Range requests
 - deployments to one device, and rollouts to many: groups by percent
   steps, start time, pause, stop on failures, roll back
+- channels: a release published to a channel is deployed to the devices
+  that follow it, also to those that join later
 - web UI, with login at an OpenID Connect identity provider, and roles
   viewer, operator, admin
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
@@ -40,7 +42,7 @@ fleet with it.
   it is a patch for SWUpdate in `contrib/swupdate`
 
 Tested against a real SWUpdate (`test/acceptance.sh`): install and
-confirmation, a failing update, cancel, a rollout, HTTPS with a device
+confirmation, a failing update, cancel, a rollout, a channel, HTTPS with a device
 certificate, delta update, and the same over the native protocol with
 the patched SWUpdate. In the delta test the device rebuilt a 4 MiB image
 from its old one and downloaded less than half of the `.zck` file.

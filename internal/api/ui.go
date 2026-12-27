@@ -46,7 +46,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases",
+	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases", "channels",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -144,6 +144,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.get("deployments", s.listDeployments); err != nil {
 			return "", err
 		}
+		if err := l.get("channels", s.listChannels); err != nil {
+			return "", err
+		}
 		return l.r.PathValue("cid"), l.get("releases", s.listReleases)
 	}))
 	mux.HandleFunc("GET "+t+"/releases", s.uiTenantPage("releases", "releases", func(l *uiLoader) (string, error) {
@@ -160,7 +163,16 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.get("rollouts", s.listRollouts); err != nil {
 			return "", err
 		}
+		if err := l.get("channels", s.listChannels); err != nil {
+			return "", err
+		}
 		return "Rollouts", l.get("releases", s.listReleases)
+	}))
+	mux.HandleFunc("GET "+t+"/channels", s.uiTenantPage("channels", "channels", func(l *uiLoader) (string, error) {
+		if err := l.get("channels", s.listChannels); err != nil {
+			return "", err
+		}
+		return "Channels", l.get("releases", s.listReleases)
 	}))
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.uiTenantPage("rollout", "rollouts", func(l *uiLoader) (string, error) {
 		return "Rollout", l.get("rollout", s.getRollout)
@@ -443,7 +455,23 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		back = home + "/devices"
 	case "device-edit":
 		_, err = s.call(r, "", s.patchDevice, map[string]any{"name": f("name"), "tags": splitList(f("tags")),
-			"disabled": f("disabled") != ""}, "cid", f("cid"))
+			"disabled": f("disabled") != "", "channel": f("channel")}, "cid", f("cid"))
+	case "channel-create":
+		_, err = s.call(r, "", s.createChannel, map[string]any{"name": f("name")})
+		msg = "Channel created."
+	case "channel-delete":
+		_, err = s.call(r, "", s.deleteChannel, nil, "channel", f("channel"))
+		msg = "Channel deleted."
+	case "channel-publish":
+		body := map[string]any{"release_id": nil}
+		if f("release_id") != "" {
+			body["release_id"] = num("release_id")
+		}
+		out, err = s.call(r, "", s.publishChannel, body, "channel", f("channel"))
+		msg = "Published: " + field(out, "deployed_devices") + " devices get the release."
+		if f("release_id") == "" {
+			msg = "The channel has no release now."
+		}
 	case "device-token":
 		out, err = s.call(r, "", s.rotateDeviceToken, nil, "cid", f("cid"))
 		if err == nil {
@@ -490,7 +518,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			success, errorPct := int(num("success_percent")), int(num("error_percent"))
 			out, err = s.call(r, "", s.createRollout, map[string]any{"name": f("name"), "release_id": num("release_id"),
-				"type": f("type"), "filter": map[string]any{"tags": splitList(f("tags"))}, "steps": steps,
+				"type": f("type"), "filter": map[string]any{"tags": splitList(f("tags")), "channel": f("channel")}, "steps": steps,
 				"success_percent": success, "error_percent": errorPct})
 		}
 		if err == nil {

@@ -147,6 +147,31 @@ A rollout gives one release to many devices in steps.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.
 
+Channels
+========
+
+A channel is a name such as ``stable`` or ``beta`` with at most one
+release. A device follows at most one channel; an operator puts it there.
+
+- Publishing a release to a channel deploys it at once to every device of
+  the channel that does not run it. An open deployment of another release
+  is cancelled, as with any new deployment.
+- A device that joins the channel later, or is enabled again, gets the
+  release then.
+- A device where the release failed or was cancelled is not tried again
+  by itself. Publishing the same release again tries those devices again.
+- Taking the release away from a channel stops this; deployments already
+  made go on.
+- A release that is published in a channel cannot be deleted.
+
+Publishing reaches all devices of the channel at once. To go in steps,
+make a rollout limited to the channel first, and publish the release when
+the rollout is through: the rollout brings the release to the devices that
+exist, the channel to those that come later.
+
+Devices do not choose their channel. Over both device protocols a device
+sees an ordinary deployment.
+
 Figures and audit log
 =====================
 

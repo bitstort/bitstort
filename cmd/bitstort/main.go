@@ -30,6 +30,11 @@ const usage = `usage: bitstort <command>
   device disable ID | enable ID
   device token ID                       new target token
   device rollback ID                    deploy the previous release again
+  device channel ID [CHANNEL]           put the device on a channel (none: off)
+
+  channel list | create NAME | delete NAME
+  channel publish NAME RELEASE-ID [soft]  deploy the release to the channel's devices
+  channel unpublish NAME                the channel has no release
 
   release list | show ID | create NAME VERSION | delete ID
   release upload ID FILE                a .swu or .zck file
@@ -38,7 +43,7 @@ const usage = `usage: bitstort <command>
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -186,6 +191,31 @@ func main() {
 	case "device token":
 		need(rest, 1, "device token ID")
 		request("POST", tenant()+"/devices/"+esc(rest[0])+"/token", nil)
+	case "device channel":
+		need(rest, 1, "device channel ID [CHANNEL]")
+		channel := ""
+		if len(rest) > 1 {
+			channel = rest[1]
+		}
+		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{"channel": channel})
+	case "channel list":
+		request("GET", tenant()+"/channels", nil)
+	case "channel create":
+		need(rest, 1, "channel create NAME")
+		request("POST", tenant()+"/channels", map[string]string{"name": rest[0]})
+	case "channel delete":
+		need(rest, 1, "channel delete NAME")
+		request("DELETE", tenant()+"/channels/"+esc(rest[0]), nil)
+	case "channel publish":
+		need(rest, 2, "channel publish NAME RELEASE-ID [soft]")
+		body := map[string]any{"release_id": number(rest[1], "RELEASE-ID")}
+		if len(rest) > 2 {
+			body["type"] = rest[2]
+		}
+		request("POST", tenant()+"/channels/"+esc(rest[0])+"/publish", body)
+	case "channel unpublish":
+		need(rest, 1, "channel unpublish NAME")
+		request("POST", tenant()+"/channels/"+esc(rest[0])+"/publish", map[string]any{"release_id": nil})
 	case "device rollback":
 		need(rest, 1, "device rollback ID")
 		request("POST", tenant()+"/devices/"+esc(rest[0])+"/rollback", nil)
@@ -232,6 +262,7 @@ func main() {
 	case "rollout create":
 		fs := flag.NewFlagSet("rollout create", flag.ExitOnError)
 		tags := fs.String("tags", "", "devices with all of these tags, separated by commas; empty: all devices")
+		channel := fs.String("channel", "", "devices of this channel")
 		steps := fs.String("steps", "100", "share of the devices reached after each group, in percent")
 		success := fs.Int("success", 100, "a group is done when this share has installed, in percent")
 		errorPct := fs.Int("error", 10, "pause when more than this share of a group fails, in percent")
@@ -240,9 +271,14 @@ func main() {
 		need(fs.Args(), 2, "rollout create [options] NAME RELEASE-ID")
 		body := map[string]any{"name": fs.Arg(0), "release_id": number(fs.Arg(1), "RELEASE-ID"),
 			"success_percent": *success, "error_percent": *errorPct, "filter": map[string]any{}}
+		filter := map[string]any{}
 		if *tags != "" {
-			body["filter"] = map[string]any{"tags": strings.Split(*tags, ",")}
+			filter["tags"] = strings.Split(*tags, ",")
 		}
+		if *channel != "" {
+			filter["channel"] = *channel
+		}
+		body["filter"] = filter
 		var list []int64
 		for _, s := range strings.Split(*steps, ",") {
 			list = append(list, number(strings.TrimSpace(s), "a step"))

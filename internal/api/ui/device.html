@@ -4,6 +4,7 @@
 <h1>{{$d.controller_id}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}</h1>
 <dl>
   <dt>Name</dt><dd>{{or $d.name "—"}}</dd>
+  <dt>Channel</dt><dd>{{or $d.channel "—"}}</dd>
   <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
   <dt>Installed</dt><dd>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</dd>
   <dt>Last poll</dt><dd>{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>
@@ -55,6 +56,7 @@
   <input type="hidden" name="cid" value="{{$d.controller_id}}">
   <label>Name <input name="name" value="{{$d.name}}"></label>
   <label>Tags, separated by commas <input name="tags" value="{{join $d.tags}}"></label>
+  <label>Channel <select name="channel"><option value="">none</option>{{range .Data.channels}}<option value="{{.name}}"{{if eq .name $d.channel}} selected{{end}}>{{.name}}</option>{{end}}</select></label>
   <label class="check"><input type="checkbox" name="disabled"{{if $d.disabled}} checked{{end}}> Disabled: refuse this device</label>
   <button>Save</button>
 </form>
