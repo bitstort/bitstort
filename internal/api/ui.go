@@ -197,6 +197,12 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.getRole("admin", "users", s.listUsers); err != nil {
 			return "", err
 		}
+		// The identity provider is the provider's to set.
+		if c, err := s.sessionCaller(l.r); err == nil {
+			l.data["provider_admin"] = c.memberships[0] == "admin"
+		}
+		l.data["callback"] = s.baseURL(l.r) + "/auth/callback"
+		l.data["address"] = s.baseURL(l.r) + "/ui/t/" + url.PathEscape(l.r.PathValue("tenant")) + "/"
 		return "Settings", l.get("cas", s.listCAs)
 	}))
 	mux.HandleFunc("POST "+t+"/do/{op}", s.uiDo)
@@ -301,12 +307,19 @@ func (s *Server) uiError(w http.ResponseWriter, r *http.Request, err error) {
 		s.Log.Error("page failed", "path", r.URL.Path, "err", err)
 	}
 	if code == http.StatusUnauthorized {
-		if s.Cfg.OIDCIssuer == "" {
+		// A page of a tenant logs in at the tenant's identity provider,
+		// if it has one.
+		tenant := r.PathValue("tenant")
+		if _, err := s.loginConfig(r.Context(), tenant); err != nil {
 			s.renderMessage(w, r, http.StatusNotFound, "No login",
 				"No identity provider is configured on this server. The management API works with tokens.")
 			return
 		}
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.Path), http.StatusFound)
+		to := "/auth/login?next=" + url.QueryEscape(r.URL.Path)
+		if tenant != "" {
+			to += "&tenant=" + url.QueryEscape(tenant)
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
 	s.renderMessage(w, r, code, http.StatusText(code), strings.ToUpper(msg[:1])+msg[1:]+".")
@@ -573,6 +586,14 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_gateway_token": f("auth_gateway_token") != "",
 			"auth_certificate":   f("auth_certificate") != "",
 			"auth_device_key":    f("auth_device_key") != ""})
+	case "tenant-login":
+		body := map[string]any{"oidc_issuer": f("oidc_issuer"), "oidc_client_id": f("oidc_client_id")}
+		// An empty field keeps the secret that is stored.
+		if f("oidc_client_secret") != "" {
+			body["oidc_client_secret"] = f("oidc_client_secret")
+		}
+		_, err = s.call(r, "admin", s.patchTenant, body)
+		msg = "Login settings saved."
 	case "enrolment-accept":
 		_, err = s.call(r, "", s.acceptEnrolmentByUser, nil, "enrolment", f("enrolment"))
 		msg = "Key accepted."

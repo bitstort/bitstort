@@ -86,6 +86,9 @@ paths:
                 auth_gateway_token: {type: boolean}
                 auth_certificate: {type: boolean}
                 auth_device_key: {type: boolean}
+                oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
+                oidc_client_id: {type: string}
+                oidc_client_secret: {type: string, description: "Never returned"}
                 status: {type: string}
                 max_devices: {type: integer}
                 max_storage_bytes: {type: integer}

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,9 +26,12 @@ import (
 // with that address binds the entry to the identity provider's subject,
 // and from then on only that subject may use it.
 //
-// One identity provider serves all tenants (BITSTORT_OIDC_*). The schema
-// already has login settings per tenant (tenants.login_settings) for a
-// tenant's own identity provider; that is not implemented yet.
+// The provider's identity provider (BITSTORT_OIDC_*) serves the people of
+// the provider and of every tenant that has none of its own. A tenant can
+// have its own identity provider (tenants.login_settings). Such a provider
+// is trusted for that tenant only: whatever it says about a person, a
+// login through it reaches nothing but the tenant's own entries, and the
+// tenant's entries are reached by no other login.
 
 const (
 	sessionCookie = "bitstort_session"
@@ -51,30 +55,61 @@ type oidcClient struct {
 	verifier *oidc.IDTokenVerifier
 }
 
-// oidc returns the client for the identity provider, reading its
-// configuration on first use. A failure is not kept: the next login tries
-// again.
-func (s *Server) oidc(ctx context.Context) (*oidcClient, error) {
-	if s.Cfg.OIDCIssuer == "" {
-		return nil, errf(http.StatusNotFound, "login is not configured on this server")
+// loginConfig says which identity provider a login uses.
+type loginConfig struct {
+	issuer, clientID, clientSecret string
+	// tenant is set for a tenant's own identity provider: the login is
+	// good for this tenant only.
+	tenant     *int64
+	tenantName string
+}
+
+// loginConfig picks the identity provider for a login that started at the
+// tenant named, or anywhere else for "". A tenant without one of its own,
+// and a name that is no tenant, get the provider's.
+func (s *Server) loginConfig(ctx context.Context, tenantName string) (loginConfig, error) {
+	if tenantName != "" {
+		t, err := s.Store.TenantByName(ctx, tenantName)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return loginConfig{}, err
+		}
+		if err == nil && t.OIDCIssuer != "" {
+			return loginConfig{t.OIDCIssuer, t.OIDCClientID, t.OIDCClientSecret, &t.ID, t.Name}, nil
+		}
 	}
+	if s.Cfg.OIDCIssuer == "" {
+		return loginConfig{}, errf(http.StatusNotFound, "login is not configured on this server")
+	}
+	return loginConfig{issuer: s.Cfg.OIDCIssuer, clientID: s.Cfg.OIDCClientID, clientSecret: s.Cfg.OIDCClientSecret}, nil
+}
+
+// oidc returns the client for an identity provider, reading the
+// provider's configuration on first use. A failure is not kept: the next
+// login tries again.
+func (s *Server) oidc(ctx context.Context, cfg loginConfig) (*oidcClient, error) {
+	key := cfg.issuer + "\x00" + cfg.clientID
 	s.oidcMu.Lock()
 	defer s.oidcMu.Unlock()
-	if s.oidcClient != nil {
-		return s.oidcClient, nil
+	if c := s.oidcClients[key]; c != nil {
+		return c, nil
 	}
-	provider, err := oidc.NewProvider(context.WithoutCancel(ctx), s.Cfg.OIDCIssuer)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	provider, err := oidc.NewProvider(ctx, cfg.issuer)
 	if err != nil {
 		return nil, err
 	}
-	s.oidcClient = &oidcClient{provider, provider.Verifier(&oidc.Config{ClientID: s.Cfg.OIDCClientID})}
-	return s.oidcClient, nil
+	if s.oidcClients == nil {
+		s.oidcClients = map[string]*oidcClient{}
+	}
+	s.oidcClients[key] = &oidcClient{provider, provider.Verifier(&oidc.Config{ClientID: cfg.clientID})}
+	return s.oidcClients[key], nil
 }
 
-func (s *Server) oauthConfig(c *oidcClient, r *http.Request) *oauth2.Config {
+func (s *Server) oauthConfig(c *oidcClient, cfg loginConfig, r *http.Request) *oauth2.Config {
 	return &oauth2.Config{
-		ClientID:     s.Cfg.OIDCClientID,
-		ClientSecret: s.Cfg.OIDCClientSecret,
+		ClientID:     cfg.clientID,
+		ClientSecret: cfg.clientSecret,
 		Endpoint:     c.provider.Endpoint(),
 		RedirectURL:  s.baseURL(r) + "/auth/callback",
 		Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
@@ -92,10 +127,18 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, name, value s
 	http.SetCookie(w, c)
 }
 
+// authLogin starts a login. ?tenant= names the tenant the person wants
+// to get into: its identity provider is used if it has one.
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
-	c, err := s.oidc(r.Context())
+	cfg, err := s.loginConfig(r.Context(), r.URL.Query().Get("tenant"))
 	if err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	c, err := s.oidc(r.Context(), cfg)
+	if err != nil {
+		s.Log.Warn("login: identity provider not reachable", "issuer", cfg.issuer, "err", err)
+		s.renderMessage(w, r, http.StatusBadGateway, "Login failed", "The identity provider cannot be reached.")
 		return
 	}
 	state, _ := NewToken()
@@ -108,9 +151,12 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(next, "/ui/") || strings.Contains(next, "//") || strings.ContainsAny(next, "\\#") {
 		next = "/ui/"
 	}
+	// The tenant whose identity provider is asked goes along: the answer
+	// is checked against that provider and no other.
 	s.setCookie(w, r, loginCookie, state+"."+nonce+"."+verifier+"."+
-		base64.RawURLEncoding.EncodeToString([]byte(next)), 10*time.Minute)
-	http.Redirect(w, r, s.oauthConfig(c, r).AuthCodeURL(state, oidc.Nonce(nonce),
+		base64.RawURLEncoding.EncodeToString([]byte(next))+"."+
+		base64.RawURLEncoding.EncodeToString([]byte(cfg.tenantName)), 10*time.Minute)
+	http.Redirect(w, r, s.oauthConfig(c, cfg, r).AuthCodeURL(state, oidc.Nonce(nonce),
 		oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 }
 
@@ -119,18 +165,38 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 		s.setCookie(w, r, loginCookie, "", 0)
 		s.renderMessage(w, r, code, "Login failed", msg)
 	}
-	c, err := s.oidc(r.Context())
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
 	cookie, err := r.Cookie(loginCookie)
 	if err != nil {
 		fail(http.StatusBadRequest, "The login took too long or cookies are off. Start again.")
 		return
 	}
 	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 4 || subtle.ConstantTimeCompare([]byte(parts[0]), []byte(r.URL.Query().Get("state"))) != 1 {
+	if len(parts) != 5 {
+		fail(http.StatusBadRequest, "The login took too long or cookies are off. Start again.")
+		return
+	}
+	tenantName, err := base64.RawURLEncoding.DecodeString(parts[4])
+	if err != nil {
+		fail(http.StatusBadRequest, "The login took too long or cookies are off. Start again.")
+		return
+	}
+	cfg, err := s.loginConfig(r.Context(), string(tenantName))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if (cfg.tenant != nil) != (len(tenantName) > 0) {
+		// The tenant's settings changed while the person logged in.
+		fail(http.StatusBadRequest, "The login settings changed meanwhile. Start again.")
+		return
+	}
+	c, err := s.oidc(r.Context(), cfg)
+	if err != nil {
+		s.Log.Warn("login: identity provider not reachable", "issuer", cfg.issuer, "err", err)
+		fail(http.StatusBadGateway, "The identity provider cannot be reached.")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(parts[0]), []byte(r.URL.Query().Get("state"))) != 1 {
 		fail(http.StatusBadRequest, "The answer of the identity provider does not belong to this login. Start again.")
 		return
 	}
@@ -138,7 +204,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "The identity provider refused the login.")
 		return
 	}
-	token, err := s.oauthConfig(c, r).Exchange(r.Context(), r.URL.Query().Get("code"),
+	token, err := s.oauthConfig(c, cfg, r).Exchange(r.Context(), r.URL.Query().Get("code"),
 		oauth2.VerifierOption(parts[2]))
 	if err != nil {
 		s.Log.Warn("login: code exchange failed", "err", err)
@@ -169,28 +235,29 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	subject := idToken.Issuer + "|" + idToken.Subject
 
 	// Bind the entries waiting for this address, then see what the person
-	// has. An entry bound to another subject stays out of reach.
+	// has. An entry bound to another subject stays out of reach, and so
+	// does every entry this identity provider does not speak for.
 	ctx := r.Context()
 	var memberships int
 	sid, _ := NewToken()
 	csrf, _ := NewToken()
 	err = pgx.BeginFunc(ctx, s.Store.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE users SET subject = $2 WHERE email = $1 AND subject IS NULL`,
-			email, subject); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET subject = $2 WHERE email = $1 AND subject IS NULL AND `+
+			loginReach, email, subject, cfg.tenant); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE users SET last_login = now(),
-			name = CASE WHEN $3 = '' THEN name ELSE $3 END WHERE email = $1 AND subject = $2`,
-			email, subject, claims.Name)
+			name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE email = $1 AND subject = $2 AND `+loginReach,
+			email, subject, cfg.tenant, claims.Name)
 		if err != nil {
 			return err
 		}
 		if memberships = int(tag.RowsAffected()); memberships == 0 {
 			return nil
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO sessions (id_hash, email, subject, name, csrf, expires_at)
-			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`,
-			HashToken(sid), email, subject, claims.Name, csrf, sessionTTL.Seconds())
+		_, err = tx.Exec(ctx, `INSERT INTO sessions (id_hash, email, subject, name, csrf, expires_at, tenant_id)
+			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7)`,
+			HashToken(sid), email, subject, claims.Name, csrf, sessionTTL.Seconds(), cfg.tenant)
 		return err
 	})
 	if err != nil {
@@ -198,7 +265,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if memberships == 0 {
-		s.Log.Info("login refused: no access", "email", email)
+		s.Log.Info("login refused: no access", "email", email, "issuer", cfg.issuer)
 		fail(http.StatusForbidden, "You are logged in as "+email+", but have no access here. Ask an admin to add you.")
 		return
 	}
@@ -216,6 +283,14 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	// Back to where this person logs in.
+	back := "/ui/"
+	if sess, err := s.session(r); err == nil && sess.Tenant != nil {
+		var name string
+		if s.Store.Pool.QueryRow(r.Context(), `SELECT name FROM tenants WHERE id = $1`, *sess.Tenant).Scan(&name) == nil {
+			back = "/ui/t/" + url.PathEscape(name) + "/"
+		}
+	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if _, err := s.Store.Pool.Exec(r.Context(), `DELETE FROM sessions WHERE id_hash = $1`,
 			HashToken(cookie.Value)); err != nil {
@@ -224,11 +299,22 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.setCookie(w, r, sessionCookie, "", 0)
-	http.Redirect(w, r, "/ui/", http.StatusSeeOther)
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
+
+// loginReach is the condition on users for the entries a login reaches;
+// $3 is the tenant whose own identity provider was used, or NULL for the
+// provider's one. The provider's reaches the provider's people and the
+// tenants without an identity provider of their own.
+const loginReach = `CASE WHEN $3::bigint IS NOT NULL THEN tenant_id = $3
+	ELSE tenant_id IS NULL OR tenant_id IN (SELECT id FROM tenants
+		WHERE coalesce(login_settings->>'issuer', '') = '') END`
 
 type session struct {
 	Email, Subject, Name, CSRF string
+	// Tenant is set when the session was made with a tenant's own
+	// identity provider.
+	Tenant *int64
 }
 
 func (s *Server) session(r *http.Request) (session, error) {
@@ -237,9 +323,9 @@ func (s *Server) session(r *http.Request) (session, error) {
 	if err != nil || cookie.Value == "" {
 		return sess, errf(http.StatusUnauthorized, "not authorized")
 	}
-	err = s.Store.Pool.QueryRow(r.Context(), `SELECT email, subject, name, csrf FROM sessions
+	err = s.Store.Pool.QueryRow(r.Context(), `SELECT email, subject, name, csrf, tenant_id FROM sessions
 		WHERE id_hash = $1 AND expires_at > now()`, HashToken(cookie.Value)).
-		Scan(&sess.Email, &sess.Subject, &sess.Name, &sess.CSRF)
+		Scan(&sess.Email, &sess.Subject, &sess.Name, &sess.CSRF, &sess.Tenant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sess, errf(http.StatusUnauthorized, "not authorized")
 	}
@@ -267,8 +353,10 @@ func (s *Server) sessionCaller(r *http.Request) (caller, error) {
 	}
 	c.Name = sess.Email
 	c.memberships = map[int64]string{}
+	// Looked up at every request: what a session reaches follows the
+	// tenants' login settings as they are now.
 	rows, err := s.Store.Pool.Query(r.Context(), `SELECT coalesce(tenant_id, 0), role FROM users
-		WHERE email = $1 AND subject = $2`, sess.Email, sess.Subject)
+		WHERE email = $1 AND subject = $2 AND `+loginReach, sess.Email, sess.Subject, sess.Tenant)
 	if err != nil {
 		return c, err
 	}

@@ -33,6 +33,7 @@ type fakeIDP struct {
 	email    string
 	subject  string
 	verified bool
+	logins   int // times somebody was sent here to log in
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -55,6 +56,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		idp.nonce = q.Get("nonce")
+		idp.logins++
 		if q.Get("code_challenge") == "" {
 			http.Error(w, "no PKCE challenge", http.StatusBadRequest)
 			return

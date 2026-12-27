@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -269,9 +270,13 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"auth_gateway_token": t.AuthGatewayToken,
 		"auth_certificate":   t.AuthCertificate,
 		"auth_device_key":    t.AuthDeviceKey,
-		"gateway_token_set":  len(t.GatewayTokenHash) > 0,
-		"max_devices":        t.MaxDevices,
-		"max_storage_bytes":  t.MaxStorageBytes,
+		// The tenant's own identity provider; the secret is never shown.
+		"oidc_issuer":            t.OIDCIssuer,
+		"oidc_client_id":         t.OIDCClientID,
+		"oidc_client_secret_set": t.OIDCClientSecret != "",
+		"gateway_token_set":      len(t.GatewayTokenHash) > 0,
+		"max_devices":            t.MaxDevices,
+		"max_storage_bytes":      t.MaxStorageBytes,
 	}
 }
 
@@ -348,18 +353,47 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		AuthCertificate  *bool   `json:"auth_certificate"`
 		AuthDeviceKey    *bool   `json:"auth_device_key"`
 		// The provider's part.
-		Status          *string          `json:"status"`
-		MaxDevices      *json.RawMessage `json:"max_devices"`
-		MaxStorageBytes *json.RawMessage `json:"max_storage_bytes"`
+		OIDCIssuer       *string          `json:"oidc_issuer"`
+		OIDCClientID     *string          `json:"oidc_client_id"`
+		OIDCClientSecret *string          `json:"oidc_client_secret"`
+		Status           *string          `json:"status"`
+		MaxDevices       *json.RawMessage `json:"max_devices"`
+		MaxStorageBytes  *json.RawMessage `json:"max_storage_bytes"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
 	}
 	t := m.tenant
-	if in.Status != nil || in.MaxDevices != nil || in.MaxStorageBytes != nil {
+	loginChanged := false
+	if in.Status != nil || in.MaxDevices != nil || in.MaxStorageBytes != nil ||
+		in.OIDCIssuer != nil || in.OIDCClientID != nil || in.OIDCClientSecret != nil {
 		if m.caller.memberships[0] != "admin" {
-			return 0, nil, errf(http.StatusForbidden, "only the provider may change status and quotas")
+			return 0, nil, errf(http.StatusForbidden,
+				"only the provider may change status, quotas and the identity provider")
 		}
+		// The server fetches the issuer's address: it is the provider's
+		// to set, not the tenant's.
+		if in.OIDCIssuer != nil {
+			t.OIDCIssuer = strings.TrimRight(strings.TrimSpace(*in.OIDCIssuer), "/")
+		}
+		if in.OIDCClientID != nil {
+			t.OIDCClientID = strings.TrimSpace(*in.OIDCClientID)
+		}
+		if in.OIDCClientSecret != nil {
+			t.OIDCClientSecret = *in.OIDCClientSecret
+		}
+		if t.OIDCIssuer == "" {
+			t.OIDCClientID, t.OIDCClientSecret = "", ""
+		} else {
+			u, err := url.Parse(t.OIDCIssuer)
+			if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+				return 0, nil, errf(http.StatusBadRequest, "oidc_issuer must be an http(s) address")
+			}
+			if t.OIDCClientID == "" {
+				return 0, nil, errf(http.StatusBadRequest, "oidc_client_id is needed with oidc_issuer")
+			}
+		}
+		loginChanged = t.OIDCIssuer != m.tenant.OIDCIssuer || t.OIDCClientID != m.tenant.OIDCClientID
 		if in.Status != nil {
 			t.Status = *in.Status
 		}
@@ -395,11 +429,22 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if in.AuthDeviceKey != nil {
 		t.AuthDeviceKey = *in.AuthDeviceKey
 	}
+	var login *string
+	if t.OIDCIssuer != "" {
+		raw, err := json.Marshal(map[string]string{"issuer": t.OIDCIssuer, "client_id": t.OIDCClientID,
+			"client_secret": t.OIDCClientSecret})
+		if err != nil {
+			return 0, nil, err
+		}
+		text := string(raw)
+		login = &text
+	}
 	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
-		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10 WHERE id = $1`,
+		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb
+		WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
-		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey)
+		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")
@@ -409,6 +454,21 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	}
 	if err := m.audit("tenant.changed", nil); err != nil {
 		return 0, nil, err
+	}
+	if loginChanged {
+		// Another identity provider speaks for the tenant's people now.
+		// Their entries were bound to accounts of the old one: they are
+		// bound again at the first login, by e-mail address, and nobody
+		// stays logged in with the old one.
+		if _, err := m.tx.Exec(m.ctx(), `UPDATE users SET subject = NULL WHERE tenant_id = $1`, t.ID); err != nil {
+			return 0, nil, err
+		}
+		if _, err := m.tx.Exec(m.ctx(), `DELETE FROM sessions WHERE tenant_id = $1`, t.ID); err != nil {
+			return 0, nil, err
+		}
+		if err := m.audit("tenant.login.changed", map[string]any{"issuer": t.OIDCIssuer}); err != nil {
+			return 0, nil, err
+		}
 	}
 	return http.StatusOK, tenantJSON(t), nil
 }

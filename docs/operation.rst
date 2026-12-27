@@ -120,9 +120,48 @@ People
 People log in at an OpenID Connect identity provider
 (``BITSTORT_OIDC_ISSUER``, ``BITSTORT_OIDC_CLIENT_ID``,
 ``BITSTORT_OIDC_CLIENT_SECRET``; redirect address
-``<public URL>/auth/callback``). There is one identity provider for the
-whole server. Without it there is no web UI, and the API works with tokens
-only.
+``<public URL>/auth/callback``). It is the identity provider of the
+server: the people of the provider log in there, and so do the people of
+every tenant that has none of its own. Without any identity provider
+there is no web UI, and the API works with tokens only.
+
+A tenant's own identity provider
+--------------------------------
+
+A customer can log in with the accounts of their own company. A provider
+admin sets it for the tenant, in the tenant's Settings under *Login* or
+with::
+
+    bitstort settings oidc_issuer=https://login.customer.example \
+        oidc_client_id=bitstort oidc_client_secret=...
+
+The customer registers ``<public URL>/auth/callback`` as redirect address
+at their identity provider; it is the same address for every tenant.
+``oidc_issuer=""`` goes back to the server's identity provider. The
+client secret is stored in the database as it is, and is never shown
+again.
+
+What follows from it:
+
+- The tenant's people log in at ``<public URL>/ui/t/<tenant>/``. That
+  address leads to the tenant's identity provider; ``<public URL>/ui/``
+  leads to the server's.
+- The tenant's identity provider is trusted for this tenant only.
+  Whatever address it reports for a person, the login reaches the
+  entries of this tenant and nothing else: not another tenant, and not
+  the provider's people.
+- The tenant's people get in through it only. Somebody with the same
+  address at the server's identity provider does not get into the
+  tenant.
+- People of the provider keep logging in at the server's identity
+  provider and work in every tenant; so a provider admin can always
+  repair a tenant's login settings.
+- Changing the issuer or the client logs the tenant's people out. Their
+  entries are matched by e-mail address again at the next login, since
+  the accounts of the old identity provider mean nothing to the new one.
+- Only a provider admin sets it, not the tenant's admin: the server
+  fetches the issuer's address, and that is not something to leave to
+  anybody who has a tenant.
 
 Logging in at the identity provider gives no access by itself. An admin
 enters a person's e-mail address with a role (web UI: Settings; API:

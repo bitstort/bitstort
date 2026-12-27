@@ -32,8 +32,8 @@ type Server struct {
 	// urlKey signs download addresses.
 	urlKey []byte
 
-	oidcMu     sync.Mutex
-	oidcClient *oidcClient
+	oidcMu      sync.Mutex
+	oidcClients map[string]*oidcClient
 
 	hub deviceHub
 }

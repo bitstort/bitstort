@@ -37,7 +37,9 @@ fleet with it.
   beforehand; the device can change its key
 - channels: a release published to a channel is deployed to the devices
   that follow it, also to those that join later
-- web UI, with login at an OpenID Connect identity provider, and roles
+- web UI, with login at an OpenID Connect identity provider, and roles;
+  a tenant can have its own identity provider, which is trusted for that
+  tenant only
   viewer, operator, admin
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
   with a role, and the command-line client `bitstort`
@@ -53,8 +55,7 @@ the patched SWUpdate, including enrolment with a device key and a change
 of the key. In the delta test the device rebuilt a 4 MiB image
 from its old one and downloaded less than half of the `.zck` file.
 
-Not there yet: an identity provider per tenant, certificate revocation
-lists, maintenance windows, enrolment of a device with a key of its own.
+Not there yet: certificate revocation lists, maintenance windows.
 
 ## Build and run
 
