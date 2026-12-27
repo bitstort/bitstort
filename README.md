@@ -116,8 +116,9 @@ export BITSTORT_URL=http://localhost:8080 BITSTORT_TOKEN=<token> BITSTORT_TENANT
 ## Web UI
 
 Set `BITSTORT_OIDC_ISSUER`, `BITSTORT_OIDC_CLIENT_ID` and
-`BITSTORT_OIDC_CLIENT_SECRET`, register `<public URL>/auth/callback` at the
-identity provider, and let the first person in:
+`BITSTORT_OIDC_CLIENT_SECRET`, register `<public URL>/auth/callback` as
+redirect address and `<public URL>/auth/logged-out` as address after a
+logout at the identity provider, and let the first person in:
 
 ```sh
 ./bitstortd user -email you@example.com -role admin           # provider

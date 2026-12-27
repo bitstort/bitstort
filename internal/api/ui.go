@@ -205,6 +205,7 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 			l.data["provider_admin"] = c.memberships[0] == "admin"
 		}
 		l.data["callback"] = s.baseURL(l.r) + "/auth/callback"
+		l.data["loggedout"] = s.baseURL(l.r) + "/auth/logged-out"
 		l.data["address"] = s.baseURL(l.r) + "/ui/t/" + url.PathEscape(l.r.PathValue("tenant")) + "/"
 		return "Settings", l.get("cas", s.listCAs)
 	}))
@@ -288,8 +289,17 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name s
 // renderMessage shows a page with only a message, for a person who may
 // not be logged in.
 func (s *Server) renderMessage(w http.ResponseWriter, r *http.Request, code int, title, message string) {
-	p := uiPage{Title: title, Data: map[string]any{"message": message,
-		"login": code == http.StatusUnauthorized || code == http.StatusForbidden}}
+	href := ""
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		href = "/auth/login"
+	}
+	s.renderLogin(w, r, code, title, message, href, "Log in")
+}
+
+// renderLogin shows a message with a button that leads to the login at
+// href; no button for "".
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, code int, title, message, href, label string) {
+	p := uiPage{Title: title, Data: map[string]any{"message": message, "login": href, "login_label": label}}
 	if sess, err := s.session(r); err == nil {
 		p.User, p.CSRF = sess.Email, sess.CSRF
 	}

@@ -34,6 +34,14 @@ type fakeIDP struct {
 	subject  string
 	verified bool
 	logins   int // times somebody was sent here to log in
+
+	// endSession makes it offer a logout; set before the first login.
+	endSession bool
+	token      string // the last ID token issued
+	hint       string // id_token_hint of the last logout
+	logoutID   string // client_id of the last logout
+	prompt     string // prompt of the last login
+	client     string // client of the last login, the token's audience
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -45,9 +53,22 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	b64 := base64.RawURLEncoding.EncodeToString
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"issuer": idp.srv.URL,
+		meta := map[string]any{"issuer": idp.srv.URL,
 			"authorization_endpoint": idp.srv.URL + "/authorize", "token_endpoint": idp.srv.URL + "/token",
-			"jwks_uri": idp.srv.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+			"jwks_uri": idp.srv.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}}
+		if idp.endSession {
+			meta["end_session_endpoint"] = idp.srv.URL + "/logout"
+		}
+		json.NewEncoder(w).Encode(meta)
+	})
+	mux.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		idp.hint, idp.logoutID = q.Get("id_token_hint"), q.Get("client_id")
+		to := q.Get("post_logout_redirect_uri")
+		if state := q.Get("state"); state != "" {
+			to += "?state=" + url.QueryEscape(state)
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{"kty": "RSA", "alg": "RS256",
@@ -57,6 +78,8 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		q := r.URL.Query()
 		idp.nonce = q.Get("nonce")
 		idp.logins++
+		idp.prompt = q.Get("prompt")
+		idp.client = q.Get("client_id")
 		if q.Get("code_challenge") == "" {
 			http.Error(w, "no PKCE challenge", http.StatusBadRequest)
 			return
@@ -65,15 +88,16 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		header := b64([]byte(`{"alg":"RS256","kid":"k1"}`))
-		claims, _ := json.Marshal(map[string]any{"iss": idp.srv.URL, "aud": "bitstort", "sub": idp.subject,
+		claims, _ := json.Marshal(map[string]any{"iss": idp.srv.URL, "aud": idp.client, "sub": idp.subject,
 			"email": idp.email, "email_verified": idp.verified, "name": "Test Person", "nonce": idp.nonce,
 			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
 		signed := header + "." + b64(claims)
 		sum := sha256.Sum256([]byte(signed))
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		idp.token = signed + "." + b64(sig)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "x", "token_type": "Bearer",
-			"id_token": signed + "." + b64(sig)})
+			"id_token": idp.token})
 	})
 	idp.srv = httptest.NewServer(mux)
 	t.Cleanup(idp.srv.Close)
@@ -318,13 +342,92 @@ func TestLoginAndUI(t *testing.T) {
 		t.Fatalf("a removed person's session: %d", code)
 	}
 
-	// Logout ends the session. (The fake identity provider would log the
-	// browser straight in again; make it someone without access.)
-	idp.email, idp.subject = "nobody@example.com", "sub-nobody"
-	admin.post("/auth/logout", url.Values{"csrf": {csrf}})
+	// Logout ends the session. This identity provider offers no logout,
+	// and the page says that the person may still be logged in there.
+	code, body = admin.post("/auth/logout", url.Values{"csrf": {csrf}})
+	if code != 200 || !strings.Contains(body, "Logged out") || !strings.Contains(body, "may still be logged in there") ||
+		!strings.Contains(body, `<a class="button" href="/ui/">Log in</a>`) {
+		t.Fatalf("page after logout: %d\n%s", code, body)
+	}
 	req, _ = http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
 	if code, _ := admin.send(req); code != 401 {
 		t.Fatalf("API after logout: %d", code)
+	}
+}
+
+// With an identity provider that offers a logout, logging out here ends
+// the login there as well.
+func TestLogoutAtIdentityProvider(t *testing.T) {
+	global, customer := newFakeIDP(t), newFakeIDP(t)
+	global.endSession, customer.endSession = true, true
+	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = global.srv.URL, "bitstort", e.srv.URL
+	acme := e.tenant("acme")
+	globex := e.tenant("globex")
+	e.want(201, "POST", "/api/v1/tenants/acme/users", acme, map[string]any{"email": "ada@example.com", "role": "viewer"})
+	e.want(201, "POST", "/api/v1/tenants/globex/users", globex, map[string]any{"email": "dave@example.com", "role": "viewer"})
+	e.want(200, "PATCH", "/api/v1/tenants/globex", "Bearer "+e.provider,
+		map[string]any{"oidc_issuer": customer.srv.URL, "oidc_client_id": "globex-client"})
+
+	// At the server's identity provider.
+	global.email, global.subject = "ada@example.com", "g-ada"
+	b := e.browser()
+	b.mustGet("/ui/", "Overview")
+	token := global.token
+	code, body := b.post("/auth/logout", url.Values{"csrf": {b.csrf("/ui/t/acme/devices")}})
+	if code != 200 || !strings.Contains(body, "here and at the identity provider") ||
+		!strings.Contains(body, `<a class="button" href="/ui/">Log in</a>`) {
+		t.Fatalf("page after logout: %d\n%s", code, body)
+	}
+	if global.hint != token || token == "" || global.logoutID != "bitstort" {
+		t.Fatalf("logout at the identity provider: hint is the login's token: %v, client %q", global.hint == token, global.logoutID)
+	}
+	if strings.Contains(body, token) {
+		t.Fatal("the ID token is in the page")
+	}
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/tenants/acme/devices", nil)
+	if code, _ := b.send(req); code != 401 {
+		t.Fatalf("API after logout: %d", code)
+	}
+
+	// At a tenant's own identity provider: that one is asked, with the
+	// tenant's client, and the page leads back to the tenant's address.
+	customer.email, customer.subject = "dave@example.com", "c-dave"
+	d := e.browser()
+	d.mustGet("/ui/t/globex/devices", "No device yet")
+	global.hint = ""
+	code, body = d.post("/auth/logout", url.Values{"csrf": {d.csrf("/ui/t/globex/devices")}})
+	if code != 200 || !strings.Contains(body, `<a class="button" href="/ui/t/globex/">Log in</a>`) {
+		t.Fatalf("page after logout of a tenant's person: %d\n%s", code, body)
+	}
+	if customer.hint != customer.token || customer.logoutID != "globex-client" || global.hint != "" {
+		t.Fatalf("logout of a tenant's person: client %q, the server's identity provider asked: %v",
+			customer.logoutID, global.hint != "")
+	}
+	// What the page links to is a tenant's address or the start, nothing else.
+	if _, body := e.browser().get("/auth/logged-out?state=" + url.QueryEscape("x/../../evil")); !strings.Contains(body, `href="/ui/">Log in`) {
+		t.Fatalf("logged-out page with a made-up state:\n%s", body)
+	}
+
+	// Somebody without access is offered to log in as somebody else, and
+	// the identity provider is then told to ask again.
+	global.email, global.subject = "nobody@example.com", "g-nobody"
+	n := e.browser()
+	code, body = n.get("/ui/")
+	if code != 403 || !strings.Contains(body, `href="/auth/login?switch=1">Log in with another account</a>`) {
+		t.Fatalf("no access: %d\n%s", code, body)
+	}
+	if global.prompt != "" {
+		t.Fatalf("an ordinary login asked with prompt=%q", global.prompt)
+	}
+	global.email, global.subject = "ada@example.com", "g-ada"
+	n.mustGet("/auth/login?switch=1", "Overview")
+	if global.prompt != "login" {
+		t.Fatalf("login with another account: prompt=%q", global.prompt)
+	}
+	customer.email, customer.subject = "stranger@example.com", "c-stranger"
+	if _, body := e.browser().get("/ui/t/globex/"); !strings.Contains(body, `href="/auth/login?switch=1&amp;tenant=globex"`) {
+		t.Fatalf("no access at a tenant's identity provider:\n%s", body)
 	}
 }
 

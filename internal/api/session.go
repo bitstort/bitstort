@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,6 +44,7 @@ func (s *Server) registerAuth(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", s.authLogin)
 	mux.HandleFunc("GET /auth/callback", s.authCallback)
 	mux.HandleFunc("POST /auth/logout", s.authLogout)
+	mux.HandleFunc("GET /auth/logged-out", s.authLoggedOut)
 
 	const t = "/api/v1/tenants/{tenant}"
 	mux.HandleFunc("GET "+t+"/users", s.admin(s.listUsers))
@@ -53,6 +55,9 @@ func (s *Server) registerAuth(mux *http.ServeMux) {
 type oidcClient struct {
 	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
+	// endSession is where the identity provider logs a person out
+	// (OpenID Connect RP-Initiated Logout); "" if it has no such address.
+	endSession string
 }
 
 // loginConfig says which identity provider a login uses.
@@ -102,8 +107,17 @@ func (s *Server) oidc(ctx context.Context, cfg loginConfig) (*oidcClient, error)
 	if s.oidcClients == nil {
 		s.oidcClients = map[string]*oidcClient{}
 	}
-	s.oidcClients[key] = &oidcClient{provider, provider.Verifier(&oidc.Config{ClientID: cfg.clientID})}
-	return s.oidcClients[key], nil
+	c := &oidcClient{provider: provider, verifier: provider.Verifier(&oidc.Config{ClientID: cfg.clientID})}
+	var meta struct {
+		EndSession string `json:"end_session_endpoint"`
+	}
+	if provider.Claims(&meta) == nil {
+		if u, err := url.Parse(meta.EndSession); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+			c.endSession = meta.EndSession
+		}
+	}
+	s.oidcClients[key] = c
+	return c, nil
 }
 
 func (s *Server) oauthConfig(c *oidcClient, cfg loginConfig, r *http.Request) *oauth2.Config {
@@ -156,8 +170,13 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, r, loginCookie, state+"."+nonce+"."+verifier+"."+
 		base64.RawURLEncoding.EncodeToString([]byte(next))+"."+
 		base64.RawURLEncoding.EncodeToString([]byte(cfg.tenantName)), 10*time.Minute)
-	http.Redirect(w, r, s.oauthConfig(c, cfg, r).AuthCodeURL(state, oidc.Nonce(nonce),
-		oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if r.URL.Query().Get("switch") != "" {
+		// Somebody who is logged in at the identity provider with an
+		// account that has no access here: ask again who they are.
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
+	}
+	http.Redirect(w, r, s.oauthConfig(c, cfg, r).AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
@@ -255,9 +274,9 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 		if memberships = int(tag.RowsAffected()); memberships == 0 {
 			return nil
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO sessions (id_hash, email, subject, name, csrf, expires_at, tenant_id)
-			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7)`,
-			HashToken(sid), email, subject, claims.Name, csrf, sessionTTL.Seconds(), cfg.tenant)
+		_, err = tx.Exec(ctx, `INSERT INTO sessions (id_hash, email, subject, name, csrf, expires_at, tenant_id,
+			id_token) VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, $8)`,
+			HashToken(sid), email, subject, claims.Name, csrf, sessionTTL.Seconds(), cfg.tenant, raw)
 		return err
 	})
 	if err != nil {
@@ -266,7 +285,16 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if memberships == 0 {
 		s.Log.Info("login refused: no access", "email", email, "issuer", cfg.issuer)
-		fail(http.StatusForbidden, "You are logged in as "+email+", but have no access here. Ask an admin to add you.")
+		// The identity provider would send the same account again
+		// without asking: offer to log in as somebody else.
+		again := "/auth/login?switch=1"
+		if cfg.tenantName != "" {
+			again += "&tenant=" + url.QueryEscape(cfg.tenantName)
+		}
+		s.setCookie(w, r, loginCookie, "", 0)
+		s.renderLogin(w, r, http.StatusForbidden, "Login failed",
+			"You are logged in as "+email+", but have no access here. Ask an admin to add you.",
+			again, "Log in with another account")
 		return
 	}
 	s.setCookie(w, r, loginCookie, "", 0)
@@ -283,23 +311,86 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	// Back to where this person logs in.
-	back := "/ui/"
-	if sess, err := s.session(r); err == nil && sess.Tenant != nil {
-		var name string
-		if s.Store.Pool.QueryRow(r.Context(), `SELECT name FROM tenants WHERE id = $1`, *sess.Tenant).Scan(&name) == nil {
-			back = "/ui/t/" + url.PathEscape(name) + "/"
+	ctx := r.Context()
+	// The tenant whose identity provider made the session, if it was one.
+	tenantName := ""
+	sess, _ := s.session(r)
+	if sess.Tenant != nil {
+		if err := s.Store.Pool.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1`, *sess.Tenant).Scan(&tenantName); err != nil {
+			tenantName = ""
 		}
 	}
+	idToken := ""
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if _, err := s.Store.Pool.Exec(r.Context(), `DELETE FROM sessions WHERE id_hash = $1`,
-			HashToken(cookie.Value)); err != nil {
+		err := s.Store.Pool.QueryRow(ctx, `DELETE FROM sessions WHERE id_hash = $1 RETURNING id_token`,
+			HashToken(cookie.Value)).Scan(&idToken)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			s.writeError(w, r, err)
 			return
 		}
 	}
 	s.setCookie(w, r, sessionCookie, "", 0)
-	http.Redirect(w, r, back, http.StatusSeeOther)
+
+	// The session here is gone. The person is still logged in at the
+	// identity provider, which would let them straight in again: end
+	// that as well, if the identity provider has an address for it.
+	done := url.Values{}
+	if tenantName != "" {
+		done.Set("state", tenantName)
+	}
+	if to := s.endSessionURL(r, tenantName, sess.Tenant != nil, idToken); to != "" {
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	done.Set("local", "1")
+	http.Redirect(w, r, "/auth/logged-out?"+done.Encode(), http.StatusSeeOther)
+}
+
+// endSessionURL is the address at the identity provider that ends the
+// person's login there and sends the browser back to /auth/logged-out;
+// "" if there is none.
+func (s *Server) endSessionURL(r *http.Request, tenantName string, tenantLogin bool, idToken string) string {
+	if idToken == "" {
+		return ""
+	}
+	cfg, err := s.loginConfig(r.Context(), tenantName)
+	if err != nil || (cfg.tenant != nil) != tenantLogin {
+		return ""
+	}
+	c, err := s.oidc(r.Context(), cfg)
+	if err != nil || c.endSession == "" {
+		return ""
+	}
+	u, err := url.Parse(c.endSession)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("id_token_hint", idToken)
+	q.Set("client_id", cfg.clientID)
+	q.Set("post_logout_redirect_uri", s.baseURL(r)+"/auth/logged-out")
+	if tenantName != "" {
+		// Comes back with the redirect: where this person logs in.
+		q.Set("state", tenantName)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+var tenantNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+
+// authLoggedOut is the page after a logout.
+func (s *Server) authLoggedOut(w http.ResponseWriter, r *http.Request) {
+	again := "/ui/"
+	if t := r.URL.Query().Get("state"); tenantNameRE.MatchString(t) {
+		again = "/ui/t/" + url.PathEscape(t) + "/"
+	}
+	msg := "You are logged out, here and at the identity provider."
+	if r.URL.Query().Get("local") != "" {
+		msg = "You are logged out here. The identity provider offers no logout to this server: " +
+			"you may still be logged in there, and would get in again without a password."
+	}
+	s.renderLogin(w, r, http.StatusOK, "Logged out", msg, again, "Log in")
 }
 
 // loginReach is the condition on users for the entries a login reaches;

@@ -38,7 +38,8 @@ containers listen on ``127.0.0.1:8080`` of the host only, unless
    ``BITSTORT_PUBLIC_URL`` to the address of the proxy
    (``https://bitstort.example.com``), ``BITSTORT_TRUST_PROXY=true``, and
    the ``BITSTORT_OIDC_*`` values of the identity provider. Register
-   ``<public URL>/auth/callback`` there as redirect address.
+   ``<public URL>/auth/callback`` there as redirect address and
+   ``<public URL>/auth/logged-out`` as address after a logout.
 2. ``docker compose up -d --build`` in ``deploy/``.
 3. Create the first provider admin and a token for the command-line
    client::
@@ -136,7 +137,8 @@ with::
         oidc_client_id=bitstort oidc_client_secret=...
 
 The customer registers ``<public URL>/auth/callback`` as redirect address
-at their identity provider; it is the same address for every tenant.
+and ``<public URL>/auth/logged-out`` as address after a logout at their
+identity provider; they are the same addresses for every tenant.
 ``oidc_issuer=""`` goes back to the server's identity provider. The
 client secret is stored in the database as it is, and is never shown
 again.
@@ -170,6 +172,31 @@ is bound to that account of the identity provider; the same address from
 another account is refused afterwards. An address the identity provider
 does not mark as verified is refused, unless
 ``BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL=true``.
+
+Logging out
+-----------
+
+"Log out" ends the session at the server and, if the identity provider
+offers it (``end_session_endpoint``, OpenID Connect RP-Initiated Logout),
+the login there as well: otherwise the identity provider would let the
+person straight in again without a password. The browser goes to the
+identity provider and comes back to ``<public URL>/auth/logged-out``.
+
+That address must be registered at the identity provider as an address
+allowed after a logout (Keycloak: "Valid post logout redirect URIs").
+If it is not, the session at the server is ended all the same, but the
+identity provider shows an error ("Invalid redirect uri" at Keycloak) and
+the person stays logged in there.
+
+With an identity provider that has no such address, only the session at
+the server ends, and the page after the logout says so.
+
+The server keeps the ID token of a login with the session, to name the
+login it ends at the identity provider. It is deleted with the session.
+
+Somebody who is logged in at the identity provider with an account that
+has no access is offered "Log in with another account"; the identity
+provider is then asked to show its login again.
 
 Devices
 =======
