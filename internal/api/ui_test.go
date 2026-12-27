@@ -278,6 +278,31 @@ func TestLoginAndUI(t *testing.T) {
 	b.mustGet("/ui/t/acme/devices?channel=stable", "dev1")
 	b.mustGet("/ui/t/acme/devices/dev1", `<option value="stable" selected>`)
 
+	// Groups: hardware type and location on the device, a group by them,
+	// and a rollout for the group.
+	b.mustGet("/ui/t/acme/groups", "No group yet")
+	b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {"Lab unit"}, "tags": {"lab"},
+		"channel": {"stable"}, "hardware": {"gateway"}, "location": {" Plant A "}})
+	b.mustGet("/ui/t/acme/devices/dev1", `name="location" maxlength="128" value="Plant A"`)
+	_, body = b.post("/ui/t/acme/do/group-create", url.Values{"csrf": {csrf}, "name": {"plant-a-gateways"},
+		"hardware": {"gateway"}, "location": {"Plant A"}, "back": {"/ui/t/acme/groups"}})
+	if !strings.Contains(body, "Group created.") || !strings.Contains(body, `<a href="/ui/t/acme/devices?group=plant-a-gateways">`) {
+		t.Fatalf("groups page after creating one:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/devices?group=plant-a-gateways", "Showing group plant-a-gateways")
+	b.mustGet("/ui/t/acme/devices?location=Nowhere", "No device matches")
+	b.mustGet("/ui/t/acme/rollouts", `<option value="plant-a-gateways">plant-a-gateways (1)</option>`)
+	_, body = b.post("/ui/t/acme/do/rollout-create", url.Values{"csrf": {csrf}, "name": {"for the group"}, "release_id": {"1"},
+		"group": {"plant-a-gateways"}, "steps": {"100"}, "success_percent": {"100"}, "error_percent": {"10"}, "type": {"forced"}})
+	if !strings.Contains(body, "Rollout created.") {
+		t.Fatalf("rollout for a group:\n%s", body)
+	}
+	_, body = b.post("/ui/t/acme/do/group-delete", url.Values{"csrf": {csrf}, "group": {"plant-a-gateways"},
+		"back": {"/ui/t/acme/groups"}})
+	if !strings.Contains(body, "No group yet") {
+		t.Fatalf("groups page after deleting the group:\n%s", body)
+	}
+
 	// Device keys: make one known beforehand, accept it, forget it.
 	devKey := newTestKey(t)
 	_, body = b.post("/ui/t/acme/do/enrolment-preauthorize", url.Values{"csrf": {csrf}, "controller_id": {"keydev"},

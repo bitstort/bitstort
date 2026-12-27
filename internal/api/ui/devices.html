@@ -1,13 +1,16 @@
 {{define "content"}}
 {{$t := .Tenant}}
 <h1>Devices</h1>
+{{if .Data.shown}}<p class="hint">Showing {{.Data.shown}}. <a href="/ui/t/{{$t}}/devices">Show all devices</a></p>{{end}}
 {{if .Data.devices}}
 <table>
-<thead><tr><th>Device</th><th>Name</th><th>Installed</th><th>Channel</th><th>Tags</th><th>Last poll</th></tr></thead>
+<thead><tr><th>Device</th><th>Name</th><th>Hardware</th><th>Location</th><th>Installed</th><th>Channel</th><th>Tags</th><th>Last poll</th></tr></thead>
 <tbody>
 {{range .Data.devices}}<tr>
   <td><a href="/ui/t/{{$t}}/devices/{{.controller_id}}">{{.controller_id}}</a>{{if .disabled}} <span class="state error">disabled</span>{{end}}</td>
   <td>{{.name}}</td>
+  <td>{{.hardware}}</td>
+  <td>{{.location}}</td>
   <td>{{if .installed}}{{.installed.name}} {{.installed.version}}{{else}}<span class="muted">unknown</span>{{end}}</td>
   <td>{{.channel}}</td>
   <td>{{range .tags}}<span class="tag">{{.}}</span> {{end}}</td>
@@ -15,7 +18,7 @@
 </tr>{{end}}
 </tbody>
 </table>
-{{else}}<p>No device yet.</p>{{end}}
+{{else}}<p>{{if .Data.shown}}No device matches.{{else}}No device yet.{{end}}</p>{{end}}
 {{if .CanEdit}}
 <h2>New device</h2>
 <form method="post" action="/ui/t/{{$t}}/do/device-create" class="row">

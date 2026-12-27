@@ -4,6 +4,8 @@
 <h1>{{$d.controller_id}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}</h1>
 <dl>
   <dt>Name</dt><dd>{{or $d.name "—"}}</dd>
+  <dt>Hardware</dt><dd>{{or $d.hardware "—"}}{{if and $d.hardware (not $d.hardware_set)}} <span class="muted">(reported by the device)</span>{{end}}</dd>
+  <dt>Location</dt><dd>{{or $d.location "—"}}</dd>
   <dt>Channel</dt><dd>{{or $d.channel "—"}}</dd>
   {{if $d.key_fingerprint}}<dt>Device key</dt><dd><code class="fp">{{$d.key_fingerprint}}</code></dd>{{end}}
   <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
@@ -56,6 +58,8 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
   <input type="hidden" name="cid" value="{{$d.controller_id}}">
   <label>Name <input name="name" value="{{$d.name}}"></label>
+  <label>Hardware type (empty: as the device reports it) <input name="hardware" maxlength="128" value="{{$d.hardware_set}}"></label>
+  <label>Location <input name="location" maxlength="128" value="{{$d.location}}"></label>
   <label>Tags, separated by commas <input name="tags" value="{{join $d.tags}}"></label>
   <label>Channel <select name="channel"><option value="">none</option>{{range .Data.channels}}<option value="{{.name}}"{{if eq .name $d.channel}} selected{{end}}>{{.name}}</option>{{end}}</select></label>
   <label class="check"><input type="checkbox" name="disabled"{{if $d.disabled}} checked{{end}}> Disabled: refuse this device</label>

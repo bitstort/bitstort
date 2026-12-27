@@ -47,31 +47,31 @@ type deviceFilter struct {
 	ControllerIDs []string `json:"controller_ids,omitempty"`
 	// Channel limits the filter to the devices that follow this channel.
 	Channel string `json:"channel,omitempty"`
+	// Hardware is the hardware type the device must have.
+	Hardware string `json:"hardware,omitempty"`
+	// Location is the location the device must have.
+	Location string `json:"location,omitempty"`
+	// Group limits the filter to the devices of this group, as they are
+	// when the filter is used.
+	Group string `json:"group,omitempty"`
+	group *deviceFilter
 }
 
 // where is the filter as an SQL condition on the table devices, with its
-// arguments numbered from $1.
+// arguments numbered from $1. A filter that names a group must have been
+// resolved first.
 func (f deviceFilter) where() (string, []any, error) {
-	cond, args := `NOT disabled`, []any{}
-	if len(f.Tags) > 0 {
-		args = append(args, f.Tags)
-		cond += fmt.Sprintf(` AND tags @> $%d`, len(args))
+	cond, args := `NOT devices.disabled`, []any{}
+	if err := f.conditions(&cond, &args); err != nil {
+		return "", nil, err
 	}
-	if len(f.Attributes) > 0 {
-		raw, err := json.Marshal(f.Attributes)
-		if err != nil {
+	if f.Group != "" {
+		if f.group == nil {
+			return "", nil, errors.New("device filter: the group was not resolved")
+		}
+		if err := f.group.conditions(&cond, &args); err != nil {
 			return "", nil, err
 		}
-		args = append(args, raw)
-		cond += fmt.Sprintf(` AND attributes @> $%d::jsonb`, len(args))
-	}
-	if len(f.ControllerIDs) > 0 {
-		args = append(args, f.ControllerIDs)
-		cond += fmt.Sprintf(` AND controller_id = ANY($%d)`, len(args))
-	}
-	if f.Channel != "" {
-		args = append(args, f.Channel)
-		cond += fmt.Sprintf(` AND channel_id = (SELECT id FROM channels WHERE name = $%d)`, len(args))
 	}
 	return cond, args, nil
 }
@@ -137,6 +137,9 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	}
 	if !hasSWU {
 		return 0, nil, errf(http.StatusBadRequest, "no such release, or it has no .swu yet")
+	}
+	if err := in.Filter.resolve(m); err != nil {
+		return 0, nil, err
 	}
 	filter, err := json.Marshal(in.Filter)
 	if err != nil {

@@ -60,6 +60,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerRollouts(mux)
 	s.registerCAs(mux)
 	s.registerChannels(mux)
+	s.registerGroups(mux)
 	s.registerEnrolments(mux)
 	s.registerMetrics(mux)
 }
@@ -541,13 +542,15 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 
 // Devices
 
-const deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
+var deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
 	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate,
-	coalesce(ch.name, ''),
+	coalesce(ch.name, ''), ` + hardwareD + `, d.hardware, d.location,
 	coalesce((SELECT e.fingerprint FROM enrolments e WHERE e.controller_id = d.controller_id
 		AND e.status = 'accepted'), '')
 	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id
 	LEFT JOIN channels ch ON ch.id = d.channel_id`
+
+var hardwareD = fmt.Sprintf(hardwareOf, "d")
 
 func scanDevice(row pgx.Row) (map[string]any, error) {
 	var cid, name, address string
@@ -559,10 +562,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var tags []string
 	var disabled bool
 	var protocol, ustate, slot, swupdate, channel, keyFingerprint string
+	var hardware, hardwareSet, location string
 	var bootcount *int
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
 		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate,
-		&channel, &keyFingerprint); err != nil {
+		&channel, &hardware, &hardwareSet, &location, &keyFingerprint); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -584,6 +588,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"bootcount":     bootcount,
 		"swupdate":      swupdate,
 		"channel":       channel,
+		// The hardware type: what an operator set (hardware_set), or
+		// else what the device reports as the attribute "hardware".
+		"hardware":     hardware,
+		"hardware_set": hardwareSet,
+		"location":     location,
 		// The accepted device key, if the device has one.
 		"key_fingerprint": keyFingerprint,
 	}
@@ -593,8 +602,9 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	return out, nil
 }
 
-// listDevices lists devices, all or those with the tag in ?tag= and on the
-// channel in ?channel=.
+// listDevices lists devices, all or those with the tag in ?tag=, on the
+// channel in ?channel=, with the hardware type in ?hardware=, at the
+// location in ?location= and of the group in ?group=.
 func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 	query, args := deviceSelect, []any{}
 	query += ` WHERE true`
@@ -605,6 +615,26 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 	if channel := m.r.URL.Query().Get("channel"); channel != "" {
 		args = append(args, channel)
 		query += fmt.Sprintf(` AND ch.name = $%d`, len(args))
+	}
+	if hardware := m.r.URL.Query().Get("hardware"); hardware != "" {
+		args = append(args, hardware)
+		query += fmt.Sprintf(` AND `+hardwareD+` = $%d`, len(args))
+	}
+	if location := m.r.URL.Query().Get("location"); location != "" {
+		args = append(args, location)
+		query += fmt.Sprintf(` AND d.location = $%d`, len(args))
+	}
+	if group := m.r.URL.Query().Get("group"); group != "" {
+		// Disabled devices are shown too; a rollout leaves them out.
+		f, err := groupFilter(m, group)
+		if err != nil {
+			return 0, nil, err
+		}
+		cond := `true`
+		if err := f.conditions(&cond, &args); err != nil {
+			return 0, nil, err
+		}
+		query += ` AND d.id IN (SELECT devices.id FROM devices WHERE ` + cond + `)`
 	}
 	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY d.controller_id LIMIT 1000`, args...)
 	if err != nil {
@@ -640,6 +670,9 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 		Disabled *bool     `json:"disabled"`
 		// Channel is the channel the device follows; "" for none.
 		Channel *string `json:"channel"`
+		// Hardware "" leaves the hardware type to what the device reports.
+		Hardware *string `json:"hardware"`
+		Location *string `json:"location"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -652,6 +685,16 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 			return 0, nil, errf(http.StatusBadRequest, "no such channel")
 		}
 		if err != nil {
+			return 0, nil, err
+		}
+	}
+	if in.Hardware != nil {
+		if err := checkLabel("hardware", *in.Hardware); err != nil {
+			return 0, nil, err
+		}
+	}
+	if in.Location != nil {
+		if err := checkLabel("location", *in.Location); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -669,8 +712,10 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 	var deviceID int64
 	err := m.tx.QueryRow(m.ctx(), `UPDATE devices SET name = coalesce($2, name),
 		tags = coalesce($3, tags), disabled = coalesce($4, disabled),
-		channel_id = CASE WHEN $5 THEN $6 ELSE channel_id END WHERE controller_id = $1 RETURNING id`,
-		cid, in.Name, in.Tags, in.Disabled, in.Channel != nil, channelID).Scan(&deviceID)
+		channel_id = CASE WHEN $5 THEN $6 ELSE channel_id END,
+		hardware = coalesce($7, hardware), location = coalesce($8, location)
+		WHERE controller_id = $1 RETURNING id`,
+		cid, in.Name, in.Tags, in.Disabled, in.Channel != nil, channelID, in.Hardware, in.Location).Scan(&deviceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, store.ErrNotFound
 	}
@@ -690,6 +735,12 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 	}
 	if in.Tags != nil {
 		detail["tags"] = *in.Tags
+	}
+	if in.Hardware != nil {
+		detail["hardware"] = *in.Hardware
+	}
+	if in.Location != nil {
+		detail["location"] = *in.Location
 	}
 	if in.Disabled != nil {
 		detail["disabled"] = *in.Disabled

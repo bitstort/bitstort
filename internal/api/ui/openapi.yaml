@@ -210,7 +210,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List devices; ?tag=NAME and ?channel=NAME filter"
+      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location= and ?group= filter"
       description: "Role: viewer."
       responses:
         "2XX":
@@ -246,7 +246,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
     patch:
-      summary: "Change name, tags, disabled or channel"
+      summary: "Change name, tags, disabled, channel, hardware type or location"
       description: "Role: operator."
       requestBody:
         content:
@@ -258,6 +258,8 @@ paths:
                 tags: {type: array, items: {}}
                 disabled: {type: boolean}
                 channel: {type: string}
+                hardware: {type: string, description: "Empty: the hardware type is what the device reports as the attribute hardware"}
+                location: {type: string}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -435,7 +437,7 @@ paths:
                 name: {type: string}
                 release_id: {type: integer}
                 type: {type: string}
-                filter: {type: object}
+                filter: {type: object, description: "tags, attributes, controller_ids, channel, hardware, location, group: a device must match all that are given"}
                 steps: {type: array, items: {}}
                 success_percent: {type: integer}
                 error_percent: {type: integer}
@@ -548,6 +550,56 @@ paths:
     get:
       summary: "The last 1000 audit events"
       description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/groups:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List groups with their conditions and device counts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a group: a name for the devices that match all conditions given"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                hardware: {type: string}
+                location: {type: string}
+                tags: {type: array, items: {type: string}}
+                attributes: {type: object, additionalProperties: {type: string}}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/groups/{group}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: group, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One group"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a group; devices and rollouts are not touched"
+      description: "Role: operator."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

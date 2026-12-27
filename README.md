@@ -30,6 +30,8 @@ fleet with it.
   (the server checks certificates; it does not issue them)
 - releases of one `.swu` plus `.zck` files for delta update, served with
   Range requests
+- groups of devices by hardware type, location and tags, and rollouts
+  for a group
 - deployments to one device, and rollouts to many: groups by percent
   steps, start time, pause, stop on failures, roll back
 - enrolment with a device key (native protocol): the device creates an

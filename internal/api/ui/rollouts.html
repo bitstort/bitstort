@@ -24,6 +24,7 @@
   <label>Name <input name="name" required maxlength="128"></label>
   <label>Release <select name="release_id">{{range .Data.releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select></label>
   <label>Devices with all of these tags (empty: all devices) <input name="tags" placeholder="prod, eu"></label>
+  <label>Devices of this group <select name="group"><option value="">any</option>{{range .Data.groups}}<option value="{{.name}}">{{.name}} ({{n .devices}})</option>{{end}}</select></label>
   <label>Devices of this channel <select name="channel"><option value="">any</option>{{range .Data.channels}}<option value="{{.name}}">{{.name}}</option>{{end}}</select></label>
   <label>Steps: share of the devices reached after each group, in percent <input name="steps" value="10, 50, 100" required></label>
   <label>A group is done when this share has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>

@@ -36,6 +36,11 @@ const usage = `usage: bitstort <command>
   enrolment accept ID | reject ID | delete ID
   enrolment preauthorize DEVICE FILE    make a public key (PEM) known before the device connects
 
+  device hardware ID [TYPE]             set the hardware type (none: as reported)
+  device location ID [LOCATION]         set the location (none: no location)
+  group list | delete NAME
+  group create [-hardware TYPE] [-location L] [-tags a,b] NAME
+                                        a name for the devices that match
   channel list | create NAME | delete NAME
   channel publish NAME RELEASE-ID [soft]  deploy the release to the channel's devices
   channel unpublish NAME                the channel has no release
@@ -47,7 +52,7 @@ const usage = `usage: bitstort <command>
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -228,6 +233,30 @@ func main() {
 			die("%v", err)
 		}
 		request("POST", tenant()+"/enrolments", map[string]string{"controller_id": rest[0], "public_key": string(key)})
+	case "device hardware", "device location":
+		need(rest, 1, "device "+sub+" ID [VALUE]")
+		value := ""
+		if len(rest) > 1 {
+			value = rest[1]
+		}
+		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{sub: value})
+	case "group list":
+		request("GET", tenant()+"/groups", nil)
+	case "group delete":
+		need(rest, 1, "group delete NAME")
+		request("DELETE", tenant()+"/groups/"+esc(rest[0]), nil)
+	case "group create":
+		fs := flag.NewFlagSet("group create", flag.ExitOnError)
+		hardware := fs.String("hardware", "", "devices of this hardware type")
+		location := fs.String("location", "", "devices at this location")
+		tags := fs.String("tags", "", "devices with all of these tags, separated by commas")
+		fs.Parse(rest)
+		need(fs.Args(), 1, "group create [-hardware TYPE] [-location L] [-tags a,b] NAME")
+		body := map[string]any{"name": fs.Arg(0), "hardware": *hardware, "location": *location}
+		if *tags != "" {
+			body["tags"] = strings.Split(*tags, ",")
+		}
+		request("POST", tenant()+"/groups", body)
 	case "channel list":
 		request("GET", tenant()+"/channels", nil)
 	case "channel create":
@@ -293,6 +322,7 @@ func main() {
 		fs := flag.NewFlagSet("rollout create", flag.ExitOnError)
 		tags := fs.String("tags", "", "devices with all of these tags, separated by commas; empty: all devices")
 		channel := fs.String("channel", "", "devices of this channel")
+		group := fs.String("group", "", "devices of this group")
 		steps := fs.String("steps", "100", "share of the devices reached after each group, in percent")
 		success := fs.Int("success", 100, "a group is done when this share has installed, in percent")
 		errorPct := fs.Int("error", 10, "pause when more than this share of a group fails, in percent")
@@ -304,6 +334,9 @@ func main() {
 		filter := map[string]any{}
 		if *tags != "" {
 			filter["tags"] = strings.Split(*tags, ",")
+		}
+		if *group != "" {
+			filter["group"] = *group
 		}
 		if *channel != "" {
 			filter["channel"] = *channel

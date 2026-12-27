@@ -377,6 +377,51 @@ in a TPM or another secure element are not supported.
     bitstort enrolment accept 12
     bitstort enrolment preauthorize dev42 dev42-public.pem
 
+Groups
+======
+
+A device has, next to its name and tags, a hardware type and a location.
+A group is a name for the devices of a tenant that match conditions on
+these: a hardware type, a location, tags, or several of them. ::
+
+    bitstort device hardware dev42 gateway-v2
+    bitstort device location dev42 "Plant A"
+    bitstort group create -hardware gateway-v2 -location "Plant A" plant-a-gateways
+    bitstort rollout create -group plant-a-gateways -steps 10,50,100 "2.0 for plant A" 7
+
+- Nobody puts a device into a group. It is in the group while it matches:
+  a device that is added later, or moved to another location, is in the
+  right groups by itself. A device can be in any number of groups.
+- A device must match every condition a group has. A group for a
+  hardware type alone has all devices of that type; with a location as
+  well, those of them at that location.
+- The hardware type is what an operator set for the device. Where
+  nothing is set, it is what the device reports itself as the attribute
+  ``hardware``; with SWUpdate that is a line in the ``identify`` section
+  of ``swupdate.cfg``::
+
+      identify : (
+          { name = "hardware"; value = "gateway-v2"; }
+      );
+
+  So a fleet needs no hand-work for it. The location is always set by
+  an operator; a device does not know where it stands.
+- A group's free name is its own, and a tag is the free field of a
+  device: a group "with tag ``pilot``" is a group by a name you choose.
+- A rollout for a group gets the devices that are in the group when the
+  rollout is created, and keeps them: a device that comes into the group
+  afterwards is not added, and deleting the group changes nothing for
+  the rollout. A rollout can combine a group with tags or a channel; a
+  device must then match all of them.
+- Disabled devices are shown in a group's list and left out of its
+  rollouts; the number on the Groups page counts what a rollout reaches.
+- Through the API a group can also have conditions on any attribute the
+  devices report (``attributes``).
+
+Groups and channels are different things. A group says which devices
+are meant, and something is done with it: a rollout. A channel is
+followed by a device and keeps bringing it the release published there.
+
 Channels
 ========
 
