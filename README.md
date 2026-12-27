@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/bitstort-logo.svg" alt="Bitstort" width="220"></p>
+<p align="center"><img src="logos/bitstort-logo.svg" alt="Bitstort" width="220"></p>
 
 # Bitstort
 

@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <radialGradient id="glowPink" cx="25%" cy="35%" r="35%">
+      <stop offset="0%" stop-color="#f43f8e" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="25%" cy="70%" r="35%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="petalLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f43f8e"/>
+      <stop offset="100%" stop-color="#be185d"/>
+    </linearGradient>
+    <linearGradient id="petalRight" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#e11d48"/>
+    </linearGradient>
+    <linearGradient id="petalCenter" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fda4af"/>
+      <stop offset="100%" stop-color="#e11d48"/>
+    </linearGradient>
+    <pattern id="gridPattern" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#334155" stroke-width="1" stroke-opacity="0.35"/>
+    </pattern>
+  </defs>
+
+  <!-- Background & Subtle Technical Grid -->
+  <rect width="1280" height="640" fill="url(#bgGrad)"/>
+  <rect width="1280" height="640" fill="url(#gridPattern)"/>
+  <rect width="1280" height="640" fill="url(#glowPink)"/>
+  <rect width="1280" height="640" fill="url(#glowTeal)"/>
+
+  <!-- Subtle Border Frame -->
+  <rect x="24" y="24" width="1232" height="592" rx="16" fill="none" stroke="#334155" stroke-width="2"/>
+
+  <!-- Scaled Emblem on the Left -->
+  <g transform="translate(20, 40) scale(1.2)">
+  <!-- Twisted Root & Circuit Traces -->
+  <g stroke="#2dd4bf" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Central S-curved twisted root -->
+    <path d="M 250 232 C 250 258, 212 262, 212 288 C 212 315, 286 312, 286 342 C 286 368, 250 374, 250 398" stroke-width="11"/>
+    <!-- Parallel secondary twisted root strand -->
+    <path d="M 241 248 C 232 264, 200 268, 200 288 C 200 322, 274 318, 274 342 C 274 358, 255 366, 244 378" stroke-width="4.5" stroke="#14b8a6"/>
+
+    <!-- Left Circuit Branches -->
+    <path d="M 218 272 L 185 272 L 165 252 L 146 252" stroke-width="4"/>
+    <path d="M 200 288 L 160 288 L 142 306 L 122 306" stroke-width="4"/>
+    <path d="M 216 306 L 182 306 L 158 330 L 138 330" stroke-width="4"/>
+    <path d="M 244 322 L 214 352 L 214 374" stroke-width="4"/>
+    <path d="M 262 332 L 236 358 L 236 382" stroke-width="4" stroke="#14b8a6"/>
+
+    <!-- Right Circuit Branches -->
+    <path d="M 242 262 L 278 262 L 298 242 L 316 242" stroke-width="4"/>
+    <path d="M 256 298 L 306 298 L 326 278 L 348 278" stroke-width="4"/>
+    <path d="M 278 318 L 322 318 L 346 342 L 366 342" stroke-width="4"/>
+    <path d="M 286 342 L 316 342 L 336 362 L 336 380" stroke-width="4"/>
+    <path d="M 276 364 L 298 386 L 298 402" stroke-width="4" stroke="#14b8a6"/>
+  </g>
+
+  <!-- Circuit Terminal Nodes -->
+  <g fill="#0f172a" stroke="#2dd4bf" stroke-width="4">
+    <circle cx="140" cy="252" r="6"/>
+    <circle cx="116" cy="306" r="6"/>
+    <circle cx="214" cy="380" r="6"/>
+    <circle cx="322" cy="242" r="6"/>
+    <circle cx="372" cy="342" r="6"/>
+    <circle cx="298" cy="408" r="6"/>
+    <circle cx="250" cy="404" r="6"/>
+  </g>
+
+  <g fill="#14b8a6">
+    <rect x="128" y="324" width="11" height="11" rx="2"/>
+    <rect x="348" y="272" width="11" height="11" rx="2"/>
+    <rect x="330" y="380" width="11" height="11" rx="2"/>
+  </g>
+
+  <!-- Binary / Data Bit Dots -->
+  <g fill="#5eead4">
+    <rect x="150" y="271" width="5" height="5" rx="1"/>
+    <rect x="160" y="271" width="5" height="5" rx="1"/>
+    <rect x="166" y="346" width="5" height="5" rx="1"/>
+    <rect x="176" y="346" width="5" height="5" rx="1"/>
+    <rect x="318" y="296" width="5" height="5" rx="1"/>
+    <rect x="328" y="296" width="5" height="5" rx="1"/>
+    <rect x="312" y="362" width="5" height="5" rx="1"/>
+    <rect x="322" y="362" width="5" height="5" rx="1"/>
+  </g>
+
+  <!-- Bistort Flower Spike -->
+  <g>
+    <!-- Row 1 -->
+    <path d="M 250 228 C 222 226, 206 208, 210 186 C 228 190, 244 206, 250 228 Z" fill="url(#petalLeft)"/>
+    <path d="M 250 228 C 278 226, 294 208, 290 186 C 272 190, 256 206, 250 228 Z" fill="url(#petalRight)"/>
+    <path d="M 250 228 C 236 210, 236 188, 250 172 C 264 188, 264 210, 250 228 Z" fill="url(#petalCenter)"/>
+
+    <!-- Row 2 -->
+    <path d="M 250 198 C 224 196, 210 178, 214 156 C 230 162, 244 178, 250 198 Z" fill="url(#petalLeft)"/>
+    <path d="M 250 198 C 276 196, 290 178, 286 156 C 270 162, 256 178, 250 198 Z" fill="url(#petalRight)"/>
+    <path d="M 250 198 C 237 180, 237 158, 250 142 C 263 158, 263 180, 250 198 Z" fill="url(#petalCenter)"/>
+
+    <!-- Row 3 -->
+    <path d="M 250 168 C 226 166, 214 148, 218 128 C 232 134, 244 148, 250 168 Z" fill="url(#petalLeft)"/>
+    <path d="M 250 168 C 274 166, 286 148, 282 128 C 268 134, 256 148, 250 168 Z" fill="url(#petalRight)"/>
+    <path d="M 250 168 C 238 150, 238 130, 250 114 C 262 130, 262 150, 250 168 Z" fill="url(#petalCenter)"/>
+
+    <!-- Row 4 -->
+    <path d="M 250 138 C 230 136, 220 120, 224 102 C 236 108, 245 120, 250 138 Z" fill="url(#petalLeft)"/>
+    <path d="M 250 138 C 270 136, 280 120, 276 102 C 264 108, 255 120, 250 138 Z" fill="url(#petalRight)"/>
+    <path d="M 250 138 C 240 122, 240 104, 250 88 C 260 104, 260 122, 250 138 Z" fill="url(#petalCenter)"/>
+
+    <!-- Row 5 -->
+    <path d="M 250 108 C 235 106, 228 92, 232 78 C 241 84, 247 94, 250 108 Z" fill="url(#petalLeft)"/>
+    <path d="M 250 108 C 265 106, 272 92, 268 78 C 259 84, 253 94, 250 108 Z" fill="url(#petalRight)"/>
+    <path d="M 250 106 C 242 90, 242 72, 250 56 C 258 72, 258 90, 250 106 Z" fill="url(#petalCenter)"/>
+
+    <!-- Calyx / Stem Base -->
+    <path d="M 250 236 C 238 232, 230 222, 232 212 C 240 218, 246 224, 250 236 Z" fill="#2dd4bf"/>
+    <path d="M 250 236 C 262 232, 270 222, 268 212 C 260 218, 254 224, 250 236 Z" fill="#2dd4bf"/>
+  </g>
+  </g>
+
+  <!-- Right-Side Typography & Tagline -->
+  <g transform="translate(530, 270)">
+    <text x="0" y="0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="112" font-weight="800" letter-spacing="-2.5" fill="#f8fafc">bitstort</text>
+    <text x="4" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="500" fill="#94a3b8">Persistent OTA fleet management server for SWUpdate</text>
+
+    <!-- Feature / Tech Pill Badges -->
+    <g transform="translate(4, 96)">
+      <rect x="0" y="0" width="150" height="38" rx="8" fill="#134e4a" stroke="#2dd4bf" stroke-width="1.5"/>
+      <text x="75" y="25" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" fill="#5eead4">SWUpdate</text>
+
+      <rect x="168" y="0" width="175" height="38" rx="8" fill="#4c0519" stroke="#f43f8e" stroke-width="1.5"/>
+      <text x="255" y="25" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" fill="#fda4af">Embedded Linux</text>
+
+      <rect x="361" y="0" width="165" height="38" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>
+      <text x="443" y="25" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" fill="#cbd5e1">OTA Rollouts</text>
+    </g>
+  </g>
+</svg>
