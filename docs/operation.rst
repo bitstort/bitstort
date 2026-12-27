@@ -26,6 +26,64 @@ addresses and the login redirect are built from it. Set
 ``BITSTORT_TRUST_PROXY=true`` only behind a proxy that sets the
 ``X-Forwarded-*`` headers itself and removes those a client sent.
 
+On a hosted server behind a reverse proxy
+-----------------------------------------
+
+The proxy ends TLS and is not part of ``deploy/compose.yaml``. The
+containers listen on ``127.0.0.1:8080`` of the host only, unless
+``BITSTORT_BIND`` says otherwise.
+
+1. Copy the repository to the host. In ``deploy/`` copy ``env.example``
+   to ``.env`` and set the two database passwords,
+   ``BITSTORT_PUBLIC_URL`` to the address of the proxy
+   (``https://bitstort.example.com``), ``BITSTORT_TRUST_PROXY=true``, and
+   the ``BITSTORT_OIDC_*`` values of the identity provider. Register
+   ``<public URL>/auth/callback`` there as redirect address.
+2. ``docker compose up -d --build`` in ``deploy/``.
+3. Create the first provider admin and a token for the command-line
+   client::
+
+       docker compose exec bitstortd bitstortd user -email admin@example.com -role admin
+       docker compose exec bitstortd bitstortd token -name admin -role admin
+
+4. Let the proxy pass everything to ``127.0.0.1:8080``. It must
+
+   - pass WebSocket upgrades (the native protocol, under
+     ``/<tenant>/device/v1/``) and not close such a connection while it is
+     idle for less than two minutes: the server pings every 60 seconds at
+     most;
+   - allow request bodies as large as the largest artifact, and not
+     buffer them to disk if that can be avoided;
+   - pass ``Range`` requests through (delta updates);
+   - set ``Host``, ``X-Forwarded-Proto`` and ``X-Forwarded-For`` itself.
+
+   For nginx, inside the ``server`` block for the name::
+
+       client_max_body_size 0;
+       proxy_request_buffering off;
+       location / {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_set_header X-Forwarded-For $remote_addr;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $connection_upgrade;
+           proxy_read_timeout 300s;
+       }
+
+   with ``map $http_upgrade $connection_upgrade { default upgrade; ''
+   close; }`` in the ``http`` block.
+
+   Device certificates need more: the proxy asks for a client certificate
+   without checking it (``ssl_verify_client optional_no_ca;``) and passes
+   it on with ``proxy_set_header X-Client-Cert $ssl_client_escaped_cert;``.
+   It must set this header on every request, so that a client cannot send
+   one of its own.
+
+Keep copies of both volumes: ``db`` (a dump with ``pg_dump`` is enough)
+and ``artifacts``. Neither is backed up by this setup.
+
 Provider and tenants
 ====================
 

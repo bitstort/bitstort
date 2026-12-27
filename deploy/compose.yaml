@@ -32,8 +32,10 @@ services:
       BITSTORT_OIDC_CLIENT_SECRET: ${BITSTORT_OIDC_CLIENT_SECRET:-}
     volumes:
       - artifacts:/data
+    # Reached by the reverse proxy on the same host only. To reach it from
+    # elsewhere set BITSTORT_BIND, for example to 0.0.0.0:8080.
     ports:
-      - "8080:8080"
+      - "${BITSTORT_BIND:-127.0.0.1:8080}:8080"
 volumes:
   db:
   artifacts:
