@@ -32,6 +32,10 @@ const usage = `usage: bitstort <command>
   device rollback ID                    deploy the previous release again
   device channel ID [CHANNEL]           put the device on a channel (none: off)
 
+  enrolment list [STATUS]               device keys: pending, preauthorized, accepted, rejected
+  enrolment accept ID | reject ID | delete ID
+  enrolment preauthorize DEVICE FILE    make a public key (PEM) known before the device connects
+
   channel list | create NAME | delete NAME
   channel publish NAME RELEASE-ID [soft]  deploy the release to the channel's devices
   channel unpublish NAME                the channel has no release
@@ -198,6 +202,25 @@ func main() {
 			channel = rest[1]
 		}
 		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{"channel": channel})
+	case "enrolment list":
+		query := ""
+		if len(rest) > 0 {
+			query = "?status=" + esc(rest[0])
+		}
+		request("GET", tenant()+"/enrolments"+query, nil)
+	case "enrolment accept", "enrolment reject":
+		need(rest, 1, args[0]+" "+args[1]+" ID")
+		request("POST", tenant()+"/enrolments/"+esc(rest[0])+"/"+args[1], nil)
+	case "enrolment delete":
+		need(rest, 1, "enrolment delete ID")
+		request("DELETE", tenant()+"/enrolments/"+esc(rest[0]), nil)
+	case "enrolment preauthorize":
+		need(rest, 2, "enrolment preauthorize DEVICE FILE")
+		key, err := os.ReadFile(rest[1])
+		if err != nil {
+			die("%v", err)
+		}
+		request("POST", tenant()+"/enrolments", map[string]string{"controller_id": rest[0], "public_key": string(key)})
 	case "channel list":
 		request("GET", tenant()+"/channels", nil)
 	case "channel create":

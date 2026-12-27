@@ -167,15 +167,16 @@ type Tenant struct {
 	MaxDevices       *int
 	MaxStorageBytes  *int64
 	AuthCertificate  bool
+	AuthDeviceKey    bool
 }
 
 const tenantColumns = `id, name, display_name, status, polling_seconds, auth_target_token,
-	auth_gateway_token, gateway_token_hash, max_devices, max_storage_bytes, auth_certificate`
+	auth_gateway_token, gateway_token_hash, max_devices, max_storage_bytes, auth_certificate, auth_device_key`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &t.PollingSeconds, &t.AuthTargetToken,
-		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate)
+		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}

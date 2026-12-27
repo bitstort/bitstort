@@ -5,6 +5,7 @@
 <dl>
   <dt>Name</dt><dd>{{or $d.name "—"}}</dd>
   <dt>Channel</dt><dd>{{or $d.channel "—"}}</dd>
+  {{if $d.key_fingerprint}}<dt>Device key</dt><dd><code class="fp">{{$d.key_fingerprint}}</code></dd>{{end}}
   <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
   <dt>Installed</dt><dd>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</dd>
   <dt>Last poll</dt><dd>{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>

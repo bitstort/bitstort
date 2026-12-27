@@ -1,0 +1,34 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}{{$back := printf "/ui/t/%s/enrolments" .Tenant}}
+<h1>Device keys</h1>
+<p class="hint">A device that connects with a key of its own waits here until its key is accepted. Compare the fingerprint with the one the device shows in its log before you accept.</p>
+{{if .Data.enrolments}}
+<table>
+<thead><tr><th>Device</th><th>Fingerprint (SHA-256)</th><th>State</th><th>Last seen</th><th>Decided</th>{{if $edit}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range .Data.enrolments}}<tr>
+  <td>{{if .device_known}}<a href="/ui/t/{{$t}}/devices/{{.controller_id}}">{{.controller_id}}</a>{{else}}{{.controller_id}}{{end}}</td>
+  <td><code class="fp">{{.fingerprint}}</code></td>
+  <td><span class="status {{.status}}">{{.status}}</span>{{if and (eq .status "pending") .device_known}} <span class="muted">for a device that exists</span>{{end}}</td>
+  <td>{{if .last_seen}}{{ts .last_seen}}{{if .address}} from {{.address}}{{end}}{{else}}<span class="muted">never</span>{{end}}</td>
+  <td>{{if .decided_at}}{{ts .decided_at}} by {{.decided_by}}{{end}}</td>
+  {{if $edit}}<td class="row">
+    {{if ne .status "accepted"}}<form method="post" action="/ui/t/{{$t}}/do/enrolment-accept"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="enrolment" value="{{n .id}}"><button class="secondary">Accept</button></form>{{end}}
+    {{if ne .status "rejected"}}<form method="post" action="/ui/t/{{$t}}/do/enrolment-reject"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="enrolment" value="{{n .id}}"><button class="link danger">Reject</button></form>{{end}}
+    <form method="post" action="/ui/t/{{$t}}/do/enrolment-delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="enrolment" value="{{n .id}}"><button class="link danger">Forget</button></form>
+  </td>{{end}}
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No device key yet.</p>{{end}}
+{{if $edit}}
+<h2>Make a key known beforehand</h2>
+<p class="hint">The device is accepted at its first connection, without waiting here.</p>
+<form method="post" action="/ui/t/{{$t}}/do/enrolment-preauthorize" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <label>Controller id <input name="controller_id" required></label>
+  <label>Public key, PEM <textarea name="public_key" rows="5" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea></label>
+  <button>Add key</button>
+</form>
+{{end}}
+{{end}}

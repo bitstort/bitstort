@@ -53,7 +53,13 @@ type nativeConn struct {
 	tenant store.Tenant
 	dev    ddiDevice
 	base   string // the server's address as the device wrote it
-	wake   chan struct{}
+
+	// For a device that came with its key: the key's enrolment, the
+	// tenant as the device wrote it, and the value it signed.
+	enrolment  int64
+	tenantPath string
+	nonce      string
+	wake       chan struct{}
 
 	// What was last sent, so that a device is not told the same twice on
 	// one connection.
@@ -73,6 +79,8 @@ type msgIn struct {
 	Progress   *int              `json:"progress"`
 	Messages   []string          `json:"messages"`
 	Text       string            `json:"text"`
+	Key        string            `json:"key"`
+	Signature  string            `json:"signature"`
 }
 
 func (s *Server) registerNative(mux *http.ServeMux) {
@@ -157,6 +165,10 @@ func (s *Server) nativeConnect(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	if scheme, _ := authorization(r); scheme == "DeviceKey" {
+		s.nativeEnrol(w, r, tenant)
+		return
+	}
 	var dev ddiDevice
 	err = s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
 		dev, err = s.authenticateDevice(r, tx, tenant, true)
@@ -179,25 +191,31 @@ func (s *Server) nativeConnect(w http.ResponseWriter, r *http.Request) {
 	// The request's context does not end with a hijacked connection.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	code, reason := c.run(ctx)
+	code, reason := c.run(ctx, nil)
 	ws.Close(code, reason)
 }
 
 // run talks to the device until the connection ends, and returns how to
-// close it.
-func (c *nativeConn) run(ctx context.Context) (websocket.StatusCode, string) {
+// close it. first is the device's hello if it was read already.
+func (c *nativeConn) run(ctx context.Context, first *msgIn) (websocket.StatusCode, string) {
 	s := c.s
 	heartbeat := min(nativeHeartbeat, c.tenant.PollingSeconds)
 
 	// hello must come first.
-	helloCtx, cancel := context.WithTimeout(ctx, nativeHelloWait)
-	hello, err := c.read(helloCtx)
-	cancel()
-	if err != nil || hello.Type != "hello" {
-		return closeProtocol, "hello expected first"
+	var hello msgIn
+	if first != nil {
+		hello = *first
+	} else {
+		helloCtx, cancel := context.WithTimeout(ctx, nativeHelloWait)
+		var err error
+		hello, err = c.read(helloCtx)
+		cancel()
+		if err != nil || hello.Type != "hello" {
+			return closeProtocol, "hello expected first"
+		}
 	}
 	var open *int64
-	err = s.Store.InTenant(ctx, c.tenant.ID, func(tx pgx.Tx) error {
+	err := s.Store.InTenant(ctx, c.tenant.ID, func(tx pgx.Tx) error {
 		if err := c.storeHello(ctx, tx, hello); err != nil {
 			return err
 		}
@@ -340,6 +358,15 @@ func (c *nativeConn) alive(ctx context.Context) error {
 		if err == nil && tag.RowsAffected() == 0 {
 			return errf(http.StatusForbidden, "device is disabled or deleted")
 		}
+		if err != nil || c.enrolment == 0 {
+			return err
+		}
+		// The key the device came with must still be the accepted one.
+		tag, err = tx.Exec(ctx, `UPDATE enrolments SET last_seen = now() WHERE id = $1 AND status = 'accepted'`,
+			c.enrolment)
+		if err == nil && (tag.RowsAffected() == 0 || !tenant.AuthDeviceKey) {
+			return errf(http.StatusForbidden, "the device's key is no longer accepted")
+		}
 		return err
 	})
 }
@@ -460,6 +487,12 @@ func (c *nativeConn) handle(ctx context.Context, m msgIn) error {
 				return err
 			}
 			_, err = tx.Exec(ctx, `UPDATE devices SET attributes = $2 WHERE id = $1`, c.dev.ID, raw)
+			return err
+		case "rekey":
+			fingerprint, err := c.rekey(ctx, tx, m)
+			if err == nil {
+				ack = map[string]any{"type": "rekeyed", "fingerprint": fingerprint}
+			}
 			return err
 		case "hello":
 			return errf(http.StatusBadRequest, "hello is sent once")

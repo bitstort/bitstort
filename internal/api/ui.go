@@ -46,7 +46,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases", "channels",
+	for _, name := range []string{"message", "secret", "home", "overview", "devices", "device", "releases", "channels", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -176,6 +176,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.uiTenantPage("rollout", "rollouts", func(l *uiLoader) (string, error) {
 		return "Rollout", l.get("rollout", s.getRollout)
+	}))
+	mux.HandleFunc("GET "+t+"/enrolments", s.uiTenantPage("enrolments", "enrolments", func(l *uiLoader) (string, error) {
+		return "Device keys", l.get("enrolments", s.listEnrolments)
 	}))
 	mux.HandleFunc("GET "+t+"/audit", s.uiTenantPage("audit", "audit", func(l *uiLoader) (string, error) {
 		return "Audit log", l.get("audit", s.listAudit)
@@ -561,7 +564,21 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"polling_seconds":    num("polling_seconds"),
 			"auth_target_token":  f("auth_target_token") != "",
 			"auth_gateway_token": f("auth_gateway_token") != "",
-			"auth_certificate":   f("auth_certificate") != ""})
+			"auth_certificate":   f("auth_certificate") != "",
+			"auth_device_key":    f("auth_device_key") != ""})
+	case "enrolment-accept":
+		_, err = s.call(r, "", s.acceptEnrolmentByUser, nil, "enrolment", f("enrolment"))
+		msg = "Key accepted."
+	case "enrolment-reject":
+		_, err = s.call(r, "", s.rejectEnrolmentByUser, nil, "enrolment", f("enrolment"))
+		msg = "Key rejected."
+	case "enrolment-delete":
+		_, err = s.call(r, "", s.deleteEnrolment, nil, "enrolment", f("enrolment"))
+		msg = "Key forgotten."
+	case "enrolment-preauthorize":
+		_, err = s.call(r, "", s.preauthorizeEnrolment, map[string]any{"controller_id": f("controller_id"),
+			"public_key": f("public_key")})
+		msg = "Key added."
 	case "gateway-token":
 		out, err = s.call(r, "admin", s.rotateGatewayToken, nil)
 		if err == nil {

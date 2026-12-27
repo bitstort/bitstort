@@ -362,6 +362,15 @@ func (s *Server) RunHousekeeping(ctx context.Context, every time.Duration) {
 		if _, err := s.Store.Pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil && ctx.Err() == nil {
 			s.Log.Error("housekeeping", "err", err)
 		}
+		// Keys that asked once and never came back.
+		err := s.Store.InProvider(ctx, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `DELETE FROM enrolments WHERE status = 'pending'
+				AND coalesce(last_seen, created_at) < now() - make_interval(secs => $1)`, pendingEnrolmentAge.Seconds())
+			return err
+		})
+		if err != nil && ctx.Err() == nil {
+			s.Log.Error("housekeeping", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

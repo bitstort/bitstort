@@ -38,7 +38,8 @@ Connection
 - Authentication at the upgrade request, as with DDI: ``Authorization:
   TargetToken <token>``, ``Authorization: GatewayToken <token>``, or a TLS
   client certificate. A refused device gets HTTP 401 or 403 and no
-  connection. Enrolment with a device key is described below.
+  connection. ``Authorization: DeviceKey`` starts the enrolment with a
+  device key, described below.
 - One connection per device. A second one for the same device replaces
   the first.
 - Messages are JSON objects in text frames, at most 64 KiB each. Each has
@@ -175,24 +176,98 @@ Close codes of the server, beyond the standard ones:
 - 4002: protocol error: no ``hello`` first, not JSON, an unknown
   ``ustate`` or ``state``, a deployment that is not the device's. A
   message over 64 KiB closes with the standard code 1009.
+- 4003: the device's key waits to be accepted.
+- 4004: the device's key was rejected.
 
-Enrolment with a device key (second step)
-=========================================
+Enrolment with a device key
+===========================
 
-Not needed for the first version: tokens and certificates work from the
-start. Proposed for after it:
+A device can authenticate with a key of its own in place of a token or a
+certificate. Nothing secret has to be put on each device: the device
+creates the key at its first start, and somebody of the tenant accepts
+it, or makes it known beforehand. The tenant must allow it (setting
+``auth_device_key``, off by default).
 
-- The device creates an ECDSA P-256 key at first start and keeps the
-  private key. It connects without ``Authorization`` and sends the public
-  key in ``hello``.
-- The server answers with a ``challenge`` (a random value); the device
-  signs it together with tenant and controller id and sends ``proof``.
-- An unknown key makes the device *pending*. An admin accepts or rejects
-  it in the UI, or pre-authorises keys before devices are shipped. Only
-  an accepted device gets ``welcome``; the others are closed with a code
-  of their own and retry at the longest wait.
-- Key rotation: an accepted device sends a new public key, signed with
-  the old one.
+The key is an ECDSA key on the curve P-256. The public key is sent as
+DER (SubjectPublicKeyInfo) in base64; its fingerprint is the SHA-256 of
+that DER in hex, which is what ``openssl pkey -pubout -outform DER |
+sha256sum`` gives. Signatures are ECDSA with SHA-256, ASN.1 DER in
+base64.
+
+The exchange
+------------
+
+The device connects with ``Authorization: DeviceKey`` and no credentials;
+the upgrade is granted to anybody. Then, within 10 seconds in all:
+
+1. The device sends ``hello`` with the member ``key``.
+2. The server answers with a value it chose at random::
+
+       {"type": "challenge", "nonce": "<base64>"}
+
+3. The device signs the four lines ``bitstort-enrol-v1``, the tenant and
+   the controller id as it wrote them in the address, and the nonce,
+   joined with a line feed and without one at the end, and sends::
+
+       {"type": "proof", "signature": "<base64>"}
+
+4. The server checks the signature and looks the key up for this
+   controller id:
+
+   - accepted: ``welcome``, and everything goes on as with a token;
+   - made known beforehand: the key becomes the accepted one, the device
+     is registered, ``welcome``;
+   - unknown: the key is kept as pending and the connection is closed
+     with code 4003; pending again closes with 4003 as well;
+   - rejected: closed with code 4004.
+
+Nothing else is accepted before ``welcome``; a missing or unusable key
+or a wrong signature closes with 4002. A device sends nothing but
+``hello`` and ``proof`` before ``welcome``.
+
+After 4003 the device tries again with its usual growing wait, so that it
+gets in within minutes once the key is accepted. After 4004 it waits the
+longest time between tries.
+
+A device has one accepted key. Accepting another key for the same
+controller id rejects the one before, and a device connected with that
+one is closed with 4001; so is a device whose key is rejected or
+forgotten at the server, or whose tenant stops accepting keys.
+
+What the signature covers: that the device holds the private key now, for
+this tenant and controller id. It does not name the server. Use TLS, as
+for everything else: without it somebody in between can pass the exchange
+on.
+
+Changing the key
+----------------
+
+A device that is connected with its key can replace it::
+
+    {"type": "rekey", "key": "<new public key>", "signature": "<base64>"}
+
+The signature is made with the *new* key over the four lines
+``bitstort-rekey-v1``, tenant, controller id and the nonce of this
+connection's ``challenge``. The server makes the new key the accepted
+one, rejects the old one and answers::
+
+    {"type": "rekeyed", "fingerprint": "<fingerprint of the new key>"}
+
+A wrong signature, or a new key that was rejected before, closes with
+4002. Only after ``rekeyed`` does the device drop the old key. If the
+answer is lost, the device finds out at the next connection: the old key
+is closed with 4004 and the new one is welcome.
+
+In the SWUpdate backend
+-----------------------
+
+``-K <file>`` (or ``keyfile`` in the configuration) names the file with
+the private key in PEM. If the file is missing the backend creates the
+key, readable by its owner only, and logs the fingerprint to compare with
+the one the server shows. To change the key, put the new private key
+into ``<file>.new``: at its next connection the backend sends ``rekey``
+and, when the server has answered, moves ``<file>.new`` over ``<file>``.
+It needs ``CONFIG_SURICATTA_BITSTORT_KEY`` and OpenSSL.
 
 Not part of the protocol
 ========================

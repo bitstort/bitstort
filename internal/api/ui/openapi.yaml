@@ -84,6 +84,7 @@ paths:
                 auth_target_token: {type: boolean}
                 auth_gateway_token: {type: boolean}
                 auth_certificate: {type: boolean}
+                auth_device_key: {type: boolean}
                 status: {type: string}
                 max_devices: {type: integer}
                 max_storage_bytes: {type: integer}
@@ -608,6 +609,69 @@ paths:
               properties:
                 release_id: {type: integer, nullable: true}
                 type: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List device keys; ?status=pending|preauthorized|accepted|rejected filters"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Make a device's public key known before the device connects"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                controller_id: {type: string}
+                public_key: {type: string, description: "ECDSA P-256, PEM or DER in base64"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: "Forget a device key"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}/accept:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Accept a device key; the device is registered if it is new, a key it had before is rejected"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}/reject:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Reject a device key; a device connected with it is disconnected"
+      description: "Role: operator."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

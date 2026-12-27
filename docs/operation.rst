@@ -147,6 +147,47 @@ A rollout gives one release to many devices in steps.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.
 
+Device keys
+===========
+
+With "Accept device keys" in the tenant's settings (``auth_device_key``),
+a device with the native backend can come without a token: it creates a
+key at its first start and proves that it holds it. This is off by
+default.
+
+- A key the tenant does not know waits under *Device keys* as pending.
+  No device exists yet. The device logs the fingerprint of its key at
+  start; compare it with the one shown before accepting, since anybody
+  who can reach the server can ask with any controller id.
+- Accepting registers the device, which can then be tagged, put on a
+  channel or given a deployment before it connects. The device gets in at
+  its next try, within minutes.
+- Rejecting keeps the key and refuses it. Rejecting or forgetting the
+  accepted key of a connected device disconnects it.
+- A key can be made known beforehand, for example from a list made in
+  production: the device is accepted at its first connection.
+- A device has one accepted key. Accepting a second key for the same
+  controller id (a replaced board) rejects the first.
+- A device can change its key by itself; the old one is then listed as
+  rejected.
+- Deleting a device forgets its keys; the device would have to be
+  accepted again.
+
+A tenant keeps at most 1000 pending keys; further unknown keys are
+refused without being kept. A pending key that was not seen for 30 days
+is forgotten. Every request, decision and change of key is in the audit
+log.
+
+The private key is a file on the device and is as safe as that file. Keys
+in a TPM or another secure element are not supported.
+
+::
+
+    bitstort settings auth_device_key=true
+    bitstort enrolment list pending
+    bitstort enrolment accept 12
+    bitstort enrolment preauthorize dev42 dev42-public.pem
+
 Channels
 ========
 

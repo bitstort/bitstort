@@ -77,3 +77,4 @@ progress, meter { width: 8rem; height: .7rem; vertical-align: middle; accent-col
 .secret { padding: .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   overflow-x: auto; user-select: all; }
 .log { font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+code.fp { font-size: 12px; }

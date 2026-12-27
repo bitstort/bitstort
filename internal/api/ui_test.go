@@ -223,7 +223,7 @@ func TestLoginAndUI(t *testing.T) {
 	}
 	for path, want := range map[string]string{"/ui/t/acme/": "Installed releases", "/ui/t/acme/releases": "image 1.0",
 		"/ui/t/acme/rollouts": "to the lab", "/ui/t/acme/audit": "rollout.started",
-		"/ui/t/acme/channels": "No channel yet"} {
+		"/ui/t/acme/channels": "No channel yet", "/ui/t/acme/enrolments": "No device key yet"} {
 		b.mustGet(path, want)
 	}
 
@@ -238,6 +238,30 @@ func TestLoginAndUI(t *testing.T) {
 	}
 	b.mustGet("/ui/t/acme/devices?channel=stable", "dev1")
 	b.mustGet("/ui/t/acme/devices/dev1", `<option value="stable" selected>`)
+
+	// Device keys: make one known beforehand, accept it, forget it.
+	devKey := newTestKey(t)
+	_, body = b.post("/ui/t/acme/do/enrolment-preauthorize", url.Values{"csrf": {csrf}, "controller_id": {"keydev"},
+		"public_key": {devKey.pem()}, "back": {"/ui/t/acme/enrolments"}})
+	if !strings.Contains(body, "Key added.") || !strings.Contains(body, "preauthorized") {
+		t.Fatalf("device keys after adding one:\n%s", body)
+	}
+	_, body = b.post("/ui/t/acme/do/enrolment-accept", url.Values{"csrf": {csrf}, "enrolment": {"1"},
+		"back": {"/ui/t/acme/enrolments"}})
+	if !strings.Contains(body, "Key accepted.") || !strings.Contains(body, `href="/ui/t/acme/devices/keydev"`) {
+		t.Fatalf("device keys after accepting one:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/devices/keydev", "Device key")
+	_, body = b.post("/ui/t/acme/do/enrolment-reject", url.Values{"csrf": {csrf}, "enrolment": {"1"},
+		"back": {"/ui/t/acme/enrolments"}})
+	if !strings.Contains(body, "Key rejected.") {
+		t.Fatalf("device keys after rejecting one:\n%s", body)
+	}
+	_, body = b.post("/ui/t/acme/do/enrolment-delete", url.Values{"csrf": {csrf}, "enrolment": {"1"},
+		"back": {"/ui/t/acme/enrolments"}})
+	if !strings.Contains(body, "No device key yet") {
+		t.Fatalf("device keys after forgetting the only one:\n%s", body)
+	}
 
 	// The session also works on the API, for reading; changing needs the
 	// CSRF token in a header.

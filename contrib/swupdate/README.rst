@@ -4,21 +4,30 @@
 SWUpdate backend for the native protocol
 ========================================
 
-``0001-suricatta-add-a-backend-for-Bitstort.patch`` adds the suricatta
-server ``bitstort`` to SWUpdate. It is a patch for SWUpdate and under
-SWUpdate's licence, GPL-2.0-only, not under the licence of this repository.
-It was made against SWUpdate commit 72a49893 and is not part of SWUpdate
-yet.
+The patches add the suricatta server ``bitstort`` to SWUpdate. They are
+patches for SWUpdate and under SWUpdate's licence, GPL-2.0-only, not under
+the licence of this repository. They were made against SWUpdate commit
+72a49893 and are not part of SWUpdate yet.
+
+- ``0001-suricatta-add-a-backend-for-Bitstort.patch``: the backend.
+- ``0002-suricatta-bitstort-enrol-with-a-device-key.patch``: enrolment
+  with a key the device creates, in place of a token.
 
 ::
 
     cd swupdate
-    git am /path/to/0001-suricatta-add-a-backend-for-Bitstort.patch
+    git am /path/to/000*.patch
 
 Enable ``CONFIG_SURICATTA_BITSTORT`` (it needs libwebsockets), and start
-SWUpdate with::
+SWUpdate with a token::
 
     swupdate -u "-S bitstort -t <tenant> -u https://bitstort.example.com -i <device id> -k <target token>"
 
+or, with ``CONFIG_SURICATTA_BITSTORT_KEY`` (it needs OpenSSL), with a key
+file that the device creates if it is missing::
+
+    swupdate -u "-S bitstort -t <tenant> -u https://bitstort.example.com -i <device id> -K /etc/swupdate/device.key"
+
 ``test/acceptance.sh`` runs the native scenarios when the SWUpdate binary it
-is given has this backend.
+is given has this backend, and the scenarios with a device key when the
+binary knows ``--keyfile``.

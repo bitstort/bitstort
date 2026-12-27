@@ -461,6 +461,70 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	"$WORK/bitstort" deployment cancel "$ACTION" >/dev/null
 	wait_for 10 "the cancel to be rejected" sh -c "'$WORK/bitstort' deployment show $ACTION | jq -e '[.history[].details[]] | index(\"Device rejected the cancel request.\")' >/dev/null"
 	stop_swupdate
+
+	if "$SWUPDATE" --help 2>&1 | grep -q -- "--keyfile"; then
+		step "native protocol: a device enrols with a key it created"
+		"$WORK/bitstort" settings auth_device_key=true >/dev/null
+		start_key() {
+			TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG -u \
+				"-S bitstort -t $TENANT -u $URL -i key1 -K $WORK/device.key $*" \
+				>>"$WORK/swupdate.log" 2>&1 &
+			SWUPDATE_PID=$!
+		}
+		# key_of STATUS: the fingerprint of key1's key with this status.
+		key_of() {
+			"$WORK/bitstort" enrolment list "$1" | jq -r '.[] | select(.controller_id == "key1") | .fingerprint'
+		}
+		start_key
+		wait_for 20 "the device's key to wait at the server" sh -c "[ -n \"\$('$WORK/bitstort' enrolment list pending | jq -r '.[].id')\" ]"
+		FINGERPRINT="$(key_of pending)"
+		grep -q "Device key: ECDSA P-256, fingerprint (SHA-256) $FINGERPRINT" "$WORK/swupdate.log" ||
+			fail "the server shows another fingerprint than the device"
+		[ "$(stat -c %a "$WORK/device.key")" = 600 ] || fail "the key file is readable by others"
+		"$WORK/bitstort" device show key1 >/dev/null 2>&1 && fail "the device exists before its key is accepted"
+		"$WORK/bitstort" enrolment accept "$("$WORK/bitstort" enrolment list pending | jq -r '.[0].id')" >/dev/null
+		key1_is() { [ "$("$WORK/bitstort" device show key1 | jq -r "$1")" = "$2" ]; }
+		# The device tries again by itself, at the latest after some seconds.
+		wait_for 60 "the accepted device to connect" key1_is .protocol native
+		key1_is .key_fingerprint "$FINGERPRINT" || fail "the device does not show its key"
+		make_swu 7.0.0
+		RELEASE="$("$WORK/bitstort" release create image 7.0.0 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-7.0.0.swu" >/dev/null
+		ACTION="$("$WORK/bitstort" deploy key1 "$RELEASE" | jq -r .id)"
+		wait_for 15 "release 7.0.0 on the device" grep -q "release 7.0.0" "$WORK/target/hello.txt"
+		wait_for 10 "the device to report the install" reported_installed
+		stop_swupdate
+
+		if command -v openssl >/dev/null; then
+			step "native protocol: the device changes its key"
+			openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$WORK/device.key.new" 2>/dev/null
+			NEW="$(openssl pkey -in "$WORK/device.key.new" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
+			start_key "-c 2"
+			wait_for 20 "the deployment to finish" deployment_now finished
+			wait_for 20 "the new key at the server" sh -c "[ \"\$('$WORK/bitstort' device show key1 | jq -r .key_fingerprint)\" = '$NEW' ]"
+			wait_for 10 "the new key to replace the old one on the device" sh -c "[ ! -e '$WORK/device.key.new' ]"
+			[ "$(openssl pkey -in "$WORK/device.key" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$NEW" ] ||
+				fail "the key file does not hold the new key"
+			[ "$(key_of rejected)" = "$FINGERPRINT" ] || fail "the old key is not rejected after the change"
+			# After a restart the device is known by the new key.
+			stop_swupdate
+			SEEN="$(connections)"
+			start_key
+			wait_for 20 "the device to connect with the new key" more_connections "$SEEN"
+			FINGERPRINT="$NEW"
+		else
+			start_key "-c 2"
+			wait_for 20 "the deployment to finish" deployment_now finished
+		fi
+
+		step "native protocol: a rejected key ends the connection"
+		refusals() { grep -c "The server refuses this device" "$WORK/swupdate.log" || true; }
+		more_refusals() { [ "$(refusals)" -gt "$1" ]; }
+		SEEN="$(refusals)"
+		"$WORK/bitstort" enrolment reject "$("$WORK/bitstort" enrolment list accepted | jq -r '.[] | select(.controller_id == "key1") | .id')" >/dev/null
+		wait_for 10 "the device to be disconnected" more_refusals "$SEEN"
+		stop_swupdate
+	fi
 fi
 
 echo "PASS"

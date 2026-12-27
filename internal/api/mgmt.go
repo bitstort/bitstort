@@ -58,6 +58,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerRollouts(mux)
 	s.registerCAs(mux)
 	s.registerChannels(mux)
+	s.registerEnrolments(mux)
 	s.registerMetrics(mux)
 }
 
@@ -266,6 +267,7 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"auth_target_token":  t.AuthTargetToken,
 		"auth_gateway_token": t.AuthGatewayToken,
 		"auth_certificate":   t.AuthCertificate,
+		"auth_device_key":    t.AuthDeviceKey,
 		"gateway_token_set":  len(t.GatewayTokenHash) > 0,
 		"max_devices":        t.MaxDevices,
 		"max_storage_bytes":  t.MaxStorageBytes,
@@ -326,6 +328,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		AuthTargetToken  *bool   `json:"auth_target_token"`
 		AuthGatewayToken *bool   `json:"auth_gateway_token"`
 		AuthCertificate  *bool   `json:"auth_certificate"`
+		AuthDeviceKey    *bool   `json:"auth_device_key"`
 		// The provider's part.
 		Status          *string          `json:"status"`
 		MaxDevices      *json.RawMessage `json:"max_devices"`
@@ -371,11 +374,14 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if in.AuthCertificate != nil {
 		t.AuthCertificate = *in.AuthCertificate
 	}
+	if in.AuthDeviceKey != nil {
+		t.AuthDeviceKey = *in.AuthDeviceKey
+	}
 	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
-		max_storage_bytes = $8, auth_certificate = $9 WHERE id = $1`,
+		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10 WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
-		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate)
+		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")
@@ -442,7 +448,9 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 
 const deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d.address, d.created_at,
 	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate,
-	coalesce(ch.name, '')
+	coalesce(ch.name, ''),
+	coalesce((SELECT e.fingerprint FROM enrolments e WHERE e.controller_id = d.controller_id
+		AND e.status = 'accepted'), '')
 	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id
 	LEFT JOIN channels ch ON ch.id = d.channel_id`
 
@@ -455,11 +463,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var relName, relVersion *string
 	var tags []string
 	var disabled bool
-	var protocol, ustate, slot, swupdate, channel string
+	var protocol, ustate, slot, swupdate, channel, keyFingerprint string
 	var bootcount *int
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
 		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate,
-		&channel); err != nil {
+		&channel, &keyFingerprint); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -481,6 +489,8 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"bootcount":     bootcount,
 		"swupdate":      swupdate,
 		"channel":       channel,
+		// The accepted device key, if the device has one.
+		"key_fingerprint": keyFingerprint,
 	}
 	if relID != nil {
 		out["installed"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
@@ -664,6 +674,10 @@ func (s *Server) deleteDevice(m *mgmtCtx) (int, any, error) {
 	}
 	if tag.RowsAffected() == 0 {
 		return 0, nil, store.ErrNotFound
+	}
+	// With its keys the device would come back by itself.
+	if _, err := m.tx.Exec(m.ctx(), `DELETE FROM enrolments WHERE controller_id = $1`, cid); err != nil {
+		return 0, nil, err
 	}
 	return http.StatusNoContent, nil, m.audit("device.deleted", map[string]any{"device": cid})
 }
