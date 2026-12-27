@@ -152,6 +152,12 @@ test/build-swupdate.sh /tmp/swupdate    # then SWUPDATE=/tmp/swupdate/swupdate
   protocol over WebSocket
 - [docs/openapi.yaml](docs/openapi.yaml): the management API
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off under the
+[Developer Certificate of Origin](DCO); there is no contributor licence
+agreement.
+
 ## Licence
 
 AGPL-3.0-only, see [LICENSE](LICENSE).

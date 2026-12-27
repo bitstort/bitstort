@@ -27,6 +27,19 @@ variables:
   POSTGRES_PASSWORD: ci
   GOFLAGS: -buildvcs=false
 
+# Every commit is signed off, see CONTRIBUTING.md.
+dco:
+  stage: test
+  services: []
+  before_script: []
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - >
+      unsigned="$(git log --no-merges --format='%h %an: %s' --invert-grep
+      --grep='^Signed-off-by: .\+ <.\+@.\+>')"
+    - test -z "$unsigned" || { echo "Commits without Signed-off-by:"; echo "$unsigned"; exit 1; }
+
 go:
   stage: test
   script:
