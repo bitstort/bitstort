@@ -35,17 +35,18 @@ fleet with it.
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
   with a role, and the command-line client `bitstort`
 - audit log, figures per tenant, Prometheus metrics at `/metrics`
-- server side of a native protocol over WebSocket, where deployments and
-  cancels reach a device at once (`docs/native-protocol.rst`); the
-  SWUpdate backend for it is not written yet
+- a native protocol over WebSocket, where deployments and cancels reach a
+  device at once (`docs/native-protocol.rst`); the suricatta backend for
+  it is a patch for SWUpdate in `contrib/swupdate`
 
 Tested against a real SWUpdate (`test/acceptance.sh`): install and
-confirmation, a failing update, cancel, a rollout, and HTTPS with a device
-certificate. Delta update is covered by the Go tests on the server side
+confirmation, a failing update, cancel, a rollout, HTTPS with a device
+certificate, and the same over the native protocol with the patched
+SWUpdate. Delta update is covered by the Go tests on the server side
 only; it has not been run against a real SWUpdate yet.
 
 Not there yet: an identity provider per tenant, certificate revocation
-lists, maintenance windows, the SWUpdate backend for the native protocol.
+lists, maintenance windows, enrolment of a device with a key of its own.
 
 ## Build and run
 

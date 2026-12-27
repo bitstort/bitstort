@@ -5,9 +5,9 @@
 Native protocol (draft 1)
 =========================
 
-The server side is implemented; the suricatta backend in SWUpdate
-(``server_bitstort.c``, written in C) is not written yet, so the protocol
-can still change. This document describes what the two say to each other. The hawkBit DDI API stays; a device uses one or the
+Both sides are implemented: the server, and a suricatta backend for
+SWUpdate (``server_bitstort.c``, written in C) that is not part of
+SWUpdate yet. This document describes what the two say to each other. The hawkBit DDI API stays; a device uses one or the
 other.
 
 What it changes against DDI
@@ -128,9 +128,11 @@ Messages of the server
          "release": {"name": "image", "version": "2.1.0"},
          "artifacts": [
            {"filename": "image.swu", "kind": "swu", "size": 73400320,
-            "sha256": "...", "url": "https://.../image.swu?e=...&s=..."},
+            "sha1": "...", "sha256": "...",
+            "url": "https://.../image.swu?e=...&s=..."},
            {"filename": "rootfs.zck", "kind": "zck", "size": 61000000,
-            "sha256": "...", "url": "https://.../rootfs.zck?e=...&s=..."}]}
+            "sha1": "...", "sha256": "...",
+            "url": "https://.../rootfs.zck?e=...&s=..."}]}
 
     Exactly one artifact has ``kind`` ``swu``; the ``zck`` files are
     passed to SWUpdate's delta handler by file name, as today. The
@@ -140,8 +142,13 @@ Messages of the server
     device ended it; the device ignores a ``deploy`` for the deployment
     it is working on.
 
-    ``kind`` is ``forced`` or ``soft``. For ``soft`` the device waits for
-    its activation over SWUpdate's IPC, as the hawkBit backend does.
+    ``sha1`` is there because it is the checksum SWUpdate's download
+    channel computes today.
+
+    ``kind`` is ``forced`` or ``soft``. The backend passes it to the
+    installer as ``forced`` or ``attempt``, as the hawkBit backend does
+    with hawkBit's update action; what follows from ``attempt`` is up to
+    the device's own logic.
 
 ``cancel``
     ::

@@ -140,7 +140,7 @@ func TestNativeUpdate(t *testing.T) {
 		t.Fatalf("deploy: %v", deploy)
 	}
 	art := artifacts[0].(map[string]any)
-	if art["kind"] != "swu" || art["size"] != float64(len(image)) {
+	if art["kind"] != "swu" || art["size"] != float64(len(image)) || len(art["sha1"].(string)) != 40 {
 		t.Fatalf("artifact: %v", art)
 	}
 	// The address works as it is, without a token.

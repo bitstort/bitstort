@@ -414,7 +414,7 @@ func (c *nativeConn) deployMessage(ctx context.Context, tx pgx.Tx, act ddiAction
 		act.ReleaseID).Scan(&name, &version); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT filename, kind, size, sha256 FROM artifacts
+	rows, err := tx.Query(ctx, `SELECT filename, kind, size, sha1, sha256 FROM artifacts
 		WHERE release_id = $1 ORDER BY kind, filename`, act.ReleaseID)
 	if err != nil {
 		return nil, err
@@ -423,12 +423,12 @@ func (c *nativeConn) deployMessage(ctx context.Context, tx pgx.Tx, act ddiAction
 	expires := time.Now().Add(c.s.Cfg.DownloadURLTTL).Unix()
 	artifacts := []map[string]any{}
 	for rows.Next() {
-		var filename, kind, sha256 string
+		var filename, kind, sha1, sha256 string
 		var size int64
-		if err := rows.Scan(&filename, &kind, &size, &sha256); err != nil {
+		if err := rows.Scan(&filename, &kind, &size, &sha1, &sha256); err != nil {
 			return nil, err
 		}
-		artifacts = append(artifacts, map[string]any{"filename": filename, "kind": kind, "size": size, "sha256": sha256,
+		artifacts = append(artifacts, map[string]any{"filename": filename, "kind": kind, "size": size, "sha1": sha1, "sha256": sha256,
 			"url": c.base + "/softwaremodules/" + strconv.FormatInt(act.ReleaseID, 10) + "/artifacts/" +
 				url.PathEscape(filename) + "?e=" + strconv.FormatInt(expires, 10) + "&s=" +
 				c.s.signDownload(c.tenant.ID, c.dev.ControllerID, act.ReleaseID, filename, expires)})

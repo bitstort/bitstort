@@ -23,6 +23,7 @@ TENANT="acc$$"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 SERVER_PID=""
+CURL_CA=""
 SWUPDATE_PID=""
 
 stop_swupdate() {
@@ -101,7 +102,7 @@ EOF
 # start_swupdate [EXTRA SURICATTA OPTIONS]
 start_swupdate() {
 	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
-		"-t $TENANT -u $URL -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
+		"-S hawkbit -t $TENANT -u $URL -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
 		>>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
 }
@@ -225,8 +226,9 @@ if [ -n "${SWUPDATE_TLS:-}" ]; then
 			-out device.crt 2>/dev/null
 	)
 	URL="https://127.0.0.1:$PORT"
-	BITSTORT_TLS_CERT="$WORK/pki/server.crt" BITSTORT_TLS_KEY="$WORK/pki/server.key" \
-		"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
+	CURL_CA="--cacert $WORK/pki/server-ca.crt"
+	export BITSTORT_TLS_CERT="$WORK/pki/server.crt" BITSTORT_TLS_KEY="$WORK/pki/server.key"
+	"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
 	SERVER_PID=$!
 	wait_for 10 "the server on HTTPS" curl -sf --cacert "$WORK/pki/server-ca.crt" "$URL/healthz"
 	export BITSTORT_URL="$URL" SSL_CERT_FILE="$WORK/pki/server-ca.crt"
@@ -242,6 +244,7 @@ globals :
 };
 suricatta :
 {
+	server = "hawkbit";
 	tenant = "$TENANT";
 	id = "certdev";
 	url = "$URL";
@@ -267,6 +270,81 @@ EOF
 	deployment_tls_is running || fail "a disabled device closed its deployment"
 	"$WORK/bitstort" device enable certdev >/dev/null
 	wait_for 40 "the deployment to finish over HTTPS" deployment_tls_is finished
+	stop_swupdate
+fi
+
+if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
+	step "native protocol: a deployment reaches the connected device at once"
+	NATIVE_TOKEN="$("$WORK/bitstort" device create native1 | jq -r .target_token)"
+	"$WORK/bitstort" settings polling_seconds=3600 >/dev/null # nothing here relies on polling
+	start_native() {
+		TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG -u \
+			"-S bitstort -t $TENANT -u $URL -i native1 -k $NATIVE_TOKEN --identify board acceptance $*" \
+			>>"$WORK/swupdate.log" 2>&1 &
+		SWUPDATE_PID=$!
+	}
+	native_is() { [ "$("$WORK/bitstort" device show native1 | jq -r "$1")" = "$2" ]; }
+	deployment_now() { [ "$("$WORK/bitstort" deployment show "$ACTION" | jq -r .status)" = "$1" ]; }
+	NATIVE_CFG=""
+	[ -f "$WORK/swupdate.cfg" ] && NATIVE_CFG="-f $WORK/swupdate.cfg"
+	start_native
+	wait_for 20 "the device to say hello" native_is .protocol native
+	native_is .attributes.board acceptance || fail "the attributes of hello are not on the server"
+	make_swu 5.0.0
+	RELEASE="$("$WORK/bitstort" release create image 5.0.0 | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-5.0.0.swu" >/dev/null
+	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	# Polling is an hour: only a push gets it there in seconds.
+	wait_for 15 "release 5.0.0 on the device" grep -q "release 5.0.0" "$WORK/target/hello.txt"
+	reported_installed() {
+		"$WORK/bitstort" deployment show "$ACTION" | jq -e '[.history[].execution] | index("installed")' >/dev/null
+	}
+	wait_for 10 "the device to report the install" reported_installed
+	deployment_now running || fail "the deployment is not open while the device waits for the restart"
+	stop_swupdate
+
+	step "native protocol: after the restart the device confirms"
+	start_native "-c 2"
+	wait_for 20 "the deployment to finish" deployment_now finished
+	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "5.0.0"' >/dev/null ||
+		fail "the device does not show release 5.0.0 as installed"
+
+	step "native protocol: a failing update is reported with the device's log"
+	RELEASE="$("$WORK/bitstort" release create image bad-native | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-bad.swu" >/dev/null
+	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	wait_for 30 "the failure" deployment_now error
+	"$WORK/bitstort" deployment show "$ACTION" | jq -e '.log | length > 0' >/dev/null ||
+		fail "the failed deployment has no log of the device"
+	grep -q "release 5.0.0" "$WORK/target/hello.txt" || fail "the failed update changed the installed file"
+
+	step "native protocol: cancel, and reconnect after the server was away"
+	make_swu 6.0.0
+	RELEASE="$("$WORK/bitstort" release create image 6.0.0 | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-6.0.0.swu" >/dev/null
+	stop_swupdate
+	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	"$WORK/bitstort" deployment cancel "$ACTION" >/dev/null
+	deployment_now canceled || fail "a deployment the device never got is not cancelled at once"
+	connections() { grep -c "Connected to the server" "$WORK/swupdate.log"; }
+	more_connections() { [ "$(connections)" -gt "$1" ]; }
+	SEEN="$(connections)"
+	start_native
+	wait_for 20 "the device to connect" more_connections "$SEEN"
+	SEEN="$(connections)"
+	# The server goes away and comes back; the device finds it again.
+	kill "$SERVER_PID" && wait "$SERVER_PID" 2>/dev/null || true
+	sleep 2
+	"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
+	SERVER_PID=$!
+	wait_for 10 "the server again" curl -sf $CURL_CA "$URL/healthz"
+	wait_for 30 "the device to reconnect" more_connections "$SEEN"
+	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	wait_for 15 "release 6.0.0 after the reconnect" grep -q "release 6.0.0" "$WORK/target/hello.txt"
+	wait_for 10 "the device to report the install" reported_installed
+	# Installed and waiting for the restart: a cancel comes too late.
+	"$WORK/bitstort" deployment cancel "$ACTION" >/dev/null
+	wait_for 10 "the cancel to be rejected" sh -c "'$WORK/bitstort' deployment show $ACTION | jq -e '[.history[].details[]] | index(\"Device rejected the cancel request.\")' >/dev/null"
 	stop_swupdate
 fi
 
