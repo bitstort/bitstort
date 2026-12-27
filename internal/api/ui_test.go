@@ -226,7 +226,8 @@ func TestLoginAndUI(t *testing.T) {
 	for path, want := range map[string]string{"/ui/t/acme/": "Installed releases", "/ui/t/acme/releases": "image 1.0",
 		"/ui/t/acme/rollouts": "to the lab", "/ui/t/acme/audit": "rollout.started",
 		"/ui/t/acme/channels": "No channel yet", "/ui/t/acme/enrolments": "No device key yet",
-		"/ui/static/logo.svg": "<svg", "/ui/": `class="brand" href="/ui/"><img src="/ui/static/logo.svg"`} {
+		"/ui/static/logo.svg": "#115e59", "/ui/static/logo-dark.svg": "#2dd4bf",
+		"/ui/": `<source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg"`} {
 		b.mustGet(path, want)
 	}
 

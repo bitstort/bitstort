@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Bitstort</title>
 <link rel="stylesheet" href="/ui/static/app.css">
-<link rel="icon" type="image/svg+xml" href="/ui/static/logo.svg">
+<link rel="icon" type="image/svg+xml" href="/ui/static/logo.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" href="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)">
 </head>
 <body>
 <header>
-  <a class="brand" href="/ui/"><img src="/ui/static/logo.svg" alt="" width="32" height="40">Bitstort</a>
+  <a class="brand" href="/ui/"><picture><source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg" alt="" width="36" height="36"></picture>Bitstort</a>
   {{if .Tenant}}
   <nav aria-label="Tenant {{.Tenant}}">
     <span class="tenant">{{.Tenant}}</span>
