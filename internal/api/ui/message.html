@@ -1,4 +1,5 @@
 {{define "content"}}
+{{if not .User}}<p class="hero"><img src="/ui/static/logo.svg" alt="" width="144" height="180"><span>Bitstort</span></p>{{end}}
 <h1>{{.Title}}</h1>
 <p>{{.Data.message}}</p>
 {{if .Data.login}}<p><a class="button" href="/auth/login">Log in</a></p>{{end}}

@@ -20,7 +20,9 @@ a:hover { text-decoration: underline; }
 code, pre { font: 13px/1.4 ui-monospace, monospace; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; padding: .6rem 1.25rem;
   background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; color: var(--text); display: inline-flex; align-items: center; gap: .4rem; }
+.brand { font-weight: 700; font-size: 1.15rem; color: var(--text); display: inline-flex; align-items: center; gap: .4rem; }
+.hero { display: flex; flex-direction: column; align-items: center; gap: .25rem; margin: 1.5rem 0 1rem;
+  font-size: 2rem; font-weight: 800; letter-spacing: -.02em; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; flex: 1; }
 nav a { padding: .2rem 0; color: var(--muted); border-bottom: 2px solid transparent; }
 nav a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
