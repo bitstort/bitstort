@@ -28,6 +28,10 @@ file that the device creates if it is missing::
 
     swupdate -u "-S bitstort -t <tenant> -u https://bitstort.example.com -i <device id> -K /etc/swupdate/device.key"
 
+``test/build-swupdate.sh DIR`` clones SWUpdate, applies the patches and
+builds it with ``test/swupdate_defconfig``; the pipeline in
+``.gitlab-ci.yml`` does that and so checks that the patches still apply.
+
 ``test/acceptance.sh`` runs the native scenarios when the SWUpdate binary it
 is given has this backend, and the scenarios with a device key when the
 binary knows ``--keyfile``.

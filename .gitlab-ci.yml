@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Needs a runner with the Docker executor: the jobs use a PostgreSQL
+# service.
+
+stages:
+  - test
+
+default:
+  image: golang:1.26
+  services:
+    - postgres:17-alpine
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends postgresql-client $EXTRA_PACKAGES >/dev/null
+    # The server's role must be an ordinary one, as in production: the
+    # isolation between tenants relies on row-level security.
+    - until pg_isready -q -h postgres; do sleep 1; done
+    - >
+      psql -q "postgres://postgres:$POSTGRES_PASSWORD@postgres/postgres"
+      -c "CREATE ROLE fleet LOGIN PASSWORD 'fleet'"
+      -c "CREATE DATABASE fleet_test OWNER fleet"
+      -c "CREATE DATABASE fleet_acc OWNER fleet"
+
+variables:
+  POSTGRES_PASSWORD: ci
+  GOFLAGS: -buildvcs=false
+
+go:
+  stage: test
+  script:
+    - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+    - go vet ./...
+    - BITSTORT_TEST_DATABASE_URL=postgres://fleet:fleet@postgres/fleet_test go test -count=1 -race ./...
+
+# A real SWUpdate, built with the patches of contrib/swupdate, against the
+# server: DDI and the native protocol, over HTTP and over HTTPS, with a
+# delta update and device keys.
+acceptance:
+  stage: test
+  variables:
+    EXTRA_PACKAGES: >-
+      libconfig-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libwebsockets-dev
+      libubootenv-dev zlib1g-dev libzstd-dev libzck-dev zchunk jq cpio openssl curl
+    BITSTORT_DATABASE_URL: postgres://fleet:fleet@postgres/fleet_acc
+    SWUPDATE: /tmp/swupdate/swupdate
+    SWUPDATE_DELTA: "1"
+    ACCEPTANCE_KEEP_LOGS: $CI_PROJECT_DIR/acceptance-logs
+  script:
+    - test/build-swupdate.sh /tmp/swupdate
+    - test/acceptance.sh
+    - SWUPDATE_TLS=1 test/acceptance.sh
+  artifacts:
+    when: on_failure
+    paths:
+      - acceptance-logs/
+    expire_in: 1 week
