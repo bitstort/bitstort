@@ -89,6 +89,7 @@ paths:
                 oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
                 oidc_client_id: {type: string}
                 oidc_client_secret: {type: string, description: "Never returned"}
+                oidc_allow_unverified_email: {type: boolean, description: "Take addresses as the tenant's identity provider gives them, without email_verified; for Microsoft Entra ID. Provider admin only"}
                 status: {type: string}
                 max_devices: {type: integer}
                 max_storage_bytes: {type: integer}

@@ -5,6 +5,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -168,5 +169,97 @@ func TestTenantIdentityProviderAlone(t *testing.T) {
 		if code, body := e.browser().get(path); code != 404 || !strings.Contains(body, "No identity provider") {
 			t.Fatalf("%s on a server without an identity provider: %d", path, code)
 		}
+	}
+}
+
+// Microsoft Entra ID does not say email_verified. Its xms_edov counts, and
+// an identity provider can be trusted without such a mark: each on its
+// own, the server's by configuration and a tenant's by its setting.
+func TestIdentityProviderWithoutEmailVerified(t *testing.T) {
+	global, customer := newFakeIDP(t), newFakeIDP(t)
+	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = global.srv.URL, "bitstort", e.srv.URL
+	acme := e.tenant("acme")
+	globex := e.tenant("globex")
+	provider := "Bearer " + e.provider
+	e.want(201, "POST", "/api/v1/tenants/acme/users", acme, map[string]any{"email": "ada@example.com", "role": "viewer"})
+	e.want(201, "POST", "/api/v1/tenants/globex/users", globex, map[string]any{"email": "dave@example.com", "role": "viewer"})
+
+	// The setting is the provider's, and belongs to a tenant's own
+	// identity provider.
+	e.want(403, "PATCH", "/api/v1/tenants/globex", globex, map[string]any{"oidc_allow_unverified_email": true})
+	e.want(400, "PATCH", "/api/v1/tenants/globex", provider, map[string]any{"oidc_allow_unverified_email": true})
+	out := e.want(200, "PATCH", "/api/v1/tenants/globex", provider,
+		map[string]any{"oidc_issuer": customer.srv.URL, "oidc_client_id": "globex-client"}).json(t)
+	if out["oidc_allow_unverified_email"] != false {
+		t.Fatalf("a tenant's identity provider is trusted without being told: %v", out)
+	}
+
+	customer.subject = "c-dave"
+	login := func(claims map[string]any) (int, string) {
+		t.Helper()
+		customer.claims = claims
+		return e.browser().get("/ui/t/globex/devices")
+	}
+	refused := func(what, reason string, claims map[string]any) {
+		t.Helper()
+		if code, body := login(claims); code != 403 || !strings.Contains(body, reason) {
+			t.Fatalf("%s: %d, want 403 with %q\n%s", what, code, reason, body)
+		}
+	}
+	in := func(what string, claims map[string]any) {
+		t.Helper()
+		if code, body := login(claims); code != 200 || !strings.Contains(body, "No device yet") {
+			t.Fatalf("%s: %d\n%s", what, code, body)
+		}
+	}
+
+	// As Entra ID sends it: an address, and nothing about it.
+	refused("address without a mark", "not verified", map[string]any{"email": "dave@example.com"})
+	refused("domain owner not verified", "not verified", map[string]any{"email": "dave@example.com", "xms_edov": false})
+	refused("email_verified false wins over xms_edov", "not verified",
+		map[string]any{"email": "dave@example.com", "email_verified": false, "xms_edov": true})
+	refused("no address, only the login name", "no e-mail address", map[string]any{"preferred_username": "dave@example.com"})
+	in("xms_edov true", map[string]any{"email": "dave@example.com", "xms_edov": true})
+	in("email_verified as text", map[string]any{"email": "dave@example.com", "email_verified": "true"})
+
+	// What is configured for the server's identity provider says
+	// nothing about a tenant's.
+	e.api.Cfg.OIDCAllowUnverifiedEmail = true
+	refused("server-wide setting and a tenant's identity provider", "not verified", map[string]any{"email": "dave@example.com"})
+	e.api.Cfg.OIDCAllowUnverifiedEmail = false
+
+	out = e.want(200, "PATCH", "/api/v1/tenants/globex", provider, map[string]any{"oidc_allow_unverified_email": true}).json(t)
+	if out["oidc_allow_unverified_email"] != true {
+		t.Fatalf("setting not stored: %v", out)
+	}
+	in("address without a mark, tenant's identity provider trusted", map[string]any{"email": "Dave@Example.com"})
+	in("login name for an account without mailbox", map[string]any{"preferred_username": "Dave@example.com"})
+	refused("login name that is no address", "no e-mail address", map[string]any{"preferred_username": "dave"})
+	refused("somebody nobody entered", "no access", map[string]any{"email": "mallory@example.com"})
+
+	// And the tenant's setting says nothing about the server's.
+	global.email, global.subject, global.verified = "ada@example.com", "g-ada", false
+	if code, body := e.browser().get("/ui/"); code != 403 || !strings.Contains(body, "not verified") {
+		t.Fatalf("server's identity provider, unverified address: %d\n%s", code, body)
+	}
+
+	// The settings page offers it to the provider's admin.
+	if _, err := e.st.Pool.Exec(t.Context(), `INSERT INTO users (email, role) VALUES ('root@example.com', 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	global.email, global.subject, global.verified = "root@example.com", "g-root", true
+	root := e.browser()
+	root.mustGet("/ui/", "New tenant")
+	root.mustGet("/ui/t/globex/settings", `name="oidc_allow_unverified_email" value="1" checked`)
+	root.post("/ui/t/globex/do/tenant-login", url.Values{"csrf": {root.csrf("/ui/t/globex/settings")},
+		"oidc_issuer": {customer.srv.URL}, "oidc_client_id": {"globex-client"}})
+	refused("after the box was cleared", "not verified", map[string]any{"email": "dave@example.com"})
+
+	// Back to the server's identity provider: nothing is left of it.
+	e.want(200, "PATCH", "/api/v1/tenants/globex", provider, map[string]any{"oidc_allow_unverified_email": true})
+	out = e.want(200, "PATCH", "/api/v1/tenants/globex", provider, map[string]any{"oidc_issuer": ""}).json(t)
+	if out["oidc_allow_unverified_email"] != false {
+		t.Fatalf("setting outlives the tenant's identity provider: %v", out)
 	}
 }

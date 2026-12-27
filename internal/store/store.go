@@ -173,18 +173,22 @@ type Tenant struct {
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
+	// OIDCAllowUnverifiedEmail takes the address of a person as that
+	// identity provider gives it, without a mark that it is verified.
+	OIDCAllowUnverifiedEmail bool
 }
 
 const tenantColumns = `id, name, display_name, status, polling_seconds, auth_target_token,
 	auth_gateway_token, gateway_token_hash, max_devices, max_storage_bytes, auth_certificate, auth_device_key,
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
-	coalesce(login_settings->>'client_secret', '')`
+	coalesce(login_settings->>'client_secret', ''),
+	coalesce((login_settings->>'allow_unverified_email')::boolean, false)`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &t.PollingSeconds, &t.AuthTargetToken,
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
-		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret)
+		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}

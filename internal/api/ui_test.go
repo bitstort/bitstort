@@ -42,6 +42,10 @@ type fakeIDP struct {
 	logoutID   string // client_id of the last logout
 	prompt     string // prompt of the last login
 	client     string // client of the last login, the token's audience
+
+	// claims replaces email and email_verified in the token, to be an
+	// identity provider that names people another way.
+	claims map[string]any
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -88,9 +92,16 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		header := b64([]byte(`{"alg":"RS256","kid":"k1"}`))
-		claims, _ := json.Marshal(map[string]any{"iss": idp.srv.URL, "aud": idp.client, "sub": idp.subject,
-			"email": idp.email, "email_verified": idp.verified, "name": "Test Person", "nonce": idp.nonce,
-			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+		token := map[string]any{"iss": idp.srv.URL, "aud": idp.client, "sub": idp.subject,
+			"name": "Test Person", "nonce": idp.nonce,
+			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}
+		if idp.claims == nil {
+			token["email"], token["email_verified"] = idp.email, idp.verified
+		}
+		for k, v := range idp.claims {
+			token[k] = v
+		}
+		claims, _ := json.Marshal(token)
 		signed := header + "." + b64(claims)
 		sum := sha256.Sum256([]byte(signed))
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])

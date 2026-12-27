@@ -274,9 +274,12 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"oidc_issuer":            t.OIDCIssuer,
 		"oidc_client_id":         t.OIDCClientID,
 		"oidc_client_secret_set": t.OIDCClientSecret != "",
-		"gateway_token_set":      len(t.GatewayTokenHash) > 0,
-		"max_devices":            t.MaxDevices,
-		"max_storage_bytes":      t.MaxStorageBytes,
+		// For an identity provider that does not mark addresses as
+		// verified, such as Microsoft Entra ID.
+		"oidc_allow_unverified_email": t.OIDCAllowUnverifiedEmail,
+		"gateway_token_set":           len(t.GatewayTokenHash) > 0,
+		"max_devices":                 t.MaxDevices,
+		"max_storage_bytes":           t.MaxStorageBytes,
 	}
 }
 
@@ -356,6 +359,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		OIDCIssuer       *string          `json:"oidc_issuer"`
 		OIDCClientID     *string          `json:"oidc_client_id"`
 		OIDCClientSecret *string          `json:"oidc_client_secret"`
+		OIDCUnverified   *bool            `json:"oidc_allow_unverified_email"`
 		Status           *string          `json:"status"`
 		MaxDevices       *json.RawMessage `json:"max_devices"`
 		MaxStorageBytes  *json.RawMessage `json:"max_storage_bytes"`
@@ -366,7 +370,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	t := m.tenant
 	loginChanged := false
 	if in.Status != nil || in.MaxDevices != nil || in.MaxStorageBytes != nil ||
-		in.OIDCIssuer != nil || in.OIDCClientID != nil || in.OIDCClientSecret != nil {
+		in.OIDCIssuer != nil || in.OIDCClientID != nil || in.OIDCClientSecret != nil || in.OIDCUnverified != nil {
 		if m.caller.memberships[0] != "admin" {
 			return 0, nil, errf(http.StatusForbidden,
 				"only the provider may change status, quotas and the identity provider")
@@ -382,8 +386,16 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		if in.OIDCClientSecret != nil {
 			t.OIDCClientSecret = *in.OIDCClientSecret
 		}
+		if in.OIDCUnverified != nil {
+			t.OIDCAllowUnverifiedEmail = *in.OIDCUnverified
+		}
 		if t.OIDCIssuer == "" {
-			t.OIDCClientID, t.OIDCClientSecret = "", ""
+			if in.OIDCUnverified != nil && *in.OIDCUnverified {
+				return 0, nil, errf(http.StatusBadRequest,
+					"oidc_allow_unverified_email is for a tenant's own identity provider; "+
+						"for the server's one it is BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL")
+			}
+			t.OIDCClientID, t.OIDCClientSecret, t.OIDCAllowUnverifiedEmail = "", "", false
 		} else {
 			u, err := url.Parse(t.OIDCIssuer)
 			if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
@@ -431,8 +443,8 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	}
 	var login *string
 	if t.OIDCIssuer != "" {
-		raw, err := json.Marshal(map[string]string{"issuer": t.OIDCIssuer, "client_id": t.OIDCClientID,
-			"client_secret": t.OIDCClientSecret})
+		raw, err := json.Marshal(map[string]any{"issuer": t.OIDCIssuer, "client_id": t.OIDCClientID,
+			"client_secret": t.OIDCClientSecret, "allow_unverified_email": t.OIDCAllowUnverifiedEmail})
 		if err != nil {
 			return 0, nil, err
 		}
@@ -454,6 +466,11 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	}
 	if err := m.audit("tenant.changed", nil); err != nil {
 		return 0, nil, err
+	}
+	if t.OIDCAllowUnverifiedEmail != m.tenant.OIDCAllowUnverifiedEmail {
+		if err := m.audit("tenant.login.unverified_email", map[string]any{"allowed": t.OIDCAllowUnverifiedEmail}); err != nil {
+			return 0, nil, err
+		}
 	}
 	if loginChanged {
 		// Another identity provider speaks for the tenant's people now.

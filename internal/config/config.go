@@ -34,9 +34,10 @@ type Config struct {
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
-	// OIDCAllowUnverifiedEmail accepts logins whose e-mail address the
-	// identity provider does not mark as verified. Only for a provider
-	// that never sets the claim and is known to check addresses.
+	// OIDCAllowUnverifiedEmail accepts logins at the server's identity
+	// provider whose e-mail address it does not mark as verified. Only
+	// for a provider that never sets the claim and is known to check
+	// addresses. A tenant's own identity provider has its own setting.
 	OIDCAllowUnverifiedEmail bool
 }
 

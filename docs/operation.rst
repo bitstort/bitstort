@@ -170,8 +170,66 @@ enters a person's e-mail address with a role (web UI: Settings; API:
 ``/users``; first person: ``bitstortd user``). At the first login the entry
 is bound to that account of the identity provider; the same address from
 another account is refused afterwards. An address the identity provider
-does not mark as verified is refused, unless
-``BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL=true``.
+does not mark as verified is refused, unless that identity provider is
+trusted without the mark, see below.
+
+Identity providers
+------------------
+
+Any identity provider with OpenID Connect discovery and the
+authorization code flow can be used. The server asks for the scopes
+``openid email profile`` and needs, in the ID token, an address for the
+person (``email``) and a mark that it is verified (``email_verified``).
+
+Tested: Keycloak. Expected to work, not tested: Google
+(``https://accounts.google.com``; it has no logout address, so a logout
+ends the session at the server only), GitLab, Authentik, Okta, Auth0.
+Not usable: GitHub's login, which is not OpenID Connect; SAML or LDAP
+without a broker such as Keycloak in front.
+
+An identity provider that does not say ``email_verified`` is refused
+unless it is trusted without it:
+
+- the server's one with ``BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL=true``,
+- a tenant's own one with the tenant's setting
+  ``oidc_allow_unverified_email`` (web UI: the box in Settings, Login;
+  provider admin only).
+
+Each setting is for its identity provider alone. Trusting one means: who
+administers it decides which address a person has. For a tenant's own
+one that is the customer, and it reaches only the customer's tenant.
+
+Microsoft Entra ID
+~~~~~~~~~~~~~~~~~~
+
+Not tested against a real directory; what follows is from Microsoft's
+documentation and from Entra ID's published configuration.
+
+- The issuer is that of one directory:
+  ``https://login.microsoftonline.com/<directory (tenant) id>/v2.0``.
+  The addresses for every directory (``common``, ``organizations``) do
+  not work: the tokens name the person's directory as issuer, not them.
+  So the application is registered for "accounts in this organizational
+  directory only".
+- In the registration, as redirect addresses of a "Web" platform:
+  ``<public URL>/auth/callback`` and ``<public URL>/auth/logged-out``.
+  A client secret is created there too.
+- Entra ID never says ``email_verified``, so the identity provider has
+  to be trusted without it, as above. Then the person's address is the
+  claim ``email``, and for an account without a mailbox, which gets no
+  ``email``, the name the person logs in with (``preferred_username``),
+  if it has the form of an address. Enter people in Bitstort with the
+  address they have there.
+- Without that setting a login is still accepted if the token says
+  ``xms_edov: true``, Entra ID's mark that the owner of the address's
+  domain is verified. It is an optional claim that has to be added to
+  the registration, and it comes only together with ``email``.
+
+Microsoft advises against deciding access by ``email`` or
+``preferred_username``, because an administrator of the directory can
+change them. Here they are used once: at a person's first login, to find
+the entry an admin made for them. The entry is then bound to the
+account (``sub``), and the same address from another account is refused.
 
 Logging out
 -----------

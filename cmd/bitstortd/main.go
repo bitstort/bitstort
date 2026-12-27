@@ -50,8 +50,9 @@ Settings come from the environment:
                             redirect address is <public URL>/auth/callback.
                             Without it there is no web UI, only API tokens
   BITSTORT_OIDC_ALLOW_UNVERIFIED_EMAIL
-                            true for an identity provider that does not mark
-                            e-mail addresses as verified
+                            true if the server's identity provider does not
+                            mark e-mail addresses as verified (Microsoft
+                            Entra ID). A tenant's own has its own setting
 `
 
 func main() {

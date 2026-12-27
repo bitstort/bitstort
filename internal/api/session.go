@@ -67,6 +67,9 @@ type loginConfig struct {
 	// good for this tenant only.
 	tenant     *int64
 	tenantName string
+	// allowUnverified takes the person's address as this identity
+	// provider gives it, without a mark that it is verified.
+	allowUnverified bool
 }
 
 // loginConfig picks the identity provider for a login that started at the
@@ -79,13 +82,15 @@ func (s *Server) loginConfig(ctx context.Context, tenantName string) (loginConfi
 			return loginConfig{}, err
 		}
 		if err == nil && t.OIDCIssuer != "" {
-			return loginConfig{t.OIDCIssuer, t.OIDCClientID, t.OIDCClientSecret, &t.ID, t.Name}, nil
+			return loginConfig{t.OIDCIssuer, t.OIDCClientID, t.OIDCClientSecret, &t.ID, t.Name,
+				t.OIDCAllowUnverifiedEmail}, nil
 		}
 	}
 	if s.Cfg.OIDCIssuer == "" {
 		return loginConfig{}, errf(http.StatusNotFound, "login is not configured on this server")
 	}
-	return loginConfig{issuer: s.Cfg.OIDCIssuer, clientID: s.Cfg.OIDCClientID, clientSecret: s.Cfg.OIDCClientSecret}, nil
+	return loginConfig{issuer: s.Cfg.OIDCIssuer, clientID: s.Cfg.OIDCClientID, clientSecret: s.Cfg.OIDCClientSecret,
+		allowUnverified: s.Cfg.OIDCAllowUnverifiedEmail}, nil
 }
 
 // oidc returns the client for an identity provider, reading the
@@ -239,18 +244,28 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	var claims struct {
 		Email         string `json:"email"`
-		EmailVerified *bool  `json:"email_verified"`
-		Name          string `json:"name"`
+		EmailVerified any    `json:"email_verified"`
+		// Microsoft Entra ID has no email_verified. xms_edov says that
+		// the owner of the address's domain is verified, and
+		// preferred_username is the name the person logs in with.
+		DomainVerified any    `json:"xms_edov"`
+		Username       string `json:"preferred_username"`
+		Name           string `json:"name"`
 	}
-	if err := idToken.Claims(&claims); err != nil || claims.Email == "" {
+	if err := idToken.Claims(&claims); err != nil {
 		fail(http.StatusForbidden, "The identity provider gave no e-mail address.")
 		return
 	}
-	if !s.Cfg.OIDCAllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+	email, verified := loginAddress(claims.Email, claims.EmailVerified, claims.DomainVerified,
+		claims.Username, cfg.allowUnverified)
+	if email == "" {
+		fail(http.StatusForbidden, "The identity provider gave no e-mail address.")
+		return
+	}
+	if !verified {
 		fail(http.StatusForbidden, "The e-mail address is not verified at the identity provider.")
 		return
 	}
-	email := strings.ToLower(claims.Email)
 	subject := idToken.Issuer + "|" + idToken.Subject
 
 	// Bind the entries waiting for this address, then see what the person
@@ -391,6 +406,39 @@ func (s *Server) authLoggedOut(w http.ResponseWriter, r *http.Request) {
 			"you may still be logged in there, and would get in again without a password."
 	}
 	s.renderLogin(w, r, http.StatusOK, "Logged out", msg, again, "Log in")
+}
+
+// loginAddress is the address a login is known by, in lower case, and
+// whether it may be used. emailVerified and domainVerified are the claims
+// email_verified and xms_edov as they came; some identity providers send
+// them as text.
+//
+// The address counts as verified with email_verified true, or, where
+// that claim is missing, with xms_edov true. An identity provider that is
+// trusted without such a mark (allowUnverified) may also name the person
+// by preferred_username, if that is an address: Microsoft Entra ID sends
+// no email for an account without a mailbox.
+func loginAddress(email string, emailVerified, domainVerified any, username string, allowUnverified bool) (string, bool) {
+	isTrue := func(v any) bool {
+		switch v := v.(type) {
+		case bool:
+			return v
+		case string:
+			return v == "true" || v == "1"
+		}
+		return false
+	}
+	verified := isTrue(emailVerified)
+	if emailVerified == nil {
+		verified = isTrue(domainVerified)
+	}
+	if email == "" {
+		if !allowUnverified || !strings.Contains(username, "@") || strings.ContainsAny(username, " \t\r\n") {
+			return "", false
+		}
+		email = username
+	}
+	return strings.ToLower(email), verified || allowUnverified
 }
 
 // loginReach is the condition on users for the entries a login reaches;

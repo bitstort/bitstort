@@ -601,6 +601,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_device_key":    f("auth_device_key") != ""})
 	case "tenant-login":
 		body := map[string]any{"oidc_issuer": f("oidc_issuer"), "oidc_client_id": f("oidc_client_id")}
+		if f("oidc_issuer") != "" {
+			body["oidc_allow_unverified_email"] = f("oidc_allow_unverified_email") != ""
+		}
 		// An empty field keeps the secret that is stored.
 		if f("oidc_client_secret") != "" {
 			body["oidc_client_secret"] = f("oidc_client_secret")

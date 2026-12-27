@@ -40,6 +40,7 @@
   <label>Issuer of the tenant's identity provider (empty: the server's one) <input name="oidc_issuer" type="url" value="{{$s.oidc_issuer}}" placeholder="https://login.customer.example"></label>
   <label>Client id <input name="oidc_client_id" value="{{$s.oidc_client_id}}"></label>
   <label>Client secret <input name="oidc_client_secret" type="password" autocomplete="off" placeholder="{{if $s.oidc_client_secret_set}}stored; empty keeps it{{else}}none{{end}}"></label>
+  <label class="check"><input type="checkbox" name="oidc_allow_unverified_email" value="1"{{if $s.oidc_allow_unverified_email}} checked{{end}}> Take addresses as this identity provider gives them, without a mark that they are verified (needed for Microsoft Entra ID)</label>
   <button>Save login settings</button>
 </form>
 <p class="hint">Register <code>{{.Data.callback}}</code> as redirect address and <code>{{.Data.loggedout}}</code> as address after a logout at the identity provider. Changing the issuer or the client logs the tenant's people out; they are matched by e-mail address again at their next login. With an identity provider of its own, the tenant's people get in through it only, and it gives access to this tenant only. People of the provider keep logging in at the server's one.</p>
