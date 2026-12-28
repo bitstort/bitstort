@@ -106,9 +106,19 @@ func (s *Server) tenantMetrics(m *mgmtCtx) (int, any, error) {
 		WHERE status IN ('scheduled', 'running', 'paused')`).Scan(&activeRollouts); err != nil {
 		return 0, nil, err
 	}
+	// What wants somebody's attention: deployments that failed in the
+	// last day, and device keys that wait to be accepted.
+	var failedDay, keysPending int
+	if err := m.tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM actions WHERE status = 'error' AND updated_at >= now() - interval '24 hours'),
+		(SELECT count(*) FROM enrolments WHERE status = 'pending')`).Scan(&failedDay, &keysPending); err != nil {
+		return 0, nil, err
+	}
 	return http.StatusOK, map[string]any{
 		"devices": map[string]int{"total": total, "online": online, "overdue": overdue,
 			"never_seen": never, "disabled": disabled},
+		"failed_24h":      failedDay,
+		"keys_pending":    keysPending,
 		"installed":       installed,
 		"deployments":     deployments,
 		"releases":        releases,

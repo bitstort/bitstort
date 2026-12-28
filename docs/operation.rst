@@ -594,8 +594,12 @@ these: a hardware type, a location, tags, or several of them. ::
     bitstort device hardware dev42 gateway-v2
     bitstort device location dev42 "Plant A"
     bitstort group create -hardware gateway-v2 -location "Plant A" plant-a-gateways
+    bitstort group show plant-a-gateways
     bitstort rollout create -group plant-a-gateways -steps 10,50,100 "2.0 for plant A" 7
 
+- The page of a group, and ``bitstort group show``, say how its
+  devices are doing: how many are online, overdue or were never seen,
+  which releases they run, and which rollouts were made for the group.
 - Nobody puts a device into a group. It is in the group while it matches:
   a device that is added later, or moved to another location, is in the
   right groups by itself. A device can be in any number of groups.

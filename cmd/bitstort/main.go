@@ -39,7 +39,7 @@ const usage = `usage: bitstort <command>
 
   device hardware ID [TYPE]             set the hardware type (none: as reported)
   device location ID [LOCATION]         set the location (none: no location)
-  group list | delete NAME
+  group list | show NAME | delete NAME
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
@@ -262,6 +262,9 @@ func main() {
 		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{sub: value})
 	case "group list":
 		request("GET", tenant()+"/groups", nil)
+	case "group show":
+		need(rest, 1, "group show NAME")
+		request("GET", tenant()+"/groups/"+esc(rest[0]), nil)
 	case "group delete":
 		need(rest, 1, "group delete NAME")
 		request("DELETE", tenant()+"/groups/"+esc(rest[0]), nil)

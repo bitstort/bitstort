@@ -132,7 +132,78 @@ func (s *Server) getGroup(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	out, err := s.groupJSON(m, name, raw, created, by)
-	return http.StatusOK, out, err
+	if err != nil {
+		return 0, nil, err
+	}
+	// One group is shown with how its devices are doing. These count
+	// all devices that match, the disabled ones as well.
+	var f deviceFilter
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return 0, nil, err
+	}
+	cond, args := `true`, []any{m.tenant.PollingSeconds}
+	if err := f.conditions(&cond, &args); err != nil {
+		return 0, nil, err
+	}
+	var total, online, overdue, never, disabled int
+	if err := m.tx.QueryRow(m.ctx(), `SELECT count(*),
+		count(*) FILTER (WHERE last_poll >= now() - `+onlineWindow+`),
+		count(*) FILTER (WHERE last_poll < now() - `+onlineWindow+`),
+		count(*) FILTER (WHERE last_poll IS NULL),
+		count(*) FILTER (WHERE disabled) FROM devices WHERE `+cond, args...).
+		Scan(&total, &online, &overdue, &never, &disabled); err != nil {
+		return 0, nil, err
+	}
+	out["status"] = map[string]int{"total": total, "online": online, "overdue": overdue,
+		"never_seen": never, "disabled": disabled}
+
+	rows, err := m.tx.Query(m.ctx(), `SELECT r.id, r.name, r.version, count(*) FROM devices
+		LEFT JOIN releases r ON r.id = devices.installed_release_id
+		WHERE $1::int IS NOT NULL AND `+cond+` GROUP BY r.id ORDER BY count(*) DESC, r.id`, args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	installed := []map[string]any{}
+	for rows.Next() {
+		var id *int64
+		var relName, version *string
+		var n int
+		if err := rows.Scan(&id, &relName, &version, &n); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		entry := map[string]any{"release": nil, "devices": n}
+		if id != nil {
+			entry["release"] = map[string]any{"id": *id, "name": *relName, "version": *version}
+		}
+		installed = append(installed, entry)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	out["installed"] = installed
+
+	// The rollouts that were made for this group, newest first.
+	rows, err = m.tx.Query(m.ctx(), `SELECT o.id, o.name, o.status, r.name, r.version FROM rollouts o
+		JOIN releases r ON r.id = o.release_id WHERE o.filter->>'group' = $1 ORDER BY o.id DESC LIMIT 20`, name)
+	if err != nil {
+		return 0, nil, err
+	}
+	rollouts := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var rolloutName, status, relName, version string
+		if err := rows.Scan(&id, &rolloutName, &status, &relName, &version); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		rollouts = append(rollouts, map[string]any{"id": id, "name": rolloutName, "status": status,
+			"release": map[string]any{"name": relName, "version": version}})
+	}
+	rows.Close()
+	out["rollouts"] = rollouts
+	return http.StatusOK, out, rows.Err()
 }
 
 func (s *Server) createGroup(m *mgmtCtx) (int, any, error) {

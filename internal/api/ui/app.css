@@ -80,11 +80,18 @@ td code { word-break: break-all; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.25rem; margin: .5rem 0; }
 dt { color: var(--muted); }
 dd { margin: 0; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .75rem 1rem; }
 .card b { display: block; font-size: 1.6rem; font-variant-numeric: tabular-nums; }
 .card span { color: var(--muted); }
 .card.warn b { color: var(--warn); }
+.card.bad b { color: var(--bad); }
+a.card { color: inherit; }
+a.card:hover { text-decoration: none; border-color: var(--accent); }
+.cards + .hint { margin-bottom: 1.25rem; }
+.events { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; font-size: .92rem; }
+.events li { overflow-wrap: anywhere; }
+.panel thead th { width: auto; }
 .state, .tag, .kv { display: inline-block; padding: 0 .45rem; border-radius: 4px; font-size: .85rem; background: var(--info-bg); }
 .tag, .kv { background: transparent; border: 1px solid var(--line); }
 .state.finished, .state.active { background: var(--ok-bg); color: var(--ok); }

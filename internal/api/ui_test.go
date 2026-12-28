@@ -378,6 +378,29 @@ next to &lt;the&gt; door</p>`)
 	if !strings.Contains(body, "Rollout created.") {
 		t.Fatalf("rollout for a group:\n%s", body)
 	}
+	// The page of the group: its devices, and the rollouts made for it.
+	page = b.mustGet("/ui/t/acme/groups/plant-a-gateways", `<h1>plant-a-gateways</h1>`)
+	for _, want := range []string{`<tr><th>Online</th><td class="num">1</td></tr>`, `<tr><th>Total</th><td class="num"><b>1</b></td></tr>`,
+		`<tr><th>Hardware type</th><td>gateway</td></tr>`, `<tr><th>Location</th><td>Plant A</td></tr>`,
+		`>for the group</a>`, `<a href="/ui/t/acme/devices?group=plant-a-gateways">View all</a>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page of the group: %q not in the page:\n%s", want, page)
+		}
+	}
+	if code, _ := b.get("/ui/t/acme/groups/nosuch"); code != 404 {
+		t.Fatalf("page of a group that does not exist: %d", code)
+	}
+	// The overview: tiles, what is in progress, and the latest events.
+	page = b.mustGet("/ui/t/acme/", `<span>keys waiting</span>`)
+	for _, want := range []string{`<b>0</b><span>failed in 24 hours</span>`, `<h2>Latest events`, `<b>rollout.created</b>`,
+		`<h2>Rollouts in progress`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("overview: %q not in the page:\n%s", want, page)
+		}
+	}
+	if n := strings.Count(page, `<li><span class="muted">`); n < 1 || n > 8 {
+		t.Fatalf("the overview shows %d events, want 1 to 8", n)
+	}
 	_, body = b.post("/ui/t/acme/do/group-delete", url.Values{"csrf": {csrf}, "group": {"plant-a-gateways"},
 		"back": {"/ui/t/acme/groups"}})
 	if !strings.Contains(body, "No group yet") {

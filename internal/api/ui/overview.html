@@ -2,15 +2,20 @@
 {{$t := .Tenant}}{{$m := .Data.metrics}}
 <h1>Overview</h1>
 <div class="cards">
-  <div class="card"><b>{{n $m.devices.total}}</b><span>devices</span></div>
+  <a class="card" href="/ui/t/{{$t}}/devices"><b>{{n $m.devices.total}}</b><span>devices</span></a>
   <div class="card"><b>{{n $m.devices.online}}</b><span>online</span></div>
-  <div class="card{{if $m.devices.overdue}} warn{{end}}"><b>{{n $m.devices.overdue}}</b><span><a href="/ui/t/{{$t}}/devices?overdue=true">overdue</a></span></div>
+  <a class="card{{if $m.devices.overdue}} warn{{end}}" href="/ui/t/{{$t}}/devices?overdue=true"><b>{{n $m.devices.overdue}}</b><span>overdue</span></a>
   <div class="card"><b>{{n $m.devices.never_seen}}</b><span>never seen</span></div>
-  <div class="card"><b>{{n $m.active_rollouts}}</b><span>active rollouts</span></div>
+  <div class="card{{if $m.failed_24h}} bad{{end}}"><b>{{n $m.failed_24h}}</b><span>failed in 24 hours</span></div>
+  <a class="card{{if $m.keys_pending}} warn{{end}}" href="/ui/t/{{$t}}/enrolments"><b>{{n $m.keys_pending}}</b><span>keys waiting</span></a>
+  <a class="card" href="/ui/t/{{$t}}/rollouts"><b>{{n $m.active_rollouts}}</b><span>active rollouts</span></a>
   <div class="card"><b>{{bytes $m.storage_bytes}}</b><span>stored</span></div>
 </div>
-<p class="hint">Online: polled within twice the polling interval. Overdue: polled before, but not within that time.</p>
+<p class="hint">Online: polled within twice the polling interval. Overdue: polled before, but not within that time. Failed: deployments that ended as an error in the last 24 hours. Keys waiting: device keys nobody has accepted or rejected yet.</p>
 
+<div class="panels">
+<div>
+<section class="panel">
 <h2>Installed releases</h2>
 {{if $m.installed}}
 <table>
@@ -24,7 +29,8 @@
 </tbody>
 </table>
 {{else}}<p>No devices yet. <a href="/ui/t/{{$t}}/devices">Add a device.</a></p>{{end}}
-
+</section>
+<section class="panel">
 <h2>Deployments by release</h2>
 {{if $m.releases}}
 <table>
@@ -38,4 +44,29 @@
 </tbody>
 </table>
 {{else}}<p>Nothing was deployed yet.</p>{{end}}
+</section>
+</div>
+<div>
+<section class="panel">
+<h2>Rollouts in progress <a href="/ui/t/{{$t}}/rollouts">All rollouts</a></h2>
+{{if $m.active_rollouts}}
+<table><tbody>
+{{range .Data.rollouts}}{{if active .status}}<tr>
+  <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
+  <td>{{.release.name}} {{.release.version}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span></td>
+</tr>{{end}}{{end}}
+</tbody></table>
+{{else}}<p class="muted">None.</p>{{end}}
+</section>
+<section class="panel">
+<h2>Latest events <a href="/ui/t/{{$t}}/audit">Audit log</a></h2>
+{{if .Data.audit}}
+<ul class="events">
+{{range .Data.audit}}<li><span class="muted">{{ts .at}}</span> <b>{{.event}}</b> <span class="muted">by {{.actor}}</span></li>{{end}}
+</ul>
+{{else}}<p class="muted">Nothing happened yet.</p>{{end}}
+</section>
+</div>
+</div>
 {{end}}

@@ -546,7 +546,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "Figures about the tenant"
+      summary: "Figures about the tenant: devices by state, installed releases, deployments by release, active rollouts, deployments failed in the last 24 hours (failed_24h), device keys waiting (keys_pending), storage"
       description: "Role: viewer."
       responses:
         "2XX":
@@ -557,7 +557,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "The last 1000 audit events"
+      summary: "The last 1000 audit events, newest first; ?limit=N for the newest N"
       description: "Role: viewer."
       responses:
         "2XX":
@@ -599,7 +599,7 @@ paths:
       - {name: tenant, in: path, required: true, schema: {type: string}}
       - {name: group, in: path, required: true, schema: {type: string}}
     get:
-      summary: "One group"
+      summary: "One group, with how its devices are doing (status: total, online, overdue, never_seen, disabled), the releases installed on them, and the rollouts made for it"
       description: "Role: viewer."
       responses:
         "2XX":

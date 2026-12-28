@@ -31,6 +31,7 @@ var uiFS embed.FS
 
 var uiTemplates = func() map[string]*template.Template {
 	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
+		"active":  func(status any) bool { return status == "scheduled" || status == "running" || status == "paused" },
 		"sysinfo": uiSystemInfo,
 		"open":    func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
@@ -49,7 +50,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "group", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -165,7 +166,17 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 
 	const t = "/ui/t/{tenant}"
 	mux.HandleFunc("GET "+t+"/{$}", s.uiTenantPage("overview", "overview", func(l *uiLoader) (string, error) {
-		return "Overview", l.get("metrics", s.tenantMetrics)
+		if err := l.get("metrics", s.tenantMetrics); err != nil {
+			return "", err
+		}
+		if err := l.get("rollouts", s.listRollouts); err != nil {
+			return "", err
+		}
+		// The newest events only.
+		q := l.r.URL.Query()
+		q.Set("limit", "8")
+		l.r.URL.RawQuery = q.Encode()
+		return "Overview", l.get("audit", s.listAudit)
 	}))
 	mux.HandleFunc("GET "+t+"/devices", s.uiTenantPage("devices", "devices", func(l *uiLoader) (string, error) {
 		// What the list is limited to, for the page to say.
@@ -228,6 +239,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 			return "", err
 		}
 		return "Rollouts", l.get("releases", s.listReleases)
+	}))
+	mux.HandleFunc("GET "+t+"/groups/{group}", s.uiTenantPage("group", "groups", func(l *uiLoader) (string, error) {
+		return l.r.PathValue("group"), l.get("group", s.getGroup)
 	}))
 	mux.HandleFunc("GET "+t+"/groups", s.uiTenantPage("groups", "groups", func(l *uiLoader) (string, error) {
 		return "Groups", l.get("groups", s.listGroups)

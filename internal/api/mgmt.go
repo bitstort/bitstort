@@ -1430,8 +1430,17 @@ func (s *Server) cancelDeployment(m *mgmtCtx) (int, any, error) {
 }
 
 func (s *Server) listAudit(m *mgmtCtx) (int, any, error) {
+	// ?limit=N for the newest N only.
+	limit := 1000
+	if v := m.r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1000 {
+			return 0, nil, errf(http.StatusBadRequest, "limit is 1 to 1000")
+		}
+		limit = n
+	}
 	rows, err := m.tx.Query(m.ctx(), `SELECT at, actor, event, detail FROM audit_log
-		ORDER BY id DESC LIMIT 1000`)
+		ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return 0, nil, err
 	}

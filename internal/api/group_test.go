@@ -92,6 +92,24 @@ func TestGroups(t *testing.T) {
 		t.Fatalf("group by hardware type and location: %q", got)
 	}
 	e.want(400, "GET", base+"/devices?group=nosuch", api, nil)
+	// One group says how its devices are doing; the list does not.
+	e.want(200, "GET", "/acme/controller/v1/gw1", tokens["gw1"], nil)
+	e.sql(`UPDATE devices SET last_poll = now() - interval '30 days' WHERE controller_id = 'hmi1'`)
+	e.want(200, "PATCH", base+"/devices/hmi2", api, map[string]any{"disabled": true})
+	grp := e.want(200, "GET", base+"/groups/plant-a", api, nil).json(t)
+	status, _ := grp["status"].(map[string]any)
+	if status["total"] != float64(3) || status["online"] != float64(2) || status["overdue"] != float64(1) ||
+		status["never_seen"] != float64(0) || status["disabled"] != float64(1) || grp["devices"] != float64(2) {
+		t.Fatalf("status of group plant-a: %v, devices %v", grp["status"], grp["devices"])
+	}
+	if in, _ := grp["installed"].([]any); len(in) != 1 || in[0].(map[string]any)["devices"] != float64(3) {
+		t.Fatalf("installed releases of group plant-a: %v", grp["installed"])
+	}
+	if e.list(base+"/groups", api)[0]["status"] != nil {
+		t.Fatal("the list of groups counts the state of every group's devices")
+	}
+	e.want(200, "PATCH", base+"/devices/hmi2", api, map[string]any{"disabled": false})
+	e.want(404, "GET", base+"/groups/nosuch", api, nil)
 	if got := len(e.list(base+"/groups", api)); got != 4 {
 		t.Fatalf("%d groups listed", got)
 	}

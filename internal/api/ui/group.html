@@ -1,0 +1,55 @@
+{{define "content"}}
+{{$t := .Tenant}}{{$g := .Data.group}}
+<p class="crumb"><a href="/ui/t/{{$t}}/groups">Groups</a></p>
+<h1>{{$g.name}}</h1>
+<div class="panels">
+<div>
+<section class="panel">
+<h2>Devices <a href="/ui/t/{{$t}}/devices?group={{$g.name}}">View all</a></h2>
+<table><tbody>
+  <tr><th>Online</th><td class="num">{{n $g.status.online}}</td></tr>
+  <tr><th>Overdue</th><td class="num{{if $g.status.overdue}} bad{{end}}">{{if $g.status.overdue}}<a href="/ui/t/{{$t}}/devices?group={{$g.name}}&amp;overdue=true">{{n $g.status.overdue}}</a>{{else}}0{{end}}</td></tr>
+  <tr><th>Never seen</th><td class="num">{{n $g.status.never_seen}}</td></tr>
+  <tr><th>Total</th><td class="num"><b>{{n $g.status.total}}</b></td></tr>
+</tbody></table>
+<p class="hint">{{if $g.status.disabled}}{{n $g.status.disabled}} of them disabled; a rollout leaves those out. {{end}}Online: polled within twice the polling interval. Overdue: polled before, but not within that time.</p>
+</section>
+<section class="panel">
+<h2>Installed releases</h2>
+{{if $g.status.total}}
+<table><tbody>
+{{range $g.installed}}<tr>
+  <th>{{if .release}}<a href="/ui/t/{{$t}}/releases/{{n .release.id}}">{{.release.name}} {{.release.version}}</a>{{else}}<span class="muted">not installed through this server</span>{{end}}</th>
+  <td class="num">{{n .devices}}</td>
+  <td><meter min="0" max="{{n $g.status.total}}" value="{{n .devices}}">{{n .devices}} of {{n $g.status.total}}</meter></td>
+</tr>{{end}}
+</tbody></table>
+{{else}}<p class="muted">No device matches this group now.</p>{{end}}
+</section>
+</div>
+<div>
+<section class="panel">
+<h2>Conditions</h2>
+<table><tbody>
+  {{if $g.hardware}}<tr><th>Hardware type</th><td>{{$g.hardware}}</td></tr>{{end}}
+  {{if $g.location}}<tr><th>Location</th><td>{{$g.location}}</td></tr>{{end}}
+  {{if $g.tags}}<tr><th>Tags</th><td>{{range $g.tags}}<span class="tag">{{.}}</span> {{end}}</td></tr>{{end}}
+  {{range $k, $v := $g.attributes}}<tr><th>Attribute {{$k}}</th><td>{{$v}}</td></tr>{{end}}
+</tbody></table>
+<p class="hint">A device is in the group while it matches all of these. Created {{ts $g.created_at}} by {{$g.created_by}}.</p>
+</section>
+<section class="panel">
+<h2>Rollouts for this group <a href="/ui/t/{{$t}}/rollouts">New rollout</a></h2>
+{{if $g.rollouts}}
+<table><tbody>
+{{range $g.rollouts}}<tr>
+  <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
+  <td>{{.release.name}} {{.release.version}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span></td>
+</tr>{{end}}
+</tbody></table>
+{{else}}<p class="muted">None yet.</p>{{end}}
+</section>
+</div>
+</div>
+{{end}}
