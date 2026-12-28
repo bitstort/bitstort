@@ -8,31 +8,40 @@
 <link rel="icon" type="image/svg+xml" href="/ui/static/logo.svg" media="(prefers-color-scheme: light)">
 <link rel="icon" type="image/svg+xml" href="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)">
 </head>
-<body>
-<header>
+<body{{if .User}} class="app"{{end}}>
+{{if .User}}
+<aside class="side">
   <a class="brand" href="/ui/"><picture><source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg" alt="" width="36" height="36"></picture>Bitstort</a>
   {{if .Tenant}}
+  <p class="tenant">{{.Tenant}}</p>
   <nav aria-label="Tenant {{.Tenant}}">
-    <span class="tenant">{{.Tenant}}</span>
     <a href="/ui/t/{{.Tenant}}/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
     <a href="/ui/t/{{.Tenant}}/devices"{{if eq .Nav "devices"}} aria-current="page"{{end}}>Devices</a>
+    <a href="/ui/t/{{.Tenant}}/groups"{{if eq .Nav "groups"}} aria-current="page"{{end}}>Groups</a>
     <a href="/ui/t/{{.Tenant}}/releases"{{if eq .Nav "releases"}} aria-current="page"{{end}}>Releases</a>
     <a href="/ui/t/{{.Tenant}}/rollouts"{{if eq .Nav "rollouts"}} aria-current="page"{{end}}>Rollouts</a>
-    <a href="/ui/t/{{.Tenant}}/groups"{{if eq .Nav "groups"}} aria-current="page"{{end}}>Groups</a>
     <a href="/ui/t/{{.Tenant}}/channels"{{if eq .Nav "channels"}} aria-current="page"{{end}}>Channels</a>
     <a href="/ui/t/{{.Tenant}}/enrolments"{{if eq .Nav "enrolments"}} aria-current="page"{{end}}>Device keys</a>
     <a href="/ui/t/{{.Tenant}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit log</a>
     {{if .IsAdmin}}<a href="/ui/t/{{.Tenant}}/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
   </nav>
+  {{else}}
+  <nav aria-label="Server">
+    <a href="/ui/"{{if eq .Nav ""}} aria-current="page"{{end}}>Tenants</a>
+  </nav>
   {{end}}
-  {{if .User}}
   <form class="who" method="post" action="/auth/logout">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <span>{{.User}}{{if .Role}} · {{.Role}}{{end}}</span>
+    {{if .Tenant}}<a href="/ui/">All tenants</a>{{end}}
     <button class="link">Log out</button>
   </form>
-  {{end}}
+</aside>
+{{else}}
+<header>
+  <a class="brand" href="/ui/"><picture><source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg" alt="" width="36" height="36"></picture>Bitstort</a>
 </header>
+{{end}}
 <main>
 {{if .Err}}<p class="banner err" role="alert">{{.Err}}</p>{{end}}
 {{if .Msg}}<p class="banner ok" role="status">{{.Msg}}</p>{{end}}

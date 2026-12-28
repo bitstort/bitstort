@@ -552,6 +552,38 @@ in a TPM or another secure element are not supported.
     bitstort enrolment accept 12
     bitstort enrolment preauthorize dev42 dev42-public.pem
 
+What a device says about itself
+===============================
+
+A device sends name and value pairs to the server; with SWUpdate these
+are the lines of the ``identify`` section of ``swupdate.cfg``, or
+``--identify NAME VALUE`` on the command line. The server keeps them as
+the device's attributes and shows all of them on the device's page.
+
+Some names have a meaning for the web UI, which shows them as system
+information on the overview of a device::
+
+    identify : (
+        { name = "hardware";    value = "gateway-v2"; },
+        { name = "hw_revision"; value = "C"; },
+        { name = "serial";      value = "SN-20260042"; },
+        { name = "os";          value = "Yocto scarthgap"; },
+        { name = "os_version";  value = "5.0.6"; },
+        { name = "kernel";      value = "6.12.3"; },
+        { name = "arch";        value = "aarch64"; },
+        { name = "bootloader";  value = "U-Boot 2026.01"; },
+        { name = "hostname";    value = "gw-0042"; },
+        { name = "mac";         value = "00:11:22:33:44:55"; },
+        { name = "ip";          value = "10.1.2.3"; }
+    );
+
+``board`` is shown as well. The server shows what the device sends and
+does not find anything out by itself; what is not set is not shown.
+``hardware`` is also the hardware type of the device, see `Groups`_.
+
+An operator can add a name, a location, tags and a free description to
+a device; a device does not send these.
+
 Groups
 ======
 

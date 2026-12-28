@@ -1,26 +1,80 @@
 {{define "content"}}
-{{$t := .Tenant}}{{$d := .Data.device}}{{$back := printf "/ui/t/%s/devices/%s" .Tenant $d.controller_id}}
+{{$t := .Tenant}}{{$d := .Data.device}}{{$tab := .Data.tab}}{{$here := printf "/ui/t/%s/devices/%s" .Tenant $d.controller_id}}{{$back := printf "%s?tab=%s" $here $tab}}
 <p class="crumb"><a href="/ui/t/{{$t}}/devices">Devices</a></p>
-<h1>{{$d.controller_id}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}</h1>
-<dl>
-  <dt>Name</dt><dd>{{or $d.name "—"}}</dd>
-  <dt>Hardware</dt><dd>{{or $d.hardware "—"}}{{if and $d.hardware (not $d.hardware_set)}} <span class="muted">(reported by the device)</span>{{end}}</dd>
-  <dt>Location</dt><dd>{{or $d.location "—"}}</dd>
-  <dt>Channel</dt><dd>{{or $d.channel "—"}}</dd>
-  {{if $d.key_fingerprint}}<dt>Device key</dt><dd><code class="fp">{{$d.key_fingerprint}}</code></dd>{{end}}
-  <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
-  <dt>Installed</dt><dd>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</dd>
-  <dt>Last poll</dt><dd>{{if $d.overdue}}<span class="state paused">overdue</span> {{end}}{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>
-  {{if eq $d.protocol "native"}}<dt>Device state</dt><dd>update state {{or $d.ustate "unknown"}}{{if $d.slot}}, slot {{$d.slot}}{{end}}{{if $d.bootcount}}, boot count {{n $d.bootcount}}{{end}}{{if $d.swupdate}}, SWUpdate {{$d.swupdate}}{{end}}</dd>{{end}}
-  {{if $d.protocol}}<dt>Protocol</dt><dd>{{if eq $d.protocol "native"}}native (WebSocket){{else}}hawkBit DDI{{end}}</dd>{{end}}
-  <dt>Created</dt><dd>{{ts $d.created_at}}</dd>
-</dl>
+<h1>{{$d.controller_id}}{{if $d.name}} <span class="muted">{{$d.name}}</span>{{end}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}{{if $d.overdue}} <span class="state paused">overdue</span>{{end}}</h1>
+<nav class="tabs" aria-label="Device {{$d.controller_id}}">
+  <a href="{{$here}}"{{if eq $tab "overview"}} aria-current="page"{{end}}>Overview</a>
+  <a href="{{$here}}?tab=deployments"{{if eq $tab "deployments"}} aria-current="page"{{end}}>Deployments</a>
+  <a href="{{$here}}?tab=attributes"{{if eq $tab "attributes"}} aria-current="page"{{end}}>Attributes</a>
+  {{if .CanEdit}}<a href="{{$here}}?tab=settings"{{if eq $tab "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
+</nav>
 
+{{if eq $tab "overview"}}
+<div class="panels">
+<div>
+<section class="panel">
+<h2>Device info</h2>
+<table><tbody>
+  <tr><th>Device ID</th><td><code>{{$d.controller_id}}</code></td></tr>
+  <tr><th>Name</th><td>{{or $d.name "—"}}</td></tr>
+  <tr><th>Last contact</th><td>{{if $d.last_poll}}{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}{{else}}never{{end}}</td></tr>
+  <tr><th>Protocol</th><td>{{if eq $d.protocol "native"}}native (WebSocket){{else if $d.protocol}}hawkBit DDI{{else}}—{{end}}</td></tr>
+  <tr><th>Installed release</th><td>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</td></tr>
+  <tr><th>Hardware type</th><td>{{or $d.hardware "—"}}{{if and $d.hardware (not $d.hardware_set)}} <span class="muted">(reported by the device)</span>{{end}}</td></tr>
+  <tr><th>Location</th><td>{{or $d.location "—"}}</td></tr>
+  <tr><th>Channel</th><td>{{if $d.channel}}<a href="/ui/t/{{$t}}/devices?channel={{$d.channel}}">{{$d.channel}}</a>{{else}}—{{end}}</td></tr>
+  {{if eq $d.protocol "native"}}
+  <tr><th>SWUpdate version</th><td>{{or $d.swupdate "—"}}</td></tr>
+  <tr><th>Update state</th><td>{{or $d.ustate "unknown"}}</td></tr>
+  {{if $d.slot}}<tr><th>Slot</th><td>{{$d.slot}}</td></tr>{{end}}
+  {{if $d.bootcount}}<tr><th>Boot count</th><td>{{n $d.bootcount}}</td></tr>{{end}}
+  {{end}}
+  {{if $d.key_fingerprint}}<tr><th>Device key</th><td><code class="fp">{{$d.key_fingerprint}}</code></td></tr>{{end}}
+  <tr><th>Created</th><td>{{ts $d.created_at}}</td></tr>
+</tbody></table>
+</section>
+<section class="panel">
+<h2>Latest deployments <a href="{{$here}}?tab=deployments">All deployments</a></h2>
+{{if .Data.deployments}}
+<table><tbody>
+{{range $i, $x := .Data.deployments}}{{if lt $i 3}}<tr>
+  <td><a href="/ui/t/{{$t}}/deployments/{{n $x.id}}">{{n $x.id}}</a></td>
+  <td>{{$x.release.name}} {{$x.release.version}}</td>
+  <td><span class="state {{$x.status}}">{{$x.status}}</span></td>
+  <td>{{ts $x.updated_at}}</td>
+</tr>{{end}}{{end}}
+</tbody></table>
+{{else}}<p class="muted">None yet.</p>{{end}}
+</section>
+</div>
+<div>
+<section class="panel">
+<h2>Tags{{if .CanEdit}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
+<p>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}<span class="muted">No tags.</span>{{end}}</p>
+</section>
+<section class="panel">
+<h2>Description{{if .CanEdit}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
+{{if $d.description}}<p class="prose">{{$d.description}}</p>{{else}}<p class="muted">No description.</p>{{end}}
+</section>
+<section class="panel">
+<h2>System info <a href="{{$here}}?tab=attributes">All attributes</a></h2>
+{{with sysinfo $d.attributes}}
+<table><tbody>{{range .}}<tr><th>{{.Label}}</th><td>{{.Value}}</td></tr>{{end}}</tbody></table>
+{{else}}<p class="muted">The device has sent none of the attributes shown here.</p>{{end}}
+</section>
+</div>
+</div>
+{{end}}
+
+{{if eq $tab "attributes"}}
 <h2>Attributes sent by the device</h2>
 {{if $d.attributes}}
 <table class="narrow"><tbody>{{range $k, $v := $d.attributes}}<tr><th>{{$k}}</th><td>{{$v}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="muted">None yet.</p>{{end}}
+<p class="hint">These are the name and value pairs set as <code>identify</code> in SWUpdate on the device. The overview shows some of them as system information: <code>hardware</code>, <code>board</code>, <code>hw_revision</code>, <code>serial</code>, <code>os</code>, <code>os_version</code>, <code>kernel</code>, <code>arch</code>, <code>bootloader</code>, <code>hostname</code>, <code>mac</code>, <code>ip</code>.</p>
+{{end}}
 
+{{if eq $tab "deployments"}}
 <h2>Deployments</h2>
 {{if .Data.deployments}}
 <table>
@@ -54,12 +108,16 @@
   <button class="secondary">Deploy the previous release again</button>
 </form>
 {{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
+{{end}}
+{{end}}
 
+{{if and .CanEdit (eq $tab "settings")}}
 <h2>Edit</h2>
-<form method="post" action="/ui/t/{{$t}}/do/device-edit" class="row">
+<form method="post" action="/ui/t/{{$t}}/do/device-edit" class="stack">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">
   <input type="hidden" name="cid" value="{{$d.controller_id}}">
   <label>Name <input name="name" value="{{$d.name}}"></label>
+  <label>Description <textarea name="description" rows="4" maxlength="2000">{{$d.description}}</textarea></label>
   <label>Hardware type (empty: as the device reports it) <input name="hardware" maxlength="128" value="{{$d.hardware_set}}"></label>
   <label>Location <input name="location" maxlength="128" value="{{$d.location}}"></label>
   <label>Tags, separated by commas <input name="tags" value="{{join $d.tags}}"></label>

@@ -316,14 +316,55 @@ func TestLoginAndUI(t *testing.T) {
 		t.Fatalf("channel page after publish:\n%s", body)
 	}
 	b.mustGet("/ui/t/acme/devices?channel=stable", "dev1")
-	b.mustGet("/ui/t/acme/devices/dev1", `<option value="stable" selected>`)
+	b.mustGet("/ui/t/acme/devices/dev1?tab=settings", `<option value="stable" selected>`)
 
 	// Groups: hardware type and location on the device, a group by them,
 	// and a rollout for the group.
 	b.mustGet("/ui/t/acme/groups", "No group yet")
 	b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {"Lab unit"}, "tags": {"lab"},
 		"channel": {"stable"}, "hardware": {"gateway"}, "location": {" Plant A "}})
-	b.mustGet("/ui/t/acme/devices/dev1", `name="location" maxlength="128" value="Plant A"`)
+	b.mustGet("/ui/t/acme/devices/dev1?tab=settings", `name="location" maxlength="128" value="Plant A"`)
+
+	// The device page: a menu on the left, tabs, and panels.
+	page := b.mustGet("/ui/t/acme/devices/dev1", `<aside class="side">`)
+	for _, want := range []string{
+		`<a href="/ui/t/acme/devices" aria-current="page">Devices</a>`, // the menu shows where one is
+		`<a href="/ui/t/acme/devices/dev1" aria-current="page">Overview</a>`,
+		`<a href="/ui/t/acme/devices/dev1?tab=deployments">Deployments</a>`,
+		`<h2>Device info</h2>`, `<th>Hardware type</th><td>gateway</td>`, `No description.`,
+		`The device has sent none of the attributes shown here.`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("device overview: %q not in the page:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, `name="location"`) || strings.Contains(page, "Deploy a release") {
+		t.Fatalf("the overview shows the forms of other tabs:\n%s", page)
+	}
+	// What the device sends as identify: some of it is system information.
+	e.want(200, "PUT", "/acme/controller/v1/dev1/configData", "TargetToken "+token[1], map[string]any{
+		"mode": "merge", "data": map[string]string{"kernel": "6.12.3", "serial": "SN-<1>", "custom": "x"}})
+	page = b.mustGet("/ui/t/acme/devices/dev1", `<th>Kernel</th><td>6.12.3</td>`)
+	if !strings.Contains(page, `<th>Serial number</th><td>SN-&lt;1&gt;</td>`) || strings.Contains(page, "custom") {
+		t.Fatalf("system info on the overview:\n%s", page)
+	}
+	b.mustGet("/ui/t/acme/devices/dev1?tab=attributes", `<th>custom</th><td>x</td>`)
+	b.mustGet("/ui/t/acme/devices/dev1?tab=deployments", "Deploy a release")
+	b.mustGet("/ui/t/acme/devices/dev1?tab=nonsense", `<h2>Device info</h2>`)
+	// A description, and the form brings one back to the tab it was sent from.
+	_, body = b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"}, "name": {"Lab unit"}, "tags": {"lab"},
+		"channel": {"stable"}, "hardware": {"gateway"}, "location": {"Plant A"},
+		"description": {"In the rack\nnext to <the> door"}, "back": {"/ui/t/acme/devices/dev1?tab=settings"}})
+	if !strings.Contains(body, "Device saved.") || !strings.Contains(body, `maxlength="2000">In the rack`) {
+		t.Fatalf("settings tab after saving:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/devices/dev1", `<p class="prose">In the rack
+next to &lt;the&gt; door</p>`)
+	if code, _ := b.post("/ui/t/acme/do/device-edit", url.Values{"csrf": {csrf}, "cid": {"dev1"},
+		"description": {strings.Repeat("x", 2001)}, "back": {"/ui/t/acme/devices/dev1?tab=settings"}}); code != 200 {
+		t.Fatalf("too long a description: %d", code)
+	}
+	b.mustGet("/ui/t/acme/devices/dev1", "In the rack") // and it was not stored
 	_, body = b.post("/ui/t/acme/do/group-create", url.Values{"csrf": {csrf}, "name": {"plant-a-gateways"},
 		"hardware": {"gateway"}, "location": {"Plant A"}, "back": {"/ui/t/acme/groups"}})
 	if !strings.Contains(body, "Group created.") || !strings.Contains(body, `<a href="/ui/t/acme/devices?group=plant-a-gateways">`) {

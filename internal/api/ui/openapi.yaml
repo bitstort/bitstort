@@ -247,7 +247,7 @@ paths:
         default:
           $ref: "#/components/responses/Error"
     patch:
-      summary: "Change name, tags, disabled, channel, hardware type or location"
+      summary: "Change name, description, tags, disabled, channel, hardware type or location"
       description: "Role: operator."
       requestBody:
         content:
@@ -261,6 +261,7 @@ paths:
                 channel: {type: string}
                 hardware: {type: string, description: "Empty: the hardware type is what the device reports as the attribute hardware"}
                 location: {type: string}
+                description: {type: string, description: "A free text about the device, at most 2000 characters"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

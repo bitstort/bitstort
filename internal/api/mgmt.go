@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -564,7 +565,7 @@ var deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d
 	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate,
 	coalesce(ch.name, ''), ` + hardwareD + `, d.hardware, d.location,
 	coalesce((SELECT e.fingerprint FROM enrolments e WHERE e.controller_id = d.controller_id
-		AND e.status = 'accepted'), '')
+		AND e.status = 'accepted'), ''), d.description
 	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id
 	LEFT JOIN channels ch ON ch.id = d.channel_id`
 
@@ -580,11 +581,11 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var tags []string
 	var disabled bool
 	var protocol, ustate, slot, swupdate, channel, keyFingerprint string
-	var hardware, hardwareSet, location string
+	var hardware, hardwareSet, location, description string
 	var bootcount *int
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
 		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate,
-		&channel, &hardware, &hardwareSet, &location, &keyFingerprint); err != nil {
+		&channel, &hardware, &hardwareSet, &location, &keyFingerprint, &description); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -611,6 +612,8 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"hardware":     hardware,
 		"hardware_set": hardwareSet,
 		"location":     location,
+		// A free text about the device, written by an operator.
+		"description": description,
 		// The accepted device key, if the device has one.
 		"key_fingerprint": keyFingerprint,
 	}
@@ -725,9 +728,14 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 		// Hardware "" leaves the hardware type to what the device reports.
 		Hardware *string `json:"hardware"`
 		Location *string `json:"location"`
+		// Description is a free text, at most 2000 characters.
+		Description *string `json:"description"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
+	}
+	if in.Description != nil && utf8.RuneCountInString(*in.Description) > 2000 {
+		return 0, nil, errf(http.StatusBadRequest, "a description is at most 2000 characters")
 	}
 	cid := m.r.PathValue("cid")
 	var channelID *int64
@@ -765,9 +773,11 @@ func (s *Server) patchDevice(m *mgmtCtx) (int, any, error) {
 	err := m.tx.QueryRow(m.ctx(), `UPDATE devices SET name = coalesce($2, name),
 		tags = coalesce($3, tags), disabled = coalesce($4, disabled),
 		channel_id = CASE WHEN $5 THEN $6 ELSE channel_id END,
-		hardware = coalesce($7, hardware), location = coalesce($8, location)
+		hardware = coalesce($7, hardware), location = coalesce($8, location),
+		description = coalesce($9, description)
 		WHERE controller_id = $1 RETURNING id`,
-		cid, in.Name, in.Tags, in.Disabled, in.Channel != nil, channelID, in.Hardware, in.Location).Scan(&deviceID)
+		cid, in.Name, in.Tags, in.Disabled, in.Channel != nil, channelID, in.Hardware, in.Location,
+		in.Description).Scan(&deviceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, store.ErrNotFound
 	}

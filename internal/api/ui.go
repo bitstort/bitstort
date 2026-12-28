@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +31,8 @@ var uiFS embed.FS
 
 var uiTemplates = func() map[string]*template.Template {
 	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
-		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
+		"sysinfo": uiSystemInfo,
+		"open":    func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
 			return map[string][]string{
 				"ready":     {"delete"},
@@ -101,6 +103,30 @@ func uiJoin(v any) string {
 	return strings.Join(parts, ", ")
 }
 
+// systemKeys are the attributes of a device that the UI shows as system
+// information, under a label, in this order. A device has them if the
+// integrator set them as "identify" in SWUpdate.
+var systemKeys = []struct{ Key, Label string }{
+	{"hardware", "Hardware type"}, {"board", "Board"}, {"hw_revision", "Hardware revision"},
+	{"serial", "Serial number"}, {"os", "Operating system"}, {"os_version", "OS version"},
+	{"kernel", "Kernel"}, {"arch", "Architecture"}, {"bootloader", "Bootloader"},
+	{"hostname", "Host name"}, {"mac", "MAC address"}, {"ip", "IP address"},
+}
+
+type uiPair struct{ Label, Value string }
+
+// uiSystemInfo picks the system information out of a device's attributes.
+func uiSystemInfo(attributes any) []uiPair {
+	m, _ := attributes.(map[string]any)
+	var out []uiPair
+	for _, k := range systemKeys {
+		if v, ok := m[k.Key]; ok && fmt.Sprint(v) != "" {
+			out = append(out, uiPair{k.Label, fmt.Sprint(v)})
+		}
+	}
+	return out
+}
+
 type uiPage struct {
 	Title, Tenant, Nav string
 	User, Role, CSRF   string
@@ -162,6 +188,12 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+t+"/devices/{cid}", s.uiTenantPage("device", "devices", func(l *uiLoader) (string, error) {
 		if err := l.get("device", s.getDevice); err != nil {
 			return "", err
+		}
+		// The page has parts; ?tab= says which one is shown.
+		l.data["tab"] = "overview"
+		switch tab := l.r.URL.Query().Get("tab"); tab {
+		case "deployments", "attributes", "settings":
+			l.data["tab"] = tab
 		}
 		// listDeployments reads the device from the query.
 		q := l.r.URL.Query()
@@ -467,20 +499,30 @@ func uiRedirect(w http.ResponseWriter, r *http.Request, to, msg string, err erro
 		q.Set("msg", msg)
 	}
 	if len(q) > 0 {
-		to += "?" + q.Encode()
+		// The page may say which of its tabs is meant.
+		if strings.Contains(to, "?") {
+			to += "&" + q.Encode()
+		} else {
+			to += "?" + q.Encode()
+		}
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // uiBack is where a form asks to go afterwards, if that is a page of the
-// UI; else the fallback.
+// UI; else the fallback. Of a query only the tab of a page is kept.
 func uiBack(r *http.Request, field, fallback string) string {
-	to := r.PostFormValue(field)
-	if !strings.HasPrefix(to, "/ui/") || strings.ContainsAny(to, "\\?#") || strings.Contains(to, "//") {
+	to, query, _ := strings.Cut(r.PostFormValue(field), "?")
+	if !strings.HasPrefix(to, "/ui/") || strings.ContainsAny(to, "\\#") || strings.Contains(to, "//") {
 		return fallback
+	}
+	if q, err := url.ParseQuery(query); err == nil && tabRE.MatchString(q.Get("tab")) {
+		to += "?tab=" + q.Get("tab")
 	}
 	return to
 }
+
+var tabRE = regexp.MustCompile(`^[a-z]{1,20}$`)
 
 func splitList(s string) []string {
 	out := []string{}
@@ -534,7 +576,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 	case "device-edit":
 		_, err = s.call(r, "", s.patchDevice, map[string]any{"name": f("name"), "tags": splitList(f("tags")),
 			"disabled": f("disabled") != "", "channel": f("channel"),
-			"hardware": strings.TrimSpace(f("hardware")), "location": strings.TrimSpace(f("location"))}, "cid", f("cid"))
+			"hardware": strings.TrimSpace(f("hardware")), "location": strings.TrimSpace(f("location")),
+			"description": strings.TrimSpace(f("description"))}, "cid", f("cid"))
+		msg = "Device saved."
 	case "group-create":
 		_, err = s.call(r, "", s.createGroup, map[string]any{"name": f("name"),
 			"hardware": strings.TrimSpace(f("hardware")), "location": strings.TrimSpace(f("location")),
