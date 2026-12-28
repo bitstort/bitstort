@@ -10,7 +10,7 @@
   {{if $d.key_fingerprint}}<dt>Device key</dt><dd><code class="fp">{{$d.key_fingerprint}}</code></dd>{{end}}
   <dt>Tags</dt><dd>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}—{{end}}</dd>
   <dt>Installed</dt><dd>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</dd>
-  <dt>Last poll</dt><dd>{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>
+  <dt>Last poll</dt><dd>{{if $d.overdue}}<span class="state paused">overdue</span> {{end}}{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}</dd>
   {{if eq $d.protocol "native"}}<dt>Device state</dt><dd>update state {{or $d.ustate "unknown"}}{{if $d.slot}}, slot {{$d.slot}}{{end}}{{if $d.bootcount}}, boot count {{n $d.bootcount}}{{end}}{{if $d.swupdate}}, SWUpdate {{$d.swupdate}}{{end}}</dd>{{end}}
   {{if $d.protocol}}<dt>Protocol</dt><dd>{{if eq $d.protocol "native"}}native (WebSocket){{else}}hawkBit DDI{{end}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $d.created_at}}</dd>

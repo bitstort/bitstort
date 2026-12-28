@@ -33,7 +33,8 @@ fleet with it.
 - groups of devices by hardware type, location and tags, and rollouts
   for a group
 - deployments to one device, and rollouts to many: in steps by percent,
-  start time, pause, stop on failures, roll back
+  start time, pause, stop on failures, roll back, and a time limit so
+  that devices that stay away do not hold a rollout
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key

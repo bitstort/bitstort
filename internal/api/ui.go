@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,7 +29,7 @@ import (
 var uiFS embed.FS
 
 var uiTemplates = func() map[string]*template.Template {
-	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin,
+	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
 		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
 			return map[string][]string{
@@ -148,7 +149,14 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 				shown = append(shown, key+" "+v)
 			}
 		}
+		if l.r.URL.Query().Get("overdue") == "true" {
+			shown = append(shown, "overdue devices")
+		}
+		if v := l.r.URL.Query().Get("not_seen_days"); v != "" {
+			shown = append(shown, "devices not seen for "+v+" days")
+		}
 		l.data["shown"] = strings.Join(shown, ", ")
+		l.data["not_seen_days"] = l.r.URL.Query().Get("not_seen_days")
 		return "Devices", l.get("devices", s.listDevices)
 	}))
 	mux.HandleFunc("GET "+t+"/devices/{cid}", s.uiTenantPage("device", "devices", func(l *uiLoader) (string, error) {
@@ -596,9 +604,20 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		back = home + "/rollouts"
 		if err == nil {
 			success, errorPct := int(num("success_percent")), int(num("error_percent"))
-			out, err = s.call(r, "", s.createRollout, map[string]any{"name": f("name"), "release_id": num("release_id"),
+			body := map[string]any{"name": f("name"), "release_id": num("release_id"),
 				"type": f("type"), "filter": map[string]any{"tags": splitList(f("tags")), "channel": f("channel"), "group": f("group")}, "steps": steps,
-				"success_percent": success, "error_percent": errorPct})
+				"success_percent": success, "error_percent": errorPct}
+			// The form has the limit in hours; empty for none.
+			if hours := strings.TrimSpace(f("step_timeout_hours")); hours != "" {
+				h, convErr := strconv.ParseFloat(hours, 64)
+				if convErr != nil || h <= 0 || h > 8760 {
+					err = errf(http.StatusBadRequest, "the time limit for a step is a number of hours, at most 8760")
+				}
+				body["step_timeout_seconds"] = int(h * 3600)
+			}
+			if err == nil {
+				out, err = s.call(r, "", s.createRollout, body)
+			}
 		}
 		if err == nil {
 			back += "/" + field(out, "id")
@@ -726,4 +745,26 @@ func (s *Server) uiUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// uiSpan shows a number of seconds as a time span: "36 hours", "3 days".
+func uiSpan(v any) string {
+	secs, ok := v.(float64)
+	if !ok || secs <= 0 {
+		return ""
+	}
+	unit := func(n float64, name string) string {
+		text := strconv.FormatFloat(n, 'f', -1, 64)
+		if n != 1 {
+			name += "s"
+		}
+		return text + " " + name
+	}
+	switch {
+	case secs >= 172800 && math.Mod(secs, 86400) == 0:
+		return unit(secs/86400, "day")
+	case secs >= 3600:
+		return unit(math.Round(secs/360)/10, "hour")
+	}
+	return unit(math.Round(secs/6)/10, "minute")
 }

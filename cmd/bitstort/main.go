@@ -25,7 +25,8 @@ const usage = `usage: bitstort <command>
   settings [KEY=VALUE ...]              show or change the tenant's settings
   metrics | audit
 
-  device list [TAG] | show ID | create ID [NAME] | delete ID
+  device list [-overdue] [-not-seen DAYS] [-group NAME] [TAG]
+  device show ID | create ID [NAME] | delete ID
   device tag ID [TAG ...]               set the device's tags (none: clear)
   device disable ID | enable ID
   device token ID                       new target token
@@ -52,7 +53,7 @@ const usage = `usage: bitstort <command>
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -184,11 +185,29 @@ func main() {
 		request("POST", "/tenants", body)
 
 	case "device list":
-		q := ""
-		if len(rest) > 0 {
-			q = "?tag=" + url.QueryEscape(rest[0])
+		fs := flag.NewFlagSet("device list", flag.ExitOnError)
+		overdue := fs.Bool("overdue", false, "devices that did not poll within twice the polling interval")
+		notSeen := fs.Int("not-seen", 0, "devices not seen for this number of days")
+		group := fs.String("group", "", "devices of this group")
+		fs.Parse(rest)
+		q := url.Values{}
+		if fs.NArg() > 0 {
+			q.Set("tag", fs.Arg(0))
 		}
-		request("GET", tenant()+"/devices"+q, nil)
+		if *overdue {
+			q.Set("overdue", "true")
+		}
+		if *notSeen > 0 {
+			q.Set("not_seen_days", strconv.Itoa(*notSeen))
+		}
+		if *group != "" {
+			q.Set("group", *group)
+		}
+		path := tenant() + "/devices"
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		request("GET", path, nil)
 	case "device show":
 		need(rest, 1, "device show ID")
 		request("GET", tenant()+"/devices/"+esc(rest[0]), nil)
@@ -327,6 +346,7 @@ func main() {
 		success := fs.Int("success", 100, "a step is done when this share of its devices has installed, in percent")
 		errorPct := fs.Int("error", 10, "pause when more than this share of a step's devices fails, in percent")
 		soft := fs.Bool("soft", false, "a soft deployment in place of a forced one")
+		timeout := fs.Duration("timeout", 0, "time limit for a step, such as 72h; after it the devices that have not answered are left behind")
 		fs.Parse(rest)
 		need(fs.Args(), 2, "rollout create [options] NAME RELEASE-ID")
 		body := map[string]any{"name": fs.Arg(0), "release_id": number(fs.Arg(1), "RELEASE-ID"),
@@ -342,6 +362,9 @@ func main() {
 			filter["channel"] = *channel
 		}
 		body["filter"] = filter
+		if *timeout > 0 {
+			body["step_timeout_seconds"] = int(timeout.Seconds())
+		}
 		var list []int64
 		for _, s := range strings.Split(*steps, ",") {
 			list = append(list, number(strings.TrimSpace(s), "a step"))

@@ -210,7 +210,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location= and ?group= filter"
+      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location=, ?group=, ?overdue=true and ?not_seen_days=N filter"
       description: "Role: viewer."
       responses:
         "2XX":
@@ -441,6 +441,7 @@ paths:
                 steps: {type: array, items: {}}
                 success_percent: {type: integer}
                 error_percent: {type: integer}
+                step_timeout_seconds: {type: integer, description: "60 to 31536000. After this time a step is judged by the devices that have answered; the others are left behind with their deployment open. Without it a step waits for all its devices"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

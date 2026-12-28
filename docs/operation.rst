@@ -337,6 +337,53 @@ A rollout gives one release to many devices in steps.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.
 
+A step waits for its devices. A device that does not come, because it is
+switched off or has no network, neither installs nor fails, and without
+a time limit its step never ends: with ``success_percent`` at 100, one
+such device holds the whole rollout. Give a rollout a time limit for its
+steps (``step_timeout_seconds``; web UI: hours; ``bitstort rollout create
+-timeout 72h``):
+
+- When a step has run that long, the devices that have not answered are
+  left behind, and the step is judged by those that have: if
+  ``success_percent`` of them installed, the step is done and the next
+  one starts.
+- A device that was left behind keeps its deployment and gets the
+  release when it comes back. The rollout's page shows such a step as
+  finished "at the time limit", with the number still open.
+- If nobody answered in that time, or too few of those that answered
+  installed, the rollout pauses and says so. Resuming it gives the step
+  its time once more. Time during which a rollout is paused does not
+  count.
+- Failures are counted as before, against all devices of the step.
+
+Choose the limit by how the devices are used: longer than the time a
+device is normally away, such as a weekend or a holiday shutdown.
+
+Devices that stay away
+======================
+
+A device is *overdue* when it has polled before, but not within twice
+the tenant's polling interval. Nothing is done to such a device: it is
+not disabled or removed, its token, certificate or key stays good, and a
+deployment made for it waits, without an end, until it comes back. It
+then gets the latest release deployed to it, not each one in turn.
+
+To find such devices:
+
+- the overview counts them, and the count leads to their list;
+- the list of devices marks them, and can be limited to them
+  (``?overdue=true``) or to the devices that were not seen for a number
+  of days (``?not_seen_days=30``; a device that never polled counts from
+  the day it was created)::
+
+      bitstort device list -overdue
+      bitstort device list -not-seen 90
+
+What to do with them is for a person to decide: disable or delete a
+device that is gone for good, and cancel its deployment if a rollout
+without a time limit waits for it.
+
 Device keys
 ===========
 

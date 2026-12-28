@@ -602,9 +602,18 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	return out, nil
 }
 
+// markOverdue says in a device's JSON whether it is overdue: it polled
+// before, but not within twice the tenant's polling interval.
+func (m *mgmtCtx) markOverdue(d map[string]any) {
+	last, _ := d["last_poll"].(*time.Time)
+	d["overdue"] = last != nil && time.Since(*last) > 2*time.Duration(m.tenant.PollingSeconds)*time.Second
+}
+
 // listDevices lists devices, all or those with the tag in ?tag=, on the
 // channel in ?channel=, with the hardware type in ?hardware=, at the
-// location in ?location= and of the group in ?group=.
+// location in ?location= and of the group in ?group=. ?overdue=true
+// leaves the devices that are overdue, and ?not_seen_days=N those that
+// did not poll for N days, or were created that long ago and never did.
 func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 	query, args := deviceSelect, []any{}
 	query += ` WHERE true`
@@ -623,6 +632,26 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 	if location := m.r.URL.Query().Get("location"); location != "" {
 		args = append(args, location)
 		query += fmt.Sprintf(` AND d.location = $%d`, len(args))
+	}
+	if v := m.r.URL.Query().Get("overdue"); v != "" {
+		overdue, err := strconv.ParseBool(v)
+		if err != nil {
+			return 0, nil, errf(http.StatusBadRequest, "overdue is true or false")
+		}
+		args = append(args, m.tenant.PollingSeconds)
+		if overdue {
+			query += fmt.Sprintf(` AND d.last_poll < now() - make_interval(secs => 2 * $%d)`, len(args))
+		} else {
+			query += fmt.Sprintf(` AND NOT coalesce(d.last_poll < now() - make_interval(secs => 2 * $%d), false)`, len(args))
+		}
+	}
+	if v := m.r.URL.Query().Get("not_seen_days"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil || days < 1 || days > 3650 {
+			return 0, nil, errf(http.StatusBadRequest, "not_seen_days is a number of days from 1 to 3650")
+		}
+		args = append(args, days)
+		query += fmt.Sprintf(` AND coalesce(d.last_poll, d.created_at) < now() - make_interval(days => $%d)`, len(args))
 	}
 	if group := m.r.URL.Query().Get("group"); group != "" {
 		// Disabled devices are shown too; a rollout leaves them out.
@@ -647,6 +676,7 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 		if err != nil {
 			return 0, nil, err
 		}
+		m.markOverdue(d)
 		out = append(out, d)
 	}
 	return http.StatusOK, out, rows.Err()
@@ -655,7 +685,11 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 func (s *Server) getDevice(m *mgmtCtx) (int, any, error) {
 	d, err := scanDevice(m.tx.QueryRow(m.ctx(), deviceSelect+` WHERE d.controller_id = $1`,
 		m.r.PathValue("cid")))
-	return http.StatusOK, d, err
+	if err != nil {
+		return 0, nil, err
+	}
+	m.markOverdue(d)
+	return http.StatusOK, d, nil
 }
 
 var tagRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$`)

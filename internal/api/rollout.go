@@ -100,6 +100,11 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 		Steps          []int `json:"steps"`
 		SuccessPercent *int  `json:"success_percent"`
 		ErrorPercent   *int  `json:"error_percent"`
+		// StepTimeoutSeconds is how long a step waits for its devices.
+		// After that the devices that have not answered are left
+		// behind: the step is judged by those that have. Without it a
+		// step waits for ever.
+		StepTimeoutSeconds *int `json:"step_timeout_seconds"`
 	}{}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -134,6 +139,9 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	if success < 1 || success > 100 || errorPct < 0 || errorPct > 100 {
 		return 0, nil, errf(http.StatusBadRequest, "success_percent is 1 to 100, error_percent 0 to 100")
 	}
+	if t := in.StepTimeoutSeconds; t != nil && (*t < 60 || *t > 365*24*3600) {
+		return 0, nil, errf(http.StatusBadRequest, "step_timeout_seconds is 60 to 31536000 (one year)")
+	}
 	var hasSWU bool
 	if err := m.tx.QueryRow(m.ctx(), `SELECT EXISTS (SELECT 1 FROM artifacts
 		WHERE release_id = $1 AND kind = 'swu')`, in.ReleaseID).Scan(&hasSWU); err != nil {
@@ -151,9 +159,10 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	}
 	var id int64
 	if err := m.tx.QueryRow(m.ctx(), `INSERT INTO rollouts
-		(tenant_id, name, release_id, kind, filter, success_percent, error_percent, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		m.tenant.ID, in.Name, in.ReleaseID, in.Type, filter, success, errorPct, m.caller.actor()).Scan(&id); err != nil {
+		(tenant_id, name, release_id, kind, filter, success_percent, error_percent, created_by, step_timeout_seconds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		m.tenant.ID, in.Name, in.ReleaseID, in.Type, filter, success, errorPct, m.caller.actor(),
+		in.StepTimeoutSeconds).Scan(&id); err != nil {
 		return 0, nil, err
 	}
 
@@ -205,7 +214,8 @@ const groupStats = `SELECT g.id, g.position, g.percent, g.status, g.started_at, 
 	count(*) FILTER (WHERE t.skipped OR a.status = 'finished'),
 	count(*) FILTER (WHERE a.status = 'error'),
 	count(*) FILTER (WHERE a.status = 'canceled'),
-	count(*) FILTER (WHERE a.status IN ` + store.ActiveStatuses + `)
+	count(*) FILTER (WHERE a.status IN ` + store.ActiveStatuses + `),
+	g.timed_out, g.clock_at
 	FROM rollout_groups g
 	LEFT JOIN rollout_targets t ON t.group_id = g.id
 	LEFT JOIN actions a ON a.id = t.action_id
@@ -223,6 +233,10 @@ type groupState struct {
 	Failed     int        `json:"failed"`
 	Canceled   int        `json:"canceled"`
 	Open       int        `json:"open"`
+	// TimedOut: the step was closed by the time limit, and the devices
+	// still open were left behind.
+	TimedOut bool       `json:"timed_out"`
+	ClockAt  *time.Time `json:"-"`
 }
 
 func rolloutGroups(ctx context.Context, tx pgx.Tx, rolloutID int64) ([]groupState, error) {
@@ -239,12 +253,14 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var startAt *time.Time
 	var created, updated time.Time
 	var success, errorPct int
+	var stepTimeout *int
 	var relID int64
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
-		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version
+		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
+		o.step_timeout_seconds
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
-			&success, &errorPct, &relID, &relName, &relVersion)
+			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -254,7 +270,8 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	out := map[string]any{"id": id, "name": name, "type": kind, "status": status, "note": note,
 		"created_by": createdBy, "filter": json.RawMessage(filter), "start_at": startAt,
 		"created_at": created, "updated_at": updated, "success_percent": success, "error_percent": errorPct,
-		"release": map[string]any{"id": relID, "name": relName, "version": relVersion}}
+		"step_timeout_seconds": stepTimeout,
+		"release":              map[string]any{"id": relID, "name": relName, "version": relVersion}}
 	groups, err := rolloutGroups(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -373,6 +390,13 @@ func (s *Server) resumeRollout(m *mgmtCtx) (int, any, error) {
 	}
 	if status != "paused" {
 		return 0, nil, errf(http.StatusConflict, "the rollout is "+status)
+	}
+	// The step that was running gets its time again: what passed while
+	// the rollout was paused does not count, and resuming a rollout that
+	// paused at the limit gives its devices that long once more.
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE rollout_groups SET clock_at = now()
+		WHERE rollout_id = $1 AND status = 'running'`, id); err != nil {
+		return 0, nil, err
 	}
 	return m.setRollout(id, "running", "Resumed by "+m.caller.actor()+".", "rollout.resumed")
 }
@@ -572,8 +596,10 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 	var status, kind string
 	var releaseID int64
 	var success, errorPct int
-	err := tx.QueryRow(ctx, `SELECT status, kind, release_id, success_percent, error_percent FROM rollouts
-		WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).Scan(&status, &kind, &releaseID, &success, &errorPct)
+	var stepTimeout *int
+	err := tx.QueryRow(ctx, `SELECT status, kind, release_id, success_percent, error_percent, step_timeout_seconds
+		FROM rollouts WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).
+		Scan(&status, &kind, &releaseID, &success, &errorPct, &stepTimeout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -636,6 +662,32 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 			// there: a person has to decide.
 			return finish("paused", fmt.Sprintf("Step %d ended with %d of %d devices installed, below %d %%.",
 				g.Position, g.Installed, g.Devices, success), "rollout.paused")
+		case stepTimeout != nil && g.ClockAt != nil &&
+			time.Since(*g.ClockAt) >= time.Duration(*stepTimeout)*time.Second:
+			// The step has had its time. The devices that have not
+			// answered are left behind, with their deployments open:
+			// they get the release when they come back. The step is
+			// judged by the devices that have answered.
+			limit := (time.Duration(*stepTimeout) * time.Second).String()
+			answered := g.Devices - g.Open
+			if answered == 0 {
+				return finish("paused", fmt.Sprintf("Step %d: none of its %d devices answered within %s.",
+					g.Position, g.Devices, limit), "rollout.paused")
+			}
+			if g.Installed*100 < success*answered {
+				return finish("paused", fmt.Sprintf(
+					"Step %d: after %s, %d of the %d devices that answered have installed, below %d %%; %d have not answered.",
+					g.Position, limit, g.Installed, answered, success, g.Open), "rollout.paused")
+			}
+			if _, err := tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now(),
+				timed_out = true WHERE id = $1`, g.ID); err != nil {
+				return err
+			}
+			if err := store.Audit(ctx, tx, tenantID, "server", "rollout.step.timeout", map[string]any{
+				"rollout": id, "step": g.Position, "installed": g.Installed, "left_behind": g.Open}); err != nil {
+				return err
+			}
+			continue // the next group
 		}
 		return nil // the group is still at work
 	}
@@ -678,6 +730,6 @@ func startGroup(ctx context.Context, tx pgx.Tx, tenantID, rolloutID, groupID, re
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE rollout_groups SET status = 'running', started_at = now() WHERE id = $1`, groupID)
+	_, err = tx.Exec(ctx, `UPDATE rollout_groups SET status = 'running', started_at = now(), clock_at = now() WHERE id = $1`, groupID)
 	return err
 }

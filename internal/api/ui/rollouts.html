@@ -29,10 +29,11 @@
   <label>Steps: share of the devices reached after each step, in percent <input name="steps" value="10, 50, 100" required></label>
   <label>A step is done when this share of its devices has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>
   <label>Pause when more than this share of a step's devices fails, in percent <input name="error_percent" type="number" min="0" max="100" value="10" required></label>
+  <label>Time limit for a step, in hours (empty: wait for all devices) <input name="step_timeout_hours" type="number" min="0.1" max="8760" step="any" placeholder="72"></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <button>Create rollout</button>
 </form>
-<p class="hint">The devices and their steps are fixed when the rollout is created. It does not start by itself.</p>
+<p class="hint">The devices and their steps are fixed when the rollout is created. It does not start by itself. Without a time limit, a device that stays away holds its step for good. With one, the step is judged after that time by the devices that have answered; the others keep their deployment and get the release when they come back.</p>
 {{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
 {{end}}
 {{end}}

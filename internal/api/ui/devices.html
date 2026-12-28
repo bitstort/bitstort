@@ -1,13 +1,18 @@
 {{define "content"}}
 {{$t := .Tenant}}
 <h1>Devices</h1>
+<form method="get" action="/ui/t/{{$t}}/devices" class="row">
+  <label>Not seen for <input name="not_seen_days" type="number" min="1" max="3650" value="{{.Data.not_seen_days}}" placeholder="30" required> days</label>
+  <button class="secondary">Show</button>
+  <a href="/ui/t/{{$t}}/devices?overdue=true">Overdue devices</a>
+</form>
 {{if .Data.shown}}<p class="hint">Showing {{.Data.shown}}. <a href="/ui/t/{{$t}}/devices">Show all devices</a></p>{{end}}
 {{if .Data.devices}}
 <table>
 <thead><tr><th>Device</th><th>Name</th><th>Hardware</th><th>Location</th><th>Installed</th><th>Channel</th><th>Tags</th><th>Last poll</th></tr></thead>
 <tbody>
 {{range .Data.devices}}<tr>
-  <td><a href="/ui/t/{{$t}}/devices/{{.controller_id}}">{{.controller_id}}</a>{{if .disabled}} <span class="state error">disabled</span>{{end}}</td>
+  <td><a href="/ui/t/{{$t}}/devices/{{.controller_id}}">{{.controller_id}}</a>{{if .disabled}} <span class="state error">disabled</span>{{end}}{{if .overdue}} <span class="state paused">overdue</span>{{end}}</td>
   <td>{{.name}}</td>
   <td>{{.hardware}}</td>
   <td>{{.location}}</td>

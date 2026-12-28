@@ -4,7 +4,7 @@
 <div class="cards">
   <div class="card"><b>{{n $m.devices.total}}</b><span>devices</span></div>
   <div class="card"><b>{{n $m.devices.online}}</b><span>online</span></div>
-  <div class="card{{if $m.devices.overdue}} warn{{end}}"><b>{{n $m.devices.overdue}}</b><span>overdue</span></div>
+  <div class="card{{if $m.devices.overdue}} warn{{end}}"><b>{{n $m.devices.overdue}}</b><span><a href="/ui/t/{{$t}}/devices?overdue=true">overdue</a></span></div>
   <div class="card"><b>{{n $m.devices.never_seen}}</b><span>never seen</span></div>
   <div class="card"><b>{{n $m.active_rollouts}}</b><span>active rollouts</span></div>
   <div class="card"><b>{{bytes $m.storage_bytes}}</b><span>stored</span></div>
