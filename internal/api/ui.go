@@ -554,6 +554,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		if f("release_id") != "" {
 			body["release_id"] = num("release_id")
 		}
+		if f("retries") != "" {
+			body["retries"] = num("retries")
+		}
 		out, err = s.call(r, "", s.publishChannel, body, "channel", f("channel"))
 		msg = "Published: " + field(out, "deployed_devices") + " devices get the release."
 		if f("release_id") == "" {
@@ -574,7 +577,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		msg = "The previous release is deployed again."
 	case "deploy":
 		_, err = s.call(r, "", s.createDeployment, map[string]any{"controller_id": f("controller_id"),
-			"release_id": num("release_id"), "type": f("type")})
+			"release_id": num("release_id"), "type": f("type"), "retries": num("retries")})
 		msg = "Deployment created."
 	case "deployment-cancel":
 		_, err = s.call(r, "", s.cancelDeployment, nil, "action", f("action"))
@@ -606,7 +609,10 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			success, errorPct := int(num("success_percent")), int(num("error_percent"))
 			body := map[string]any{"name": f("name"), "release_id": num("release_id"),
 				"type": f("type"), "filter": map[string]any{"tags": splitList(f("tags")), "channel": f("channel"), "group": f("group")}, "steps": steps,
-				"success_percent": success, "error_percent": errorPct}
+				"success_percent": success, "error_percent": errorPct, "retries": num("retries")}
+			if f("retry_wait_minutes") != "" {
+				body["retry_wait_seconds"] = num("retry_wait_minutes") * 60
+			}
 			// The form has the limit in hours; empty for none.
 			if hours := strings.TrimSpace(f("step_timeout_hours")); hours != "" {
 				h, convErr := strconv.ParseFloat(hours, 64)

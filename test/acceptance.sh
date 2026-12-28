@@ -393,6 +393,27 @@ deployment_is "$ACTION" error || fail "the failed deployment changed its state"
 grep -q "release 4.1.0" "$WORK/target/hello.txt" || fail "the device installed a release whose deployment had failed"
 stop_swupdate
 
+step "with a retry rule the server deploys again, and the device installs"
+make_big_swu 4.3.0
+RELEASE="$("$WORK/bitstort" release create image 4.3.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.3.0.swu" >/dev/null
+ACTION="$("$WORK/bitstort" deploy -retries 2 -retry-wait 10s dev1 "$RELEASE" | jq -r .id)"
+echo "1048576 100 .swu" >"$WORK/cut"
+start_swupdate "-r 1 -w 1"
+wait_for 90 "the first deployment to fail" deployment_is "$ACTION" error
+RETRY="$("$WORK/bitstort" deployment list dev1 | jq -r '.[0].id')"
+[ "$RETRY" != "$ACTION" ] || fail "the server made no retry for the failed deployment"
+[ "$("$WORK/bitstort" deployment show "$RETRY" | jq -r '"\(.retry_of) \(.attempt) \(.status)"')" = "$ACTION 2 pending" ] ||
+	fail "the retry is not the second try of deployment $ACTION: $("$WORK/bitstort" deployment show "$RETRY")"
+# The network is back before the retry is due.
+rm -f "$WORK/cut"
+wait_for 120 "the retry to install" grep -q "release 4.3.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the retry to finish" deployment_is "$RETRY" finished
+[ "$("$WORK/bitstort" deployment list dev1 | jq -r '.[0].id')" = "$RETRY" ] || fail "a retry that succeeded was retried"
+stop_swupdate
+
 if [ -n "${SWUPDATE_DELTA:-}" ]; then
 	step "delta update: a download of chunks that is cut off"
 	# The device has delta 1.0 from before; its source is still the old image.

@@ -217,11 +217,12 @@ type ddiAction struct {
 }
 
 // currentAction is the action the device has to deal with next: the oldest
-// one that is not closed.
+// one that is not closed. A retry that still waits is not offered.
 func currentAction(ctx context.Context, tx pgx.Tx, deviceID int64) (ddiAction, bool, error) {
 	var a ddiAction
 	err := tx.QueryRow(ctx, `SELECT id, status, kind, release_id FROM actions
-		WHERE device_id = $1 AND status IN `+store.ActiveStatuses+` ORDER BY id LIMIT 1`,
+		WHERE device_id = $1 AND status IN `+store.ActiveStatuses+`
+		AND (not_before IS NULL OR not_before <= now()) ORDER BY id LIMIT 1`,
 		deviceID).Scan(&a.ID, &a.Status, &a.Kind, &a.ReleaseID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, nil
@@ -492,8 +493,14 @@ func actionClosed(ctx context.Context, tx pgx.Tx, tenantID int64, dev ddiDevice,
 	if err != nil {
 		return err
 	}
-	return store.Audit(ctx, tx, tenantID, "device:"+dev.ControllerID, "deployment."+status,
-		map[string]any{"deployment": act.ID, "release": act.ReleaseID})
+	if err := store.Audit(ctx, tx, tenantID, "device:"+dev.ControllerID, "deployment."+status,
+		map[string]any{"deployment": act.ID, "release": act.ReleaseID}); err != nil {
+		return err
+	}
+	if status == "error" {
+		_, err = retryFailed(ctx, tx, tenantID, act.ID)
+	}
+	return err
 }
 
 func (s *Server) ddiCancel(c *ddiCtx) (int, any, error) {

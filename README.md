@@ -35,6 +35,8 @@ fleet with it.
 - deployments to one device, and rollouts to many: in steps by percent,
   start time, pause, stop on failures, roll back, and a time limit so
   that devices that stay away do not hold a rollout
+- automatic retry, if asked for: a deployment that fails is made again
+  a number of times, after a wait that grows
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key

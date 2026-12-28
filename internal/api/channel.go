@@ -33,7 +33,8 @@ func (s *Server) registerChannels(mux *http.ServeMux) {
 
 const channelSelect = `SELECT c.name, c.kind, c.published_at, c.published_by, c.created_at, r.id, r.name, r.version,
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id),
-	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND d.installed_release_id = c.release_id)
+	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND d.installed_release_id = c.release_id),
+	c.retries, c.retry_wait_seconds
 	FROM channels c LEFT JOIN releases r ON r.id = c.release_id`
 
 func scanChannel(row pgx.Row) (map[string]any, error) {
@@ -42,16 +43,17 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	var created time.Time
 	var relID *int64
 	var relName, relVersion *string
-	var devices, upToDate int
+	var devices, upToDate, retries, retryWait int
 	if err := row.Scan(&name, &kind, &publishedAt, &publishedBy, &created, &relID, &relName, &relVersion,
-		&devices, &upToDate); err != nil {
+		&devices, &upToDate, &retries, &retryWait); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
 		return nil, err
 	}
 	out := map[string]any{"name": name, "type": kind, "published_at": publishedAt, "published_by": publishedBy,
-		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate}
+		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate,
+		"retries": retries, "retry_wait_seconds": retryWait}
 	if relID != nil {
 		out["release"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
 	}
@@ -129,6 +131,11 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 	var in struct {
 		ReleaseID *int64 `json:"release_id"`
 		Type      string `json:"type"`
+		// Retries and RetryWaitSeconds: see createDeployment. They hold
+		// for the deployments the channel makes from now on; left out,
+		// the channel keeps what it has.
+		Retries          *int `json:"retries"`
+		RetryWaitSeconds *int `json:"retry_wait_seconds"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -138,6 +145,9 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 	}
 	if in.Type != "forced" && in.Type != "soft" {
 		return 0, nil, errf(http.StatusBadRequest, "type must be forced or soft")
+	}
+	if _, err := newRetryRule(in.Retries, in.RetryWaitSeconds); err != nil {
+		return 0, nil, err
 	}
 	name := m.r.PathValue("channel")
 	var id int64
@@ -172,7 +182,9 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 		// as this channel's try for a device.
 		if _, err := m.tx.Exec(m.ctx(), `UPDATE channels SET kind = $3, published_by = $4,
 			published_at = CASE WHEN release_id IS DISTINCT FROM $2 THEN now() ELSE published_at END,
-			release_id = $2 WHERE id = $1`, id, *in.ReleaseID, in.Type, m.caller.actor()); err != nil {
+			release_id = $2, retries = coalesce($5, retries),
+			retry_wait_seconds = coalesce($6, retry_wait_seconds) WHERE id = $1`,
+			id, *in.ReleaseID, in.Type, m.caller.actor(), in.Retries, in.RetryWaitSeconds); err != nil {
 			return 0, nil, err
 		}
 		if deployed, err = channelSync(m.ctx(), m.tx, m.tenant.ID, &id, nil, true); err != nil {
@@ -199,7 +211,7 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 // back. With channelID or deviceID it looks only at that channel or
 // device. It returns the number of deployments made.
 func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, deviceID *int64, retry bool) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT d.id, c.release_id, c.kind, c.name
+	rows, err := tx.Query(ctx, `SELECT d.id, c.release_id, c.kind, c.name, c.retries, c.retry_wait_seconds
 		FROM devices d JOIN channels c ON c.id = d.channel_id
 		WHERE c.release_id IS NOT NULL AND NOT d.disabled
 		AND d.installed_release_id IS DISTINCT FROM c.release_id
@@ -211,15 +223,17 @@ func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, devi
 		return 0, err
 	}
 	type due struct {
-		Device, Release int64
-		Kind, Channel   string
+		Device, Release    int64
+		Kind, Channel      string
+		Retries, RetryWait int
 	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[due])
 	if err != nil {
 		return 0, err
 	}
 	for _, d := range list {
-		if _, err := assign(ctx, tx, tenantID, d.Device, d.Release, d.Kind, "channel:"+d.Channel, nil); err != nil {
+		if _, err := assign(ctx, tx, tenantID, d.Device, d.Release, d.Kind, "channel:"+d.Channel, nil,
+			retryRule{d.Retries, d.RetryWait}); err != nil {
 			return 0, err
 		}
 	}

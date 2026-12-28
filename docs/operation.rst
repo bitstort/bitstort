@@ -400,8 +400,9 @@ connection is cut in the middle of an answer:
   the delta handler asks again for the chunks it does not have.
 - A download that breaks every time fails when the tries are used up.
   The device reports it, the deployment ends as ``error``, and what was
-  installed stays. Nothing deploys it again by itself: deploy again, or
-  publish the release to the channel again.
+  installed stays. Without a retry rule nothing deploys it again by
+  itself: deploy again, or publish the release to the channel again.
+  With one the server does it, see `Automatic retry`_.
 - With the native protocol a device whose connection is gone connects
   again, waiting from one second up to five minutes between tries, and
   is then told again what is open for it.
@@ -412,6 +413,47 @@ gets a new address with its next poll, and starts that download anew.
 
 Not covered by a test: a connection that breaks at the moment the device
 reports its result.
+
+Automatic retry
+===============
+
+A deployment, a rollout and a channel can carry a retry rule: how often
+a deployment is made again for a device that reports it as failed, and
+how long to wait first. Without a rule nothing is retried; that is the
+default. ::
+
+    bitstort deploy -retries 3 -retry-wait 5m dev1 7
+    bitstort rollout create -retries 3 NAME 7
+    bitstort channel publish -retries 3 stable 7
+
+- A retry is a new deployment of the same release to the same device.
+  The failed one stays as it is, ``error``, with its history; the new
+  one names it (``retry_of``) and counts the tries (``attempt``).
+- The device is offered the retry only after the wait: five minutes
+  unless said otherwise, and twice as long after each further failure,
+  up to a day. Three retries after five minutes are tried 5, 10 and 20
+  minutes after the failure before. A device that polls gets the retry
+  with the first poll after that time; a device on the native protocol
+  is sent it.
+- At most ten retries. When they are used up the last deployment stays
+  ``error``.
+- In a rollout a device that is being retried counts as open, not as
+  failed. It counts as failed, and towards the threshold that pauses
+  the rollout, when its retries are used up. So a rollout with retries
+  notices a bad release later; a time limit for the step bounds that. A
+  rollout that was stopped retries nothing.
+- A retry that waits can be cancelled like any deployment, and a new
+  deployment for the device replaces it. A deployment that was cancelled
+  is not retried.
+- A channel keeps its rule from one publish to the next unless the
+  publish names another.
+
+The server retries every failure the device reports, whatever the
+cause: SWUpdate reports a download that broke in the same way as an
+image that does not install, and the server does not guess from the
+text of the messages. An image that can never be installed is therefore
+downloaded once more for each retry. This is why the number is small
+and bounded, and why it is off unless asked for.
 
 Device keys
 ===========
@@ -511,7 +553,8 @@ release. A device follows at most one channel; an operator puts it there.
 - A device that joins the channel later, or is enabled again, gets the
   release then.
 - A device where the release failed or was cancelled is not tried again
-  by itself. Publishing the same release again tries those devices again.
+  by itself, unless the channel has a retry rule (`Automatic retry`_).
+  Publishing the same release again tries those devices again.
 - Taking the release away from a channel stops this; deployments already
   made go on.
 - A release that is published in a channel cannot be deleted.

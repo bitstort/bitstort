@@ -9,6 +9,7 @@
   <dt>Filter</dt><dd>{{if $r.filter.group}}group {{$r.filter.group}}; {{end}}{{if $r.filter.hardware}}hardware {{$r.filter.hardware}}; {{end}}{{if $r.filter.location}}location {{$r.filter.location}}; {{end}}{{if $r.filter.channel}}channel {{$r.filter.channel}}; {{end}}{{if $r.filter.tags}}tags {{join $r.filter.tags}}; {{end}}{{if $r.filter.controller_ids}}devices {{join $r.filter.controller_ids}}; {{end}}{{if not (or $r.filter.group $r.filter.hardware $r.filter.location $r.filter.channel $r.filter.tags $r.filter.controller_ids)}}all devices{{end}}</dd>
   <dt>Thresholds</dt><dd>step done at {{n $r.success_percent}} % installed; pause above {{n $r.error_percent}} % failed</dd>
   <dt>Time limit</dt><dd>{{if $r.step_timeout_seconds}}{{span $r.step_timeout_seconds}} for a step; then the devices that have not answered are left behind{{else}}none: a step waits for all its devices{{end}}</dd>
+  <dt>Retries</dt><dd>{{if $r.retries}}{{n $r.retries}} for a device whose update fails; the first after {{span $r.retry_wait_seconds}}{{else}}none{{end}}</dd>
   <dt>Start</dt><dd>{{if $r.start_at}}{{ts $r.start_at}}{{else}}by hand{{end}}</dd>
   <dt>Created</dt><dd>{{ts $r.created_at}} by {{$r.created_by}}</dd>
 </dl>

@@ -29,7 +29,7 @@
 {{range .Data.deployments}}<tr>
   <td><a href="/ui/t/{{$t}}/deployments/{{n .id}}">{{n .id}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
-  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td><span class="state {{.status}}">{{.status}}</span>{{if .retry_of}} try {{n .attempt}}{{end}}{{if .not_before}}, waits until {{ts .not_before}}{{end}}</td>
   <td>{{ts .created_at}}</td><td>{{ts .updated_at}}</td>
 </tr>{{end}}
 </tbody>
@@ -44,6 +44,7 @@
   <input type="hidden" name="controller_id" value="{{$d.controller_id}}">
   <label>Release <select name="release_id">{{range .Data.releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
+  <label>Retries if it fails <input name="retries" type="number" min="0" max="10" value="0" required></label>
   <button>Deploy</button>
 </form>
 <form method="post" action="/ui/t/{{$t}}/do/device-rollback">

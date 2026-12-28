@@ -1143,21 +1143,28 @@ func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, 
 // Deployments
 
 const deploymentSelect = `SELECT a.id, a.kind, a.status, a.created_at, a.updated_at,
-	d.controller_id, r.id, r.name, r.version
+	d.controller_id, r.id, r.name, r.version, a.attempt, a.retries_left, a.retry_of, a.not_before
 	FROM actions a JOIN devices d ON d.id = a.device_id JOIN releases r ON r.id = a.release_id`
 
 func scanDeployment(row pgx.Row) (map[string]any, error) {
 	var id, relID int64
 	var kind, status, cid, relName, relVersion string
 	var created, updated time.Time
-	if err := row.Scan(&id, &kind, &status, &created, &updated, &cid, &relID, &relName, &relVersion); err != nil {
+	var attempt, retriesLeft int
+	var retryOf *int64
+	var notBefore *time.Time
+	if err := row.Scan(&id, &kind, &status, &created, &updated, &cid, &relID, &relName, &relVersion,
+		&attempt, &retriesLeft, &retryOf, &notBefore); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
 		return nil, err
 	}
+	// attempt is 1 for a first deployment; retry_of names the failed
+	// deployment this one repeats; not_before is set while a retry waits.
 	return map[string]any{"id": id, "type": kind, "status": status, "created_at": created,
 		"updated_at": updated, "controller_id": cid,
+		"attempt": attempt, "retries_left": retriesLeft, "retry_of": retryOf, "not_before": notBefore,
 		"release": map[string]any{"id": relID, "name": relName, "version": relVersion}}, nil
 }
 
@@ -1241,6 +1248,11 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 		ControllerID string `json:"controller_id"`
 		ReleaseID    int64  `json:"release_id"`
 		Type         string `json:"type"`
+		// Retries is how often the deployment is made again when the
+		// device reports it as failed; RetryWaitSeconds is the wait
+		// before the first retry, doubled for each one after.
+		Retries          *int `json:"retries"`
+		RetryWaitSeconds *int `json:"retry_wait_seconds"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -1250,6 +1262,10 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 	}
 	if in.Type != "forced" && in.Type != "soft" {
 		return 0, nil, errf(http.StatusBadRequest, "type must be forced or soft")
+	}
+	retry, rerr := newRetryRule(in.Retries, in.RetryWaitSeconds)
+	if rerr != nil {
+		return 0, nil, rerr
 	}
 	var deviceID int64
 	err := m.tx.QueryRow(m.ctx(), `SELECT id FROM devices WHERE controller_id = $1 FOR UPDATE`,
@@ -1269,12 +1285,12 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 		return 0, nil, errf(http.StatusBadRequest, "no such release, or it has no .swu yet")
 	}
 
-	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, in.ReleaseID, in.Type, m.caller.actor(), nil)
+	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, in.ReleaseID, in.Type, m.caller.actor(), nil, retry)
 	if err != nil {
 		return 0, nil, err
 	}
 	if err := m.audit("deployment.created", map[string]any{"deployment": id, "device": in.ControllerID,
-		"release": in.ReleaseID, "type": in.Type}); err != nil {
+		"release": in.ReleaseID, "type": in.Type, "retries": retry.Retries}); err != nil {
 		return 0, nil, err
 	}
 	d, err := scanDeployment(m.tx.QueryRow(m.ctx(), deploymentSelect+` WHERE a.id = $1`, id))
@@ -1285,7 +1301,7 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 // the device still has open is cancelled first. rolloutID is nil for a
 // deployment made by hand.
 func assign(ctx context.Context, tx pgx.Tx, tenantID, deviceID, releaseID int64, kind, actor string,
-	rolloutID *int64) (int64, error) {
+	rolloutID *int64, retry retryRule) (int64, error) {
 	rows, err := tx.Query(ctx, `SELECT id, status FROM actions WHERE device_id = $1
 		AND status IN ('pending', 'retrieved', 'running') ORDER BY id`, deviceID)
 	if err != nil {
@@ -1306,9 +1322,9 @@ func assign(ctx context.Context, tx pgx.Tx, tenantID, deviceID, releaseID int64,
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO actions
-		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id)
-		SELECT $1, d.id, $3, $4, $5, d.installed_release_id FROM devices d WHERE d.id = $2
-		RETURNING id`, tenantID, deviceID, releaseID, kind, rolloutID).Scan(&id); err != nil {
+		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id, retries_left, retry_wait_seconds)
+		SELECT $1, d.id, $3, $4, $5, d.installed_release_id, $6, $7 FROM devices d WHERE d.id = $2
+		RETURNING id`, tenantID, deviceID, releaseID, kind, rolloutID, retry.Retries, retry.WaitSeconds).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, store.AddActionStatus(ctx, tx, tenantID, id, "server", "", "", nil, nil,

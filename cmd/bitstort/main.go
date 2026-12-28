@@ -43,17 +43,18 @@ const usage = `usage: bitstort <command>
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
-  channel publish NAME RELEASE-ID [soft]  deploy the release to the channel's devices
+  channel publish [-retries N] [-retry-wait TIME] NAME RELEASE-ID [soft]
+                                        deploy the release to the channel's devices
   channel unpublish NAME                the channel has no release
 
   release list | show ID | create NAME VERSION | delete ID
   release upload ID FILE                a .swu or .zck file
 
-  deploy DEVICE RELEASE-ID [soft]
+  deploy [-retries N] [-retry-wait TIME] DEVICE RELEASE-ID [soft]
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -285,11 +286,16 @@ func main() {
 		need(rest, 1, "channel delete NAME")
 		request("DELETE", tenant()+"/channels/"+esc(rest[0]), nil)
 	case "channel publish":
-		need(rest, 2, "channel publish NAME RELEASE-ID [soft]")
+		fs := flag.NewFlagSet("channel publish", flag.ExitOnError)
+		retry := retryFlags(fs)
+		fs.Parse(rest)
+		rest = fs.Args()
+		need(rest, 2, "channel publish [-retries N] [-retry-wait TIME] NAME RELEASE-ID [soft]")
 		body := map[string]any{"release_id": number(rest[1], "RELEASE-ID")}
 		if len(rest) > 2 {
 			body["type"] = rest[2]
 		}
+		retry(fs, body)
 		request("POST", tenant()+"/channels/"+esc(rest[0])+"/publish", body)
 	case "channel unpublish":
 		need(rest, 1, "channel unpublish NAME")
@@ -347,6 +353,7 @@ func main() {
 		errorPct := fs.Int("error", 10, "pause when more than this share of a step's devices fails, in percent")
 		soft := fs.Bool("soft", false, "a soft deployment in place of a forced one")
 		timeout := fs.Duration("timeout", 0, "time limit for a step, such as 72h; after it the devices that have not answered are left behind")
+		retry := retryFlags(fs)
 		fs.Parse(rest)
 		need(fs.Args(), 2, "rollout create [options] NAME RELEASE-ID")
 		body := map[string]any{"name": fs.Arg(0), "release_id": number(fs.Arg(1), "RELEASE-ID"),
@@ -365,6 +372,7 @@ func main() {
 		if *timeout > 0 {
 			body["step_timeout_seconds"] = int(timeout.Seconds())
 		}
+		retry(fs, body)
 		var list []int64
 		for _, s := range strings.Split(*steps, ",") {
 			list = append(list, number(strings.TrimSpace(s), "a step"))
@@ -435,11 +443,16 @@ func main() {
 			}
 			request("POST", tenant()+"/tokens", body)
 		case "deploy":
-			need(rest, 2, "deploy DEVICE RELEASE-ID [soft]")
+			fs := flag.NewFlagSet("deploy", flag.ExitOnError)
+			retry := retryFlags(fs)
+			fs.Parse(rest)
+			rest = fs.Args()
+			need(rest, 2, "deploy [-retries N] [-retry-wait TIME] DEVICE RELEASE-ID [soft]")
 			body := map[string]any{"controller_id": rest[0], "release_id": number(rest[1], "RELEASE-ID")}
 			if len(rest) > 2 {
 				body["type"] = rest[2]
 			}
+			retry(fs, body)
 			request("POST", tenant()+"/deployments", body)
 		case "settings":
 			if len(rest) == 0 {
@@ -465,5 +478,22 @@ func main() {
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
 		}
+	}
+}
+
+// retryFlags adds the flags of the automatic retry to a command. The
+// function it returns puts those that were given into the request.
+func retryFlags(fs *flag.FlagSet) func(*flag.FlagSet, map[string]any) {
+	retries := fs.Int("retries", 0, "deploy again this often to a device whose update fails")
+	wait := fs.Duration("retry-wait", 5*time.Minute, "wait before the first retry; doubled for each one after")
+	return func(fs *flag.FlagSet, body map[string]any) {
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "retries":
+				body["retries"] = *retries
+			case "retry-wait":
+				body["retry_wait_seconds"] = int(wait.Seconds())
+			}
+		})
 	}
 }

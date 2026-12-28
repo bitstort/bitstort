@@ -6,6 +6,9 @@
   <dt>Device</dt><dd><a href="/ui/t/{{$t}}/devices/{{$d.controller_id}}">{{$d.controller_id}}</a></dd>
   <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $d.release.id}}">{{$d.release.name}} {{$d.release.version}}</a></dd>
   <dt>Type</dt><dd>{{$d.type}}</dd>
+  {{if $d.retry_of}}<dt>Try</dt><dd>{{n $d.attempt}}, after <a href="/ui/t/{{$t}}/deployments/{{n $d.retry_of}}">deployment {{n $d.retry_of}}</a> failed</dd>{{end}}
+  {{if $d.not_before}}<dt>Waits</dt><dd>the device gets it from {{ts $d.not_before}}</dd>{{end}}
+  {{if $d.retries_left}}<dt>Retries left</dt><dd>{{n $d.retries_left}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $d.created_at}}</dd>
   <dt>Last change</dt><dd>{{ts $d.updated_at}}</dd>
 </dl>
