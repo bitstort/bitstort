@@ -384,6 +384,35 @@ What to do with them is for a person to decide: disable or delete a
 device that is gone for good, and cancel its deployment if a rollout
 without a time limit waits for it.
 
+A network that fails
+====================
+
+Nothing is lost at the server when a connection breaks; the device comes
+again. What the acceptance test shows with a real SWUpdate, whose
+connection is cut in the middle of an answer:
+
+- A download of a ``.swu`` that breaks is taken up again from where the
+  device had got to, with a range request, and the file that is
+  installed is the one that was sent. SWUpdate does this five times by
+  default, five seconds apart (``-r`` and ``-w`` of the suricatta
+  options).
+- A delta update whose download of chunks breaks is completed as well;
+  the delta handler asks again for the chunks it does not have.
+- A download that breaks every time fails when the tries are used up.
+  The device reports it, the deployment ends as ``error``, and what was
+  installed stays. Nothing deploys it again by itself: deploy again, or
+  publish the release to the channel again.
+- With the native protocol a device whose connection is gone connects
+  again, waiting from one second up to five minutes between tries, and
+  is then told again what is open for it.
+
+The address of a download is good for 24 hours
+(``BITSTORT_DOWNLOAD_URL_TTL``). A device that is cut off for longer
+gets a new address with its next poll, and starts that download anew.
+
+Not covered by a test: a connection that breaks at the moment the device
+reports its result.
+
 Device keys
 ===========
 

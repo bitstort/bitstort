@@ -11,7 +11,8 @@
 # and no CONFIG_SIGNED_IMAGES or CONFIG_HW_COMPATIBILITY. With SWUPDATE_TLS=1
 # the test also runs over HTTPS with a device certificate; that needs
 # CONFIG_SURICATTA_SSL and openssl. With SWUPDATE_DELTA=1 it also runs a delta
-# update; that needs CONFIG_DELTA and CONFIG_ZSTD, and the zchunk tools. The database is
+# update; that needs CONFIG_DELTA and CONFIG_ZSTD, and the zchunk tools. Downloads
+# are also cut off on the way, by the proxy in test/cutproxy. The database is
 # migrated and gets one new tenant per run. Needs curl, jq and cpio.
 
 set -eu
@@ -26,6 +27,10 @@ WORK="$(mktemp -d)"
 SERVER_PID=""
 CURL_CA=""
 SWUPDATE_PID=""
+PROXY_PID=""
+# Where the device finds the server; the scenarios with a network that
+# fails put a proxy in between.
+DEVICE_URL=""
 
 stop_swupdate() {
 	if [ -n "$SWUPDATE_PID" ]; then
@@ -38,6 +43,10 @@ stop_swupdate() {
 cleanup() {
 	status=$?
 	stop_swupdate
+	if [ -n "$PROXY_PID" ]; then
+		kill "$PROXY_PID" 2>/dev/null || true
+		wait "$PROXY_PID" 2>/dev/null || true
+	fi
 	if [ -n "$SERVER_PID" ]; then
 		kill "$SERVER_PID" 2>/dev/null || true
 		wait "$SERVER_PID" 2>/dev/null || true
@@ -166,7 +175,7 @@ delta_was_partial() {
 
 start_swupdate() {
 	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
-		"-S hawkbit -t $TENANT -u $URL -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
+		"-S hawkbit -t $TENANT -u ${DEVICE_URL:-$URL} -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
 		>>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
 }
@@ -174,7 +183,8 @@ start_swupdate() {
 mkdir -p "$WORK/tmp" "$WORK/target" "$WORK/data"
 
 step "build and start the server"
-(cd "$ROOT" && go build -o "$WORK/bitstortd" ./cmd/bitstortd && go build -o "$WORK/bitstort" ./cmd/bitstort)
+(cd "$ROOT" && go build -o "$WORK/bitstortd" ./cmd/bitstortd && go build -o "$WORK/bitstort" ./cmd/bitstort &&
+	go build -o "$WORK/cutproxy" ./test/cutproxy)
 export BITSTORT_DATA_DIR="$WORK/data" BITSTORT_LISTEN="127.0.0.1:$PORT"
 TOKEN="$("$WORK/bitstortd" token -name "acceptance-$$" 2>>"$WORK/bitstortd.log")"
 "$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
@@ -303,6 +313,105 @@ if [ -n "${SWUPDATE_DELTA:-}" ]; then
 	wait_for 30 "the delta deployment to finish" sh -c "'$WORK/bitstort' device show dev1 | jq -e '.installed.name == \"delta\"' >/dev/null"
 	stop_swupdate
 fi
+
+# A network that fails during a download. The device reaches the server
+# through a proxy that breaks the connection in the middle of an answer.
+# make_big_swu VERSION: a .swu with 6 MiB in front of hello.txt, so that
+# hello.txt is only written when the whole download has arrived.
+make_big_swu() {
+	dir="$WORK/swu-$1"
+	mkdir -p "$dir"
+	head -c 6291456 /dev/urandom >"$dir/blob.bin"
+	echo "installed by release $1" >"$dir/hello.txt"
+	cat >"$dir/sw-description" <<EOF
+software =
+{
+	version = "$1";
+	files: (
+		{
+			filename = "blob.bin";
+			path = "$WORK/target/blob.bin";
+		},
+		{
+			filename = "hello.txt";
+			path = "$WORK/target/hello.txt";
+		}
+	);
+}
+EOF
+	(cd "$dir" && printf 'sw-description\nblob.bin\nhello.txt\n' | cpio -o -H crc --quiet >"$WORK/image-$1.swu")
+}
+cuts_made() { grep -c "cut after" "$WORK/cutproxy.log" || true; }
+resumes_made() { grep -c "trying resume" "$WORK/swupdate.log" || true; }
+
+step "a download that is cut off is resumed where it stopped"
+PROXY_PORT=$((PORT + 1))
+"$WORK/cutproxy" -listen "127.0.0.1:$PROXY_PORT" -to "127.0.0.1:$PORT" -cut "$WORK/cut" >>"$WORK/cutproxy.log" 2>&1 &
+PROXY_PID=$!
+wait_for 10 "the proxy" curl -sf "http://127.0.0.1:$PROXY_PORT/healthz"
+DEVICE_URL="http://127.0.0.1:$PROXY_PORT"
+make_big_swu 4.1.0
+RELEASE="$("$WORK/bitstort" release create image 4.1.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.1.0.swu" >/dev/null
+ACTION="$("$WORK/bitstort" deploy dev1 "$RELEASE" | jq -r .id)"
+# Twice: after 2 MiB of the .swu, and after 2 MiB of what was asked for then.
+echo "2097152 2 .swu" >"$WORK/cut"
+RESUMES="$(resumes_made)"
+start_swupdate "-w 1"
+wait_for 90 "release 4.1.0 on the device, after the cuts" grep -q "release 4.1.0" "$WORK/target/hello.txt"
+[ "$(cuts_made)" = 2 ] || fail "the proxy cut the download $(cuts_made) times, not twice"
+[ "$(resumes_made)" -ge $((RESUMES + 2)) ] || fail "SWUpdate did not resume the download"
+cmp -s "$WORK/target/blob.bin" "$WORK/swu-4.1.0/blob.bin" || fail "the file installed from the resumed download differs from the one sent"
+# It asked for the rest from where it had got to, not from the start: the
+# first time from somewhere below 2 MiB (a reset loses what the device had
+# not read yet), then from further on.
+FROM="$(sed -n 's/.*asked with Range bytes=\([0-9]*\)-: .*image-4\.1\.0\.swu.*/\1/p' "$WORK/cutproxy.log" | tr '\n' ' ')"
+set -- $FROM
+[ $# = 2 ] && [ "$1" -gt 0 ] && [ "$1" -le 2097152 ] && [ "$2" -gt "$1" ] ||
+	fail "SWUpdate did not ask for the rest of the download from where it was cut, but from: ${FROM:-nowhere}"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the deployment with the resumed download to finish" deployment_is "$ACTION" finished
+stop_swupdate
+
+step "a download that keeps being cut off fails, and is reported"
+make_big_swu 4.2.0
+RELEASE="$("$WORK/bitstort" release create image 4.2.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.2.0.swu" >/dev/null
+ACTION="$("$WORK/bitstort" deploy dev1 "$RELEASE" | jq -r .id)"
+echo "1048576 100 .swu" >"$WORK/cut"
+# Two more tries after the first, a second apart.
+start_swupdate "-r 2 -w 1"
+wait_for 90 "the deployment to fail" deployment_is "$ACTION" error
+rm -f "$WORK/cut"
+grep -q "release 4.1.0" "$WORK/target/hello.txt" || fail "a download that never arrived changed the installed file"
+stop_swupdate
+# Nothing deploys it again by itself: the device stays where it was.
+start_swupdate
+sleep 5
+deployment_is "$ACTION" error || fail "the failed deployment changed its state"
+grep -q "release 4.1.0" "$WORK/target/hello.txt" || fail "the device installed a release whose deployment had failed"
+stop_swupdate
+
+if [ -n "${SWUPDATE_DELTA:-}" ]; then
+	step "delta update: a download of chunks that is cut off"
+	# The device has delta 1.0 from before; its source is still the old image.
+	make_delta 1.5
+	RELEASE="$(delta_release 1.5)"
+	ACTION="$("$WORK/bitstort" deploy dev1 "$RELEASE" | jq -r .id)"
+	CUTS="$(cuts_made)"
+	echo "65536 1 .zck" >"$WORK/cut"
+	start_swupdate "-w 1"
+	wait_for 120 "the image built in spite of the cut" delta_installed 1.5
+	[ "$(cuts_made)" = $((CUTS + 1)) ] || fail "the proxy did not cut the download of the chunks"
+	stop_swupdate
+	start_swupdate "-c 2"
+	wait_for 30 "the delta deployment to finish" deployment_is "$ACTION" finished
+	stop_swupdate
+fi
+DEVICE_URL=""
+kill "$PROXY_PID" && wait "$PROXY_PID" 2>/dev/null || true
+PROXY_PID=""
 
 if [ -n "${SWUPDATE_TLS:-}" ]; then
 	step "HTTPS with a device certificate (SWUpdate built with CONFIG_SURICATTA_SSL)"
