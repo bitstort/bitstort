@@ -86,8 +86,78 @@ containers listen on ``127.0.0.1:8080`` of the host only, unless
    It must set this header on every request, so that a client cannot send
    one of its own.
 
-Keep copies of both volumes: ``db`` (a dump with ``pg_dump`` is enough)
-and ``artifacts``. Neither is backed up by this setup.
+Nothing here is backed up by itself: see "Backups" below.
+
+Backups
+-------
+
+What has to be kept: the database, the artifacts, and ``deploy/.env``.
+``deploy/backup.sh`` takes all three, on the host, as root::
+
+    BACKUP_DIR=/opt/bitstort-backups KEEP_DAYS=14 deploy/backup.sh
+
+- Each run makes a directory of its own under ``daily/``, named by its
+  time: ``bitstort.dump`` (``pg_dump``, read back once as a check),
+  ``artifacts/``, ``settings/`` and the version that made it.
+- Artifacts never change once uploaded. With ``rsync`` on the host, a
+  file that the backup before has already is linked and not copied:
+  every backup is complete, and together they need the space once.
+- Backups older than ``KEEP_DAYS`` are removed, after a new one is there.
+- A Keycloak beside the server (``KEYCLOAK_DIR``, default
+  ``/opt/keycloak``, with a database service ``db``) is dumped as well;
+  ``EXTRA_FILES`` names further files to keep, such as the site of the
+  reverse proxy.
+- The backup holds the passwords of ``.env`` and the server's secrets.
+  Its directory is readable by root only; a copy elsewhere must be kept
+  as carefully.
+- The script fails, with a message, if a step fails; a run that did not
+  end leaves nothing behind under ``daily/``.
+
+It stays on the same host. A disk that fails takes the backups with it:
+copy ``BACKUP_DIR`` to another machine as well.
+
+Once a night with systemd, ``/etc/systemd/system/bitstort-backup.service``::
+
+    [Unit]
+    Description=Backup of Bitstort
+    After=docker.service
+    Requires=docker.service
+
+    [Service]
+    Type=oneshot
+    Environment=BACKUP_DIR=/opt/bitstort-backups KEEP_DAYS=14
+    ExecStart=/opt/bitstort/deploy/backup.sh
+
+and ``bitstort-backup.timer``, enabled with ``systemctl enable --now
+bitstort-backup.timer``::
+
+    [Timer]
+    OnCalendar=*-*-* 03:20:00
+    Persistent=true
+
+    [Install]
+    WantedBy=timers.target
+
+``systemctl status bitstort-backup.service`` and ``journalctl -u
+bitstort-backup.service`` say how the last run went.
+
+To restore, on a host with the same version of Bitstort or a newer one,
+in ``deploy/`` with the ``.env`` of the backup in place::
+
+    docker compose up -d db
+    docker compose stop bitstortd
+    docker compose exec -T db psql -U postgres -c "DROP DATABASE IF EXISTS bitstort" \
+        -c "CREATE DATABASE bitstort OWNER bitstort"
+    docker compose exec -T db pg_restore -U postgres -d bitstort < BACKUP/bitstort.dump
+    docker compose create bitstortd
+    docker compose cp -a BACKUP/artifacts/. bitstortd:/data/
+    docker compose up -d
+
+Wait until the database answers before the second step. ``-a`` keeps
+the owner of the files, without which the server cannot read them.
+A newer version brings the restored database to its own at the start.
+Sessions of people are in the database: who was logged in at the time
+of the backup is logged in again.
 
 Versions
 ========
