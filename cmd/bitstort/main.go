@@ -43,18 +43,18 @@ const usage = `usage: bitstort <command>
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
-  channel publish [-retries N] [-retry-wait TIME] NAME RELEASE-ID [soft]
+  channel publish [-retries N] [-retry-wait TIME] [-window W] NAME RELEASE-ID [soft]
                                         deploy the release to the channel's devices
   channel unpublish NAME                the channel has no release
 
   release list | show ID | create NAME VERSION | delete ID
   release upload ID FILE                a .swu or .zck file
 
-  deploy [-retries N] [-retry-wait TIME] DEVICE RELEASE-ID [soft]
+  deploy [-retries N] [-retry-wait TIME] [-window W] DEVICE RELEASE-ID [soft]
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-window W] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -290,7 +290,7 @@ func main() {
 		retry := retryFlags(fs)
 		fs.Parse(rest)
 		rest = fs.Args()
-		need(rest, 2, "channel publish [-retries N] [-retry-wait TIME] NAME RELEASE-ID [soft]")
+		need(rest, 2, "channel publish [-retries N] [-retry-wait TIME] [-window W] NAME RELEASE-ID [soft]")
 		body := map[string]any{"release_id": number(rest[1], "RELEASE-ID")}
 		if len(rest) > 2 {
 			body["type"] = rest[2]
@@ -447,7 +447,7 @@ func main() {
 			retry := retryFlags(fs)
 			fs.Parse(rest)
 			rest = fs.Args()
-			need(rest, 2, "deploy [-retries N] [-retry-wait TIME] DEVICE RELEASE-ID [soft]")
+			need(rest, 2, "deploy [-retries N] [-retry-wait TIME] [-window W] DEVICE RELEASE-ID [soft]")
 			body := map[string]any{"controller_id": rest[0], "release_id": number(rest[1], "RELEASE-ID")}
 			if len(rest) > 2 {
 				body["type"] = rest[2]
@@ -481,11 +481,13 @@ func main() {
 	}
 }
 
-// retryFlags adds the flags of the automatic retry to a command. The
+// retryFlags adds the flags of the automatic retry and of the
+// maintenance window to a command. The
 // function it returns puts those that were given into the request.
 func retryFlags(fs *flag.FlagSet) func(*flag.FlagSet, map[string]any) {
 	retries := fs.Int("retries", 0, "deploy again this often to a device whose update fails")
 	wait := fs.Duration("retry-wait", 5*time.Minute, "wait before the first retry; doubled for each one after")
+	win := fs.String("window", "", `maintenance window, such as "sat,sun 22:00 6h Europe/Berlin"; "tenant" for the tenant's, "none" for none`)
 	return func(fs *flag.FlagSet, body map[string]any) {
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -493,6 +495,8 @@ func retryFlags(fs *flag.FlagSet) func(*flag.FlagSet, map[string]any) {
 				body["retries"] = *retries
 			case "retry-wait":
 				body["retry_wait_seconds"] = int(wait.Seconds())
+			case "window":
+				body["maintenance_window"] = *win
 			}
 		})
 	}

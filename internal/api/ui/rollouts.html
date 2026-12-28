@@ -32,10 +32,11 @@
   <label>Time limit for a step, in hours (empty: wait for all devices) <input name="step_timeout_hours" type="number" min="0.1" max="8760" step="any" placeholder="72"></label>
   <label>Retries for a device whose update fails (0: none) <input name="retries" type="number" min="0" max="10" value="0" required></label>
   <label>Wait before the first retry, in minutes; doubled for each one after <input name="retry_wait_minutes" type="number" min="1" max="1440" value="5" required></label>
+  <label>Maintenance window (empty: the tenant's; <code>none</code>: at any time) <input name="maintenance_window" placeholder="sat,sun 22:00 6h Europe/Berlin"></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <button>Create rollout</button>
 </form>
-<p class="hint">The devices and their steps are fixed when the rollout is created. It does not start by itself. Without a time limit, a device that stays away holds its step for good. With one, the step is judged after that time by the devices that have answered; the others keep their deployment and get the release when they come back. With retries, a device whose update fails gets the release again after the wait, and counts as failed only when the retries are used up.</p>
+<p class="hint">The devices and their steps are fixed when the rollout is created. It does not start by itself. Without a time limit, a device that stays away holds its step for good. With one, the step is judged after that time by the devices that have answered; the others keep their deployment and get the release when they come back. With retries, a device whose update fails gets the release again after the wait, and counts as failed only when the retries are used up. A maintenance window is written as days, start, length and time zone, such as <code>sat,sun 22:00 6h Europe/Berlin</code> or <code>daily 01:00 4h UTC</code>; outside it devices are not given the release, and a step waits for them, so a time limit for a step should be longer than the time between two windows.</p>
 {{else}}<p>No release yet. <a href="/ui/t/{{$t}}/releases">Create one.</a></p>{{end}}
 {{end}}
 {{end}}

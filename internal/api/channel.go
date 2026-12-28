@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -34,7 +35,9 @@ func (s *Server) registerChannels(mux *http.ServeMux) {
 const channelSelect = `SELECT c.name, c.kind, c.published_at, c.published_by, c.created_at, r.id, r.name, r.version,
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id),
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND d.installed_release_id = c.release_id),
-	c.retries, c.retry_wait_seconds
+	c.retries, c.retry_wait_seconds, c.window_mode,
+	CASE c.window_mode WHEN 'own' THEN c.maintenance_window
+		WHEN 'tenant' THEN (SELECT t.maintenance_window FROM tenants t WHERE t.id = c.tenant_id) END
 	FROM channels c LEFT JOIN releases r ON r.id = c.release_id`
 
 func scanChannel(row pgx.Row) (map[string]any, error) {
@@ -44,8 +47,10 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	var relID *int64
 	var relName, relVersion *string
 	var devices, upToDate, retries, retryWait int
+	var windowMode string
+	var rawWindow []byte
 	if err := row.Scan(&name, &kind, &publishedAt, &publishedBy, &created, &relID, &relName, &relVersion,
-		&devices, &upToDate, &retries, &retryWait); err != nil {
+		&devices, &upToDate, &retries, &retryWait, &windowMode, &rawWindow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -53,7 +58,10 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	}
 	out := map[string]any{"name": name, "type": kind, "published_at": publishedAt, "published_by": publishedBy,
 		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate,
-		"retries": retries, "retry_wait_seconds": retryWait}
+		"retries": retries, "retry_wait_seconds": retryWait,
+		// window_from: tenant, none or own; maintenance_window is the
+		// window that holds now.
+		"window_from": windowMode, "maintenance_window": windowJSON(storedWindow(rawWindow))}
 	if relID != nil {
 		out["release"] = map[string]any{"id": *relID, "name": *relName, "version": *relVersion}
 	}
@@ -136,6 +144,10 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 		// the channel keeps what it has.
 		Retries          *int `json:"retries"`
 		RetryWaitSeconds *int `json:"retry_wait_seconds"`
+		// MaintenanceWindow: a window, "tenant" for the tenant's one
+		// (so it is at first), or null for none. Left out, the channel
+		// keeps what it has.
+		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -148,6 +160,10 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 	}
 	if _, err := newRetryRule(in.Retries, in.RetryWaitSeconds); err != nil {
 		return 0, nil, err
+	}
+	mode, own, werr := windowChoice(in.MaintenanceWindow)
+	if werr != nil {
+		return 0, nil, werr
 	}
 	name := m.r.PathValue("channel")
 	var id int64
@@ -183,8 +199,11 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 		if _, err := m.tx.Exec(m.ctx(), `UPDATE channels SET kind = $3, published_by = $4,
 			published_at = CASE WHEN release_id IS DISTINCT FROM $2 THEN now() ELSE published_at END,
 			release_id = $2, retries = coalesce($5, retries),
-			retry_wait_seconds = coalesce($6, retry_wait_seconds) WHERE id = $1`,
-			id, *in.ReleaseID, in.Type, m.caller.actor(), in.Retries, in.RetryWaitSeconds); err != nil {
+			retry_wait_seconds = coalesce($6, retry_wait_seconds),
+			window_mode = CASE WHEN $7 = '' THEN window_mode ELSE $7 END,
+			maintenance_window = CASE WHEN $7 = '' THEN maintenance_window ELSE $8::jsonb END WHERE id = $1`,
+			id, *in.ReleaseID, in.Type, m.caller.actor(), in.Retries, in.RetryWaitSeconds,
+			mode, windowParam(own)); err != nil {
 			return 0, nil, err
 		}
 		if deployed, err = channelSync(m.ctx(), m.tx, m.tenant.ID, &id, nil, true); err != nil {
@@ -211,7 +230,9 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 // back. With channelID or deviceID it looks only at that channel or
 // device. It returns the number of deployments made.
 func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, deviceID *int64, retry bool) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT d.id, c.release_id, c.kind, c.name, c.retries, c.retry_wait_seconds
+	rows, err := tx.Query(ctx, `SELECT d.id, c.release_id, c.kind, c.name, c.retries, c.retry_wait_seconds,
+		CASE c.window_mode WHEN 'own' THEN c.maintenance_window
+			WHEN 'tenant' THEN (SELECT t.maintenance_window FROM tenants t WHERE t.id = c.tenant_id) END
 		FROM devices d JOIN channels c ON c.id = d.channel_id
 		WHERE c.release_id IS NOT NULL AND NOT d.disabled
 		AND d.installed_release_id IS DISTINCT FROM c.release_id
@@ -226,6 +247,7 @@ func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, devi
 		Device, Release    int64
 		Kind, Channel      string
 		Retries, RetryWait int
+		Window             []byte
 	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[due])
 	if err != nil {
@@ -233,7 +255,7 @@ func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, devi
 	}
 	for _, d := range list {
 		if _, err := assign(ctx, tx, tenantID, d.Device, d.Release, d.Kind, "channel:"+d.Channel, nil,
-			retryRule{d.Retries, d.RetryWait}); err != nil {
+			retryRule{d.Retries, d.RetryWait}, storedWindow(d.Window)); err != nil {
 			return 0, err
 		}
 	}

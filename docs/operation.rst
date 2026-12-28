@@ -455,6 +455,56 @@ text of the messages. An image that can never be installed is therefore
 downloaded once more for each retry. This is why the number is small
 and bounded, and why it is off unless asked for.
 
+Maintenance windows
+===================
+
+A maintenance window says when devices are given updates: on some days
+of the week, from a time of day, for a length of time, in a time zone.
+It is written as ``DAYS START LENGTH [TIMEZONE]``::
+
+    sat,sun 22:00 6h Europe/Berlin
+    mon-fri 01:00 90m
+    daily 02:00 4h UTC
+
+The days are ``daily``, a list or a range; the length is 15 minutes to
+24 hours; without a time zone it is UTC. A window that opens in the
+evening goes on into the next day. Summer time is followed: the window
+opens at its time of day and stays open for its length. The API takes
+the same text, or an object with ``days``, ``start``,
+``duration_minutes`` and ``timezone``. ::
+
+    bitstort settings maintenance_window="sat,sun 22:00 6h Europe/Berlin"
+    bitstort settings maintenance_window=null
+    bitstort rollout create -window "daily 01:00 4h UTC" NAME 7
+    bitstort rollout create -window none NAME 7
+    bitstort channel publish -window tenant stable 7
+    bitstort deploy -window tenant dev1 7
+
+- The tenant has at most one window. A rollout takes it, as it is when
+  the rollout is made, unless the rollout names its own or ``none``. A
+  channel takes it as it is each time the channel deploys, unless the
+  channel has its own or ``none``; a channel keeps its choice from one
+  publish to the next.
+- A deployment made by hand, and a roll back, wait for no window: they
+  are somebody's decision at that moment. ``-window`` says otherwise.
+- While the window is closed, a device is not offered the deployment,
+  over either protocol. The deployment stays ``pending``; the API shows
+  ``waits_for_window`` and when the window opens next. A device that
+  polls gets it with its first poll in the window, so a device whose
+  polling interval is longer than the window can miss it; a device on
+  the native protocol is sent it when the window opens.
+- The window says when an update may begin. An update the device has
+  fetched is not stopped when the window closes, and its result is
+  taken at any time.
+- A retry waits for the window of the deployment it repeats.
+- A step of a rollout waits for its devices also while the window is
+  closed, and the time limit of a step runs on. Choose a limit longer
+  than the time from one window to the next.
+
+The server does not use the download-only state that DDI has for the
+time before a window. SWUpdate installs while it downloads, and it
+reports a deployment that it is told to skip as finished.
+
 Device keys
 ===========
 

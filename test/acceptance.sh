@@ -414,6 +414,27 @@ wait_for 30 "the retry to finish" deployment_is "$RETRY" finished
 [ "$("$WORK/bitstort" deployment list dev1 | jq -r '.[0].id')" = "$RETRY" ] || fail "a retry that succeeded was retried"
 stop_swupdate
 
+step "a deployment waits for its maintenance window"
+make_swu 4.4.0
+RELEASE="$("$WORK/bitstort" release create image 4.4.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.4.0.swu" >/dev/null
+# A window that opens in two hours, and one that opened an hour ago.
+CLOSED="daily $(date -u -d '+2 hours' +%H:%M) 15m UTC"
+OPEN="daily $(date -u -d '-1 hour' +%H:%M) 3h UTC"
+ACTION="$("$WORK/bitstort" deploy -window "$CLOSED" dev1 "$RELEASE" | jq -r .id)"
+[ "$("$WORK/bitstort" deployment show "$ACTION" | jq -r .waits_for_window)" = true ] ||
+	fail "a deployment whose window is closed does not wait"
+start_swupdate
+sleep 8
+deployment_is "$ACTION" pending || fail "SWUpdate got a deployment whose maintenance window is closed"
+grep -q "release 4.4.0" "$WORK/target/hello.txt" && fail "SWUpdate installed outside the maintenance window"
+ACTION="$("$WORK/bitstort" deploy -window "$OPEN" dev1 "$RELEASE" | jq -r .id)"
+wait_for 60 "the installation inside the window" grep -q "release 4.4.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the deployment to finish" deployment_is "$ACTION" finished
+stop_swupdate
+
 if [ -n "${SWUPDATE_DELTA:-}" ]; then
 	step "delta update: a download of chunks that is cut off"
 	# The device has delta 1.0 from before; its source is still the old image.

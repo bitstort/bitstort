@@ -82,6 +82,7 @@ paths:
               properties:
                 display_name: {type: string}
                 polling_seconds: {type: integer}
+                maintenance_window: {nullable: true, description: "The tenant's maintenance window, as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin; null takes it away. Rollouts and channels use it unless they say otherwise"}
                 auth_target_token: {type: boolean}
                 auth_gateway_token: {type: boolean}
                 auth_certificate: {type: boolean}
@@ -387,6 +388,7 @@ paths:
                 type: {type: string}
                 retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. The device is not offered the deployment while the window is closed. The text tenant takes the tenant's window. Left out: no window"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -446,6 +448,7 @@ paths:
                 step_timeout_seconds: {type: integer, description: "60 to 31536000. After this time a step is judged by the devices that have answered; the others are left behind with their deployment open. Without it a step waits for all its devices"}
                 retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. Left out or the text tenant: the tenant's window as it is now; null: none"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -673,6 +676,7 @@ paths:
                 type: {type: string}
                 retries: {type: integer, description: "0 to 10, left out: as the channel has it, 0 at first. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, left out: as the channel has it, 300 at first. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. The text tenant: the tenant's window as it is when the channel deploys, so it is at first; null: none. Left out: as the channel has it"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

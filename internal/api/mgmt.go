@@ -21,6 +21,7 @@ import (
 
 	"bitstort/internal/artifact"
 	"bitstort/internal/store"
+	"bitstort/internal/window"
 )
 
 // The management API, under /api/v1. A provider token may do everything in
@@ -267,6 +268,7 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"display_name":       t.DisplayName,
 		"status":             t.Status,
 		"polling_seconds":    t.PollingSeconds,
+		"maintenance_window": windowJSON(storedWindow(t.MaintenanceWindow)),
 		"auth_target_token":  t.AuthTargetToken,
 		"auth_gateway_token": t.AuthGatewayToken,
 		"auth_certificate":   t.AuthCertificate,
@@ -364,6 +366,8 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		Status           *string          `json:"status"`
 		MaxDevices       *json.RawMessage `json:"max_devices"`
 		MaxStorageBytes  *json.RawMessage `json:"max_storage_bytes"`
+		// MaintenanceWindow is the tenant's window; null takes it away.
+		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -452,12 +456,26 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		text := string(raw)
 		login = &text
 	}
+	win := storedWindow(t.MaintenanceWindow)
+	switch mode, own, err := windowChoice(in.MaintenanceWindow); {
+	case err != nil:
+		return 0, nil, err
+	case mode == windowTenant:
+		return 0, nil, errf(http.StatusBadRequest, "maintenance_window: this is the tenant's window; give a window or null")
+	case mode != "":
+		win = own
+	}
+	t.MaintenanceWindow = nil
+	if p := windowParam(win); p != nil {
+		t.MaintenanceWindow = []byte(*p)
+	}
 	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
-		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb
+		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb,
+		maintenance_window = $12::jsonb
 		WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
-		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login)
+		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login, windowParam(win))
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")
@@ -1143,7 +1161,8 @@ func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, 
 // Deployments
 
 const deploymentSelect = `SELECT a.id, a.kind, a.status, a.created_at, a.updated_at,
-	d.controller_id, r.id, r.name, r.version, a.attempt, a.retries_left, a.retry_of, a.not_before
+	d.controller_id, r.id, r.name, r.version, a.attempt, a.retries_left, a.retry_of, a.not_before,
+	a.maintenance_window
 	FROM actions a JOIN devices d ON d.id = a.device_id JOIN releases r ON r.id = a.release_id`
 
 func scanDeployment(row pgx.Row) (map[string]any, error) {
@@ -1153,8 +1172,9 @@ func scanDeployment(row pgx.Row) (map[string]any, error) {
 	var attempt, retriesLeft int
 	var retryOf *int64
 	var notBefore *time.Time
+	var rawWindow []byte
 	if err := row.Scan(&id, &kind, &status, &created, &updated, &cid, &relID, &relName, &relVersion,
-		&attempt, &retriesLeft, &retryOf, &notBefore); err != nil {
+		&attempt, &retriesLeft, &retryOf, &notBefore, &rawWindow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -1162,8 +1182,20 @@ func scanDeployment(row pgx.Row) (map[string]any, error) {
 	}
 	// attempt is 1 for a first deployment; retry_of names the failed
 	// deployment this one repeats; not_before is set while a retry waits.
+	// waits_for_window: the device is not offered the deployment now,
+	// because its maintenance window is closed; it opens at
+	// window_opens_at.
+	win := storedWindow(rawWindow)
+	now := time.Now()
+	waits := held(status, win, now)
+	var opens *time.Time
+	if waits {
+		next := win.Next(now)
+		opens = &next
+	}
 	return map[string]any{"id": id, "type": kind, "status": status, "created_at": created,
 		"updated_at": updated, "controller_id": cid,
+		"maintenance_window": windowJSON(win), "waits_for_window": waits, "window_opens_at": opens,
 		"attempt": attempt, "retries_left": retriesLeft, "retry_of": retryOf, "not_before": notBefore,
 		"release": map[string]any{"id": relID, "name": relName, "version": relVersion}}, nil
 }
@@ -1253,9 +1285,17 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 		// before the first retry, doubled for each one after.
 		Retries          *int `json:"retries"`
 		RetryWaitSeconds *int `json:"retry_wait_seconds"`
+		// MaintenanceWindow holds the deployment back until a window
+		// is open: a window, or "tenant" for the tenant's one. Left
+		// out, a deployment made by hand waits for no window.
+		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
+	}
+	mode, own, werr := windowChoice(in.MaintenanceWindow)
+	if werr != nil {
+		return 0, nil, werr
 	}
 	if in.Type == "" {
 		in.Type = "forced"
@@ -1285,7 +1325,11 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 		return 0, nil, errf(http.StatusBadRequest, "no such release, or it has no .swu yet")
 	}
 
-	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, in.ReleaseID, in.Type, m.caller.actor(), nil, retry)
+	win, err := resolveWindow(m.ctx(), m.tx, m.tenant.ID, mode, own)
+	if err != nil {
+		return 0, nil, err
+	}
+	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, in.ReleaseID, in.Type, m.caller.actor(), nil, retry, win)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1301,7 +1345,7 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 // the device still has open is cancelled first. rolloutID is nil for a
 // deployment made by hand.
 func assign(ctx context.Context, tx pgx.Tx, tenantID, deviceID, releaseID int64, kind, actor string,
-	rolloutID *int64, retry retryRule) (int64, error) {
+	rolloutID *int64, retry retryRule, win *window.Window) (int64, error) {
 	rows, err := tx.Query(ctx, `SELECT id, status FROM actions WHERE device_id = $1
 		AND status IN ('pending', 'retrieved', 'running') ORDER BY id`, deviceID)
 	if err != nil {
@@ -1322,9 +1366,11 @@ func assign(ctx context.Context, tx pgx.Tx, tenantID, deviceID, releaseID int64,
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO actions
-		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id, retries_left, retry_wait_seconds)
-		SELECT $1, d.id, $3, $4, $5, d.installed_release_id, $6, $7 FROM devices d WHERE d.id = $2
-		RETURNING id`, tenantID, deviceID, releaseID, kind, rolloutID, retry.Retries, retry.WaitSeconds).Scan(&id); err != nil {
+		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id, retries_left, retry_wait_seconds,
+		 maintenance_window)
+		SELECT $1, d.id, $3, $4, $5, d.installed_release_id, $6, $7, $8::jsonb FROM devices d WHERE d.id = $2
+		RETURNING id`, tenantID, deviceID, releaseID, kind, rolloutID, retry.Retries, retry.WaitSeconds,
+		windowParam(win)).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, store.AddActionStatus(ctx, tx, tenantID, id, "server", "", "", nil, nil,

@@ -18,6 +18,7 @@
     <input type="hidden" name="channel" value="{{.name}}">
     <select name="release_id" aria-label="Release for channel {{.name}}"><option value="">no release</option>{{range $releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select>
     <label>Retries <input name="retries" type="number" min="0" max="10" value="{{n .retries}}" required></label>
+    <label>Window <input name="maintenance_window" value="{{if eq .window_from "own"}}{{.maintenance_window.text}}{{else}}{{.window_from}}{{end}}" title="tenant: the tenant's maintenance window; none: at any time; or a window such as sat,sun 22:00 6h Europe/Berlin"></label>
     <button class="secondary">Publish</button>
   </form></td>
   <td><form method="post" action="/ui/t/{{$t}}/do/channel-delete">

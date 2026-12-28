@@ -214,17 +214,23 @@ type ddiAction struct {
 	Status    string
 	Kind      string
 	ReleaseID int64
+	// Window is the maintenance window of the action as JSON, if any.
+	Window []byte
 }
 
 // currentAction is the action the device has to deal with next: the oldest
-// one that is not closed. A retry that still waits is not offered.
+// one that is not closed. A retry that still waits is not offered, and
+// neither is a deployment whose maintenance window is closed.
 func currentAction(ctx context.Context, tx pgx.Tx, deviceID int64) (ddiAction, bool, error) {
 	var a ddiAction
-	err := tx.QueryRow(ctx, `SELECT id, status, kind, release_id FROM actions
+	err := tx.QueryRow(ctx, `SELECT id, status, kind, release_id, maintenance_window FROM actions
 		WHERE device_id = $1 AND status IN `+store.ActiveStatuses+`
 		AND (not_before IS NULL OR not_before <= now()) ORDER BY id LIMIT 1`,
-		deviceID).Scan(&a.ID, &a.Status, &a.Kind, &a.ReleaseID)
+		deviceID).Scan(&a.ID, &a.Status, &a.Kind, &a.ReleaseID, &a.Window)
 	if errors.Is(err, pgx.ErrNoRows) {
+		return a, false, nil
+	}
+	if err == nil && held(a.Status, storedWindow(a.Window), time.Now()) {
 		return a, false, nil
 	}
 	return a, err == nil, err
@@ -238,9 +244,9 @@ func deviceAction(c *ddiCtx) (ddiAction, error) {
 	if err != nil {
 		return a, errf(http.StatusNotFound, "no such action")
 	}
-	err = c.tx.QueryRow(c.ctx(), `SELECT id, status, kind, release_id FROM actions
+	err = c.tx.QueryRow(c.ctx(), `SELECT id, status, kind, release_id, maintenance_window FROM actions
 		WHERE id = $1 AND device_id = $2 FOR UPDATE`, id, c.dev.ID).
-		Scan(&a.ID, &a.Status, &a.Kind, &a.ReleaseID)
+		Scan(&a.ID, &a.Status, &a.Kind, &a.ReleaseID, &a.Window)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, errf(http.StatusNotFound, "no such action")
 	}
@@ -296,6 +302,9 @@ func (s *Server) ddiDeployment(c *ddiCtx) (int, any, error) {
 	act, err := deviceAction(c)
 	if err != nil {
 		return 0, nil, err
+	}
+	if held(act.Status, storedWindow(act.Window), time.Now()) {
+		return 0, nil, errf(http.StatusNotFound, "no such action")
 	}
 	if !isActive(act.Status) {
 		return 0, nil, errf(http.StatusNotFound, "no such action")

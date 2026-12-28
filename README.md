@@ -37,6 +37,8 @@ fleet with it.
   that devices that stay away do not hold a rollout
 - automatic retry, if asked for: a deployment that fails is made again
   a number of times, after a wait that grows
+- maintenance windows: a tenant, a rollout or a channel says on which
+  days and at what time devices are given updates
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key
@@ -60,7 +62,7 @@ the patched SWUpdate, including enrolment with a device key and a change
 of the key. In the delta test the device rebuilt a 4 MiB image
 from its old one and downloaded less than half of the `.zck` file.
 
-Not there yet: certificate revocation lists, maintenance windows.
+Not there yet: certificate revocation lists.
 
 ## Build and run
 

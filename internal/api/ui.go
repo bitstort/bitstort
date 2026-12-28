@@ -557,6 +557,10 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		if f("retries") != "" {
 			body["retries"] = num("retries")
 		}
+		// tenant, none or a window; empty keeps what the channel has.
+		if w := strings.TrimSpace(f("maintenance_window")); w != "" {
+			body["maintenance_window"] = w
+		}
 		out, err = s.call(r, "", s.publishChannel, body, "channel", f("channel"))
 		msg = "Published: " + field(out, "deployed_devices") + " devices get the release."
 		if f("release_id") == "" {
@@ -577,7 +581,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		msg = "The previous release is deployed again."
 	case "deploy":
 		_, err = s.call(r, "", s.createDeployment, map[string]any{"controller_id": f("controller_id"),
-			"release_id": num("release_id"), "type": f("type"), "retries": num("retries")})
+			"release_id": num("release_id"), "type": f("type"), "retries": num("retries"),
+			// Empty: a deployment by hand waits for no window.
+			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		msg = "Deployment created."
 	case "deployment-cancel":
 		_, err = s.call(r, "", s.cancelDeployment, nil, "action", f("action"))
@@ -612,6 +618,10 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 				"success_percent": success, "error_percent": errorPct, "retries": num("retries")}
 			if f("retry_wait_minutes") != "" {
 				body["retry_wait_seconds"] = num("retry_wait_minutes") * 60
+			}
+			// Empty: the tenant's window.
+			if w := strings.TrimSpace(f("maintenance_window")); w != "" {
+				body["maintenance_window"] = w
 			}
 			// The form has the limit in hours; empty for none.
 			if hours := strings.TrimSpace(f("step_timeout_hours")); hours != "" {
@@ -666,7 +676,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_target_token":  f("auth_target_token") != "",
 			"auth_gateway_token": f("auth_gateway_token") != "",
 			"auth_certificate":   f("auth_certificate") != "",
-			"auth_device_key":    f("auth_device_key") != ""})
+			"auth_device_key":    f("auth_device_key") != "",
+			// An empty field takes the window away.
+			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 	case "tenant-login":
 		body := map[string]any{"oidc_issuer": f("oidc_issuer"), "oidc_client_id": f("oidc_client_id")}
 		if f("oidc_issuer") != "" {

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"bitstort/internal/store"
+	"bitstort/internal/window"
 )
 
 // Rollouts: one release for the devices matching a filter, step by step.
@@ -109,6 +110,9 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 		// whose deployment is being retried counts as open, not failed.
 		Retries          *int `json:"retries"`
 		RetryWaitSeconds *int `json:"retry_wait_seconds"`
+		// MaintenanceWindow: a window, or null for none. Left out, or
+		// "tenant", the rollout takes the tenant's window as it is now.
+		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
 	}{}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -150,6 +154,17 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	mode, own, err := windowChoice(in.MaintenanceWindow)
+	if err != nil {
+		return 0, nil, err
+	}
+	if mode == "" {
+		mode = windowTenant
+	}
+	win, err := resolveWindow(m.ctx(), m.tx, m.tenant.ID, mode, own)
+	if err != nil {
+		return 0, nil, err
+	}
 	var hasSWU bool
 	if err := m.tx.QueryRow(m.ctx(), `SELECT EXISTS (SELECT 1 FROM artifacts
 		WHERE release_id = $1 AND kind = 'swu')`, in.ReleaseID).Scan(&hasSWU); err != nil {
@@ -168,10 +183,10 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	var id int64
 	if err := m.tx.QueryRow(m.ctx(), `INSERT INTO rollouts
 		(tenant_id, name, release_id, kind, filter, success_percent, error_percent, created_by, step_timeout_seconds,
-		 retries, retry_wait_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+		 retries, retry_wait_seconds, maintenance_window)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING id`,
 		m.tenant.ID, in.Name, in.ReleaseID, in.Type, filter, success, errorPct, m.caller.actor(),
-		in.StepTimeoutSeconds, retry.Retries, retry.WaitSeconds).Scan(&id); err != nil {
+		in.StepTimeoutSeconds, retry.Retries, retry.WaitSeconds, windowParam(win)).Scan(&id); err != nil {
 		return 0, nil, err
 	}
 
@@ -264,13 +279,15 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var success, errorPct int
 	var stepTimeout *int
 	var retry retryRule
+	var rawWindow []byte
 	var relID int64
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
 		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
-		o.step_timeout_seconds, o.retries, o.retry_wait_seconds
+		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
-			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds)
+			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
+			&rawWindow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -282,7 +299,8 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"created_at": created, "updated_at": updated, "success_percent": success, "error_percent": errorPct,
 		"step_timeout_seconds": stepTimeout,
 		"retries":              retry.Retries, "retry_wait_seconds": retry.WaitSeconds,
-		"release": map[string]any{"id": relID, "name": relName, "version": relVersion}}
+		"maintenance_window": windowJSON(storedWindow(rawWindow)),
+		"release":            map[string]any{"id": relID, "name": relName, "version": relVersion}}
 	groups, err := rolloutGroups(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -499,7 +517,7 @@ func (s *Server) rollbackRollout(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	for _, b := range backs {
-		if _, err := assign(m.ctx(), m.tx, m.tenant.ID, b.DeviceID, b.ReleaseID, b.Kind, m.caller.actor(), nil, retryRule{}); err != nil {
+		if _, err := assign(m.ctx(), m.tx, m.tenant.ID, b.DeviceID, b.ReleaseID, b.Kind, m.caller.actor(), nil, retryRule{}, nil); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -544,7 +562,7 @@ func (s *Server) rollbackDevice(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, previous, kind, m.caller.actor(), nil, retryRule{})
+	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, previous, kind, m.caller.actor(), nil, retryRule{}, nil)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -577,6 +595,9 @@ func (s *Server) RunRolloutEngine(ctx context.Context, every time.Duration) {
 // RolloutTick advances every active rollout as far as it can go now.
 func (s *Server) RolloutTick(ctx context.Context) error {
 	if err := s.releaseRetries(ctx); err != nil {
+		return err
+	}
+	if err := s.releaseWindows(ctx); err != nil {
 		return err
 	}
 	type active struct{ ID, TenantID int64 }
@@ -612,10 +633,12 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 	var success, errorPct int
 	var stepTimeout *int
 	var retry retryRule
+	var rawWindow []byte
 	err := tx.QueryRow(ctx, `SELECT status, kind, release_id, success_percent, error_percent, step_timeout_seconds,
-		retries, retry_wait_seconds
+		retries, retry_wait_seconds, maintenance_window
 		FROM rollouts WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).
-		Scan(&status, &kind, &releaseID, &success, &errorPct, &stepTimeout, &retry.Retries, &retry.WaitSeconds)
+		Scan(&status, &kind, &releaseID, &success, &errorPct, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
+			&rawWindow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -658,7 +681,7 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 			return finish("finished", "All steps are done.", "rollout.finished")
 		}
 		if g.Status == "scheduled" {
-			if err := startGroup(ctx, tx, tenantID, id, g.ID, releaseID, kind, retry); err != nil {
+			if err := startGroup(ctx, tx, tenantID, id, g.ID, releaseID, kind, retry, storedWindow(rawWindow)); err != nil {
 				return err
 			}
 			continue // look at it again with its deployments
@@ -712,7 +735,7 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 // startGroup creates the deployments of a group. A device that runs the
 // release already is skipped and counts as installed.
 func startGroup(ctx context.Context, tx pgx.Tx, tenantID, rolloutID, groupID, releaseID int64, kind string,
-	retry retryRule) error {
+	retry retryRule, win *window.Window) error {
 	rows, err := tx.Query(ctx, `SELECT d.id, coalesce(d.installed_release_id = $2, false), d.disabled
 		FROM rollout_targets t JOIN devices d ON d.id = t.device_id
 		WHERE t.group_id = $1 ORDER BY d.id FOR UPDATE OF d`, groupID, releaseID)
@@ -738,7 +761,7 @@ func startGroup(ctx context.Context, tx pgx.Tx, tenantID, rolloutID, groupID, re
 			}
 			continue
 		}
-		actionID, err := assign(ctx, tx, tenantID, t.DeviceID, releaseID, kind, "rollout "+strconv.FormatInt(rolloutID, 10), &rolloutID, retry)
+		actionID, err := assign(ctx, tx, tenantID, t.DeviceID, releaseID, kind, "rollout "+strconv.FormatInt(rolloutID, 10), &rolloutID, retry, win)
 		if err != nil {
 			return err
 		}

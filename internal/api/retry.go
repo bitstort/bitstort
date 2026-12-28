@@ -64,13 +64,14 @@ func retryFailed(ctx context.Context, tx pgx.Tx, tenantID, actionID int64) (int6
 	var kind string
 	var rolloutID, previous *int64
 	var left, wait, attempt int
+	var win *string
 	err := tx.QueryRow(ctx, `SELECT a.device_id, a.release_id, a.kind, a.rollout_id, a.previous_release_id,
-		a.retries_left, a.retry_wait_seconds, a.attempt
+		a.retries_left, a.retry_wait_seconds, a.attempt, a.maintenance_window::text
 		FROM actions a JOIN devices d ON d.id = a.device_id
 		WHERE a.id = $1 AND a.retries_left > 0 AND NOT d.disabled
 		AND NOT EXISTS (SELECT 1 FROM actions o WHERE o.device_id = a.device_id AND o.id <> a.id
 			AND o.status IN `+store.ActiveStatuses+`)`, actionID).
-		Scan(&deviceID, &releaseID, &kind, &rolloutID, &previous, &left, &wait, &attempt)
+		Scan(&deviceID, &releaseID, &kind, &rolloutID, &previous, &left, &wait, &attempt, &win)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -92,10 +93,10 @@ func retryFailed(ctx context.Context, tx pgx.Tx, tenantID, actionID int64) (int6
 	var notBefore time.Time
 	if err := tx.QueryRow(ctx, `INSERT INTO actions
 		(tenant_id, device_id, release_id, kind, rollout_id, previous_release_id,
-		 retries_left, retry_wait_seconds, attempt, retry_of, not_before)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(secs => $11))
+		 retries_left, retry_wait_seconds, attempt, retry_of, not_before, maintenance_window)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(secs => $11), $12::jsonb)
 		RETURNING id, not_before`,
-		tenantID, deviceID, releaseID, kind, rolloutID, previous, left-1, next, attempt+1, actionID, wait).
+		tenantID, deviceID, releaseID, kind, rolloutID, previous, left-1, next, attempt+1, actionID, wait, win).
 		Scan(&id, &notBefore); err != nil {
 		return 0, err
 	}
