@@ -167,3 +167,6 @@ agreement.
 ## Licence
 
 AGPL-3.0-only, see [LICENSE](LICENSE).
+
+The logos, in [logos/](logos/) and as the web UI shows them, are under
+CC-BY-SA-4.0 like the logo of SWUpdate, see [logos/LICENSE](logos/LICENSE).

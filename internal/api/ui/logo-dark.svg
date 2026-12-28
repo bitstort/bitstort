@@ -1,4 +1,37 @@
+<!--
+SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="40 25 420 420" width="512" height="512">
+  <title>Bitstort Icon for dark backgrounds</title>
+  <metadata>
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#">
+      <cc:Work rdf:about="">
+        <dc:format>image/svg+xml</dc:format>
+        <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
+        <dc:title>Bitstort Icon for dark backgrounds</dc:title>
+        <dc:rights>
+          <cc:Agent>
+            <dc:title>Copyright (C) 2026 Stefano Babic &lt;stefano.babic@swupdate.org&gt;</dc:title>
+          </cc:Agent>
+        </dc:rights>
+        <cc:license rdf:resource="http://creativecommons.org/licenses/by-sa/4.0/" />
+        <dc:creator>
+          <cc:Agent>
+            <dc:title>Stefano Babic &lt;stefano.babic@swupdate.org&gt;</dc:title>
+          </cc:Agent>
+        </dc:creator>
+      </cc:Work>
+      <cc:License rdf:about="http://creativecommons.org/licenses/by-sa/4.0/">
+        <cc:permits rdf:resource="http://creativecommons.org/ns#Reproduction" />
+        <cc:permits rdf:resource="http://creativecommons.org/ns#Distribution" />
+        <cc:permits rdf:resource="http://creativecommons.org/ns#DerivativeWorks" />
+        <cc:requires rdf:resource="http://creativecommons.org/ns#ShareAlike" />
+        <cc:requires rdf:resource="http://creativecommons.org/ns#Notice" />
+        <cc:requires rdf:resource="http://creativecommons.org/ns#Attribution" />
+      </cc:License>
+    </rdf:RDF>
+  </metadata>
   <defs>
     <linearGradient id="petalLeft" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f43f8e"/>
