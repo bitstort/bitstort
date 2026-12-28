@@ -11,12 +11,19 @@ import (
 
 // closedWindow is closed now and opens in two hours; openWindow is open
 // now and for two hours more.
+// The windows of these tests are worked out once, from the time the tests
+// start: a test that asks twice must get the same text, also when the
+// minute changes in between.
+var testStart = time.Now().UTC()
+
+// closedWindow opens two hours after the tests began, for 15 minutes.
 func closedWindow() string {
-	return fmt.Sprintf("daily %s 15m UTC", time.Now().UTC().Add(2*time.Hour).Format("15:04"))
+	return fmt.Sprintf("daily %s 15m UTC", testStart.Add(2*time.Hour).Format("15:04"))
 }
 
+// openWindow opened an hour before the tests began, for three hours.
 func openWindow() string {
-	return fmt.Sprintf("daily %s 3h UTC", time.Now().UTC().Add(-time.Hour).Format("15:04"))
+	return fmt.Sprintf("daily %s 3h UTC", testStart.Add(-time.Hour).Format("15:04"))
 }
 
 // setWindow gives all deployments that have a window another one, as if
