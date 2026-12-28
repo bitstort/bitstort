@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 #
 # Sends metrics of this device to a Bitstort server, with the login of the
 # device. It is for devices whose SWUpdate does not send them itself, as

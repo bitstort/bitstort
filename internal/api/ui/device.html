@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$t := .Tenant}}{{$d := .Data.device}}{{$tab := .Data.tab}}{{$here := printf "/ui/t/%s/devices/%s" .Tenant $d.controller_id}}{{$back := printf "%s?tab=%s" $here $tab}}
 <p class="crumb"><a href="/ui/t/{{$t}}/devices">Devices</a></p>
-<h1>{{$d.controller_id}}{{if $d.name}} <span class="muted">{{$d.name}}</span>{{end}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}{{if $d.overdue}} <span class="state paused">overdue</span>{{end}}</h1>
+<h1>{{$d.controller_id}}{{if $d.name}} <span class="muted">{{$d.name}}</span>{{end}}{{if $d.disabled}} <span class="state error">disabled</span>{{end}}{{if $d.overdue}} <span class="state paused">overdue</span>{{end}}{{if .Data.alerts}} <a class="state error" href="{{$here}}?tab=metrics">{{len .Data.alerts}} {{if eq (len .Data.alerts) 1}}alert{{else}}alerts{{end}}</a>{{end}}</h1>
 <nav class="tabs" aria-label="Device {{$d.controller_id}}">
   <a href="{{$here}}"{{if eq $tab "overview"}} aria-current="page"{{end}}>Overview</a>
   <a href="{{$here}}?tab=deployments"{{if eq $tab "deployments"}} aria-current="page"{{end}}>Deployments</a>
@@ -18,6 +18,12 @@
   <a href="{{$here}}?tab=metrics&amp;hours=168"{{if eq $hours "168"}} aria-current="true"{{end}}>7 days</a>
   <a href="{{$here}}?tab=metrics&amp;hours=720"{{if eq $hours "720"}} aria-current="true"{{end}}>30 days</a>
 </nav>
+{{if .Data.alerts}}<section class="panel alerts">
+<h2>Open alerts <a href="/ui/t/{{$t}}/alerts">All alerts</a></h2>
+<table><tbody>
+{{range .Data.alerts}}<tr><td>{{.metric}} {{.op}} {{n .threshold}}</td><td class="num bad">{{n .value}}</td><td>since {{ts .raised_at}}</td></tr>{{end}}
+</tbody></table>
+</section>{{end}}
 {{if not .Data.interval}}<p class="hint">Metrics are switched off for this tenant. An administrator switches them on under Settings.</p>{{end}}
 {{if .Data.charts}}
 <p class="hint">{{if $d.metrics_at}}Latest sample {{ts $d.metrics_at}}. {{end}}{{if .Data.by_hour}}Each point is the mean of an hour; the band behind the line goes from the smallest to the largest value of that hour.{{else}}Each point is one sample.{{end}} Times are UTC. A gap in a line is a time without samples.</p>

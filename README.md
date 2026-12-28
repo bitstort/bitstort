@@ -40,7 +40,8 @@ fleet with it.
 - maintenance windows: a tenant, a rollout or a channel says on which
   days and at what time devices are given updates
 - metrics: devices report numbers about themselves, such as load or a
-  temperature; the server keeps them and shows them as charts
+  temperature; the server keeps them and shows them as charts, and
+  raises an alert when a value is beyond a limit
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key
@@ -176,3 +177,6 @@ AGPL-3.0-only, see [LICENSE](LICENSE).
 
 The logos, in [logos/](logos/) and as the web UI shows them, are under
 CC-BY-SA-4.0 like the logo of SWUpdate, see [logos/LICENSE](logos/LICENSE).
+The script in `contrib/metrics`, which is meant to be copied to devices
+and changed there, is under the MIT licence, see
+[contrib/metrics/LICENSE](contrib/metrics/LICENSE).

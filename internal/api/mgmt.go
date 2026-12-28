@@ -66,6 +66,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerEnrolments(mux)
 	s.registerMetrics(mux)
 	s.registerDeviceMetrics(mux)
+	s.registerAlerts(mux)
 }
 
 // caller is who makes a management request: an API token, or a person

@@ -666,8 +666,52 @@ temperature) and posts them at the interval the server names::
 
     BITSTORT_TARGET_TOKEN=... bitstort-metrics.sh https://bitstort.example.com acme dev42
 
-Not there yet: alerts when a value leaves its range, and metrics in the
-Prometheus export.
+Alerts
+------
+
+A rule names a metric and a limit. A device whose sample is beyond the
+limit has an alert, shown on the overview, under Alerts and on the
+device's page. ::
+
+    bitstort alert rule add temp_c above 80
+    bitstort alert rule add -group plant-a-gateways mem_available_mb below 50
+    bitstort alert rules
+    bitstort alert list
+    bitstort alert list all
+    bitstort alert clear 12
+    bitstort alert rule delete 3
+
+- ``above`` and ``below`` are meant strictly: a value at the limit is
+  within it. With ``-group`` the rule is for the devices of that group
+  only.
+- A device has one open alert for a rule, however many samples are
+  beyond the limit; the alert shows the latest of them.
+- The first sample within the limit clears the alert. So does a sample
+  of a device that has left the rule's group. A sample without the
+  metric changes nothing.
+- Rules are looked at when a sample arrives. A device that sends nothing
+  raises nothing and clears nothing: for a device that is gone, or that
+  no longer sends the metric, somebody clears the alert. That a device
+  is silent shows as overdue, not as an alert.
+- Raising and clearing are in the audit log, as ``alert.raised`` and
+  ``alert.cleared``.
+- Deleting a rule removes its alerts; deleting a group removes the
+  rules made for it. A tenant has at most 100 rules.
+
+The server tells nobody about an alert by itself: there is no e-mail and
+no webhook. An outside monitoring system can read the alerts from the
+API, or the figures below.
+
+The export for Prometheus (``/metrics``, with a provider token) has per
+tenant ``bitstort_alerts_open`` and ``bitstort_devices_reporting``, the
+devices that sent a sample within twice the interval. With
+``/metrics?device_metrics=1`` it also has the latest sample of every
+device that still reports, as ``bitstort_device_metric`` with the labels
+``tenant``, ``device`` and ``name``. That is one series per device and
+value, which is a lot with many devices: it has to be asked for.
+
+Not there yet: telling somebody about an alert, and conditions on
+metrics for a rollout.
 
 Groups
 ======

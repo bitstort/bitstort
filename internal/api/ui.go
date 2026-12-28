@@ -51,7 +51,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "group", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "group", "alerts", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -177,6 +177,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		q := l.r.URL.Query()
 		q.Set("limit", "8")
 		l.r.URL.RawQuery = q.Encode()
+		if err := l.get("alerts", s.listAlerts); err != nil {
+			return "", err
+		}
 		return "Overview", l.get("audit", s.listAudit)
 	}))
 	mux.HandleFunc("GET "+t+"/devices", s.uiTenantPage("devices", "devices", func(l *uiLoader) (string, error) {
@@ -237,6 +240,10 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.get("deployments", s.listDeployments); err != nil {
 			return "", err
 		}
+		// The open alerts of this device: ?device= says which.
+		if err := l.get("alerts", s.listAlerts); err != nil {
+			return "", err
+		}
 		if err := l.get("channels", s.listChannels); err != nil {
 			return "", err
 		}
@@ -278,6 +285,33 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.uiTenantPage("rollout", "rollouts", func(l *uiLoader) (string, error) {
 		return "Rollout", l.get("rollout", s.getRollout)
+	}))
+	mux.HandleFunc("GET "+t+"/alerts", s.uiTenantPage("alerts", "alerts", func(l *uiLoader) (string, error) {
+		if err := l.get("rules", s.listAlertRules); err != nil {
+			return "", err
+		}
+		if err := l.get("groups", s.listGroups); err != nil {
+			return "", err
+		}
+		if err := l.get("open", s.listAlerts); err != nil {
+			return "", err
+		}
+		// The alerts that were cleared, the newest 50.
+		q := l.r.URL.Query()
+		q.Set("state", "all")
+		l.r.URL.RawQuery = q.Encode()
+		if err := l.get("all", s.listAlerts); err != nil {
+			return "", err
+		}
+		cleared := []any{}
+		all, _ := l.data["all"].([]any)
+		for _, a := range all {
+			if m, _ := a.(map[string]any); m["cleared_at"] != nil && len(cleared) < 50 {
+				cleared = append(cleared, a)
+			}
+		}
+		l.data["cleared"] = cleared
+		return "Alerts", nil
 	}))
 	mux.HandleFunc("GET "+t+"/enrolments", s.uiTenantPage("enrolments", "enrolments", func(l *uiLoader) (string, error) {
 		return "Device keys", l.get("enrolments", s.listEnrolments)
@@ -622,6 +656,21 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"hardware": strings.TrimSpace(f("hardware")), "location": strings.TrimSpace(f("location")),
 			"tags": splitList(f("tags"))})
 		msg = "Group created."
+	case "alert-rule-create":
+		threshold, perr := strconv.ParseFloat(strings.TrimSpace(f("threshold")), 64)
+		if perr != nil {
+			err = errf(http.StatusBadRequest, "the limit must be a number")
+			break
+		}
+		_, err = s.call(r, "", s.createAlertRule, map[string]any{"metric": strings.TrimSpace(f("metric")),
+			"op": f("op"), "threshold": threshold, "group": f("group")})
+		msg = "Rule created."
+	case "alert-rule-delete":
+		_, err = s.call(r, "", s.deleteAlertRule, nil, "rule", f("rule"))
+		msg = "Rule deleted."
+	case "alert-clear":
+		_, err = s.call(r, "", s.clearAlert, nil, "alert", f("alert"))
+		msg = "Alert cleared."
 	case "group-delete":
 		_, err = s.call(r, "", s.deleteGroup, nil, "group", f("group"))
 		msg = "Group deleted."

@@ -7,11 +7,12 @@
   <a class="card{{if $m.devices.overdue}} warn{{end}}" href="/ui/t/{{$t}}/devices?overdue=true"><b>{{n $m.devices.overdue}}</b><span>overdue</span></a>
   <div class="card"><b>{{n $m.devices.never_seen}}</b><span>never seen</span></div>
   <div class="card{{if $m.failed_24h}} bad{{end}}"><b>{{n $m.failed_24h}}</b><span>failed in 24 hours</span></div>
+  <a class="card{{if $m.alerts_open}} bad{{end}}" href="/ui/t/{{$t}}/alerts"><b>{{n $m.alerts_open}}</b><span>open alerts</span></a>
   <a class="card{{if $m.keys_pending}} warn{{end}}" href="/ui/t/{{$t}}/enrolments"><b>{{n $m.keys_pending}}</b><span>keys waiting</span></a>
   <a class="card" href="/ui/t/{{$t}}/rollouts"><b>{{n $m.active_rollouts}}</b><span>active rollouts</span></a>
   <div class="card"><b>{{bytes $m.storage_bytes}}</b><span>stored</span></div>
 </div>
-<p class="hint">Online: polled within twice the polling interval. Overdue: polled before, but not within that time. Failed: deployments that ended as an error in the last 24 hours. Keys waiting: device keys nobody has accepted or rejected yet.</p>
+<p class="hint">Online: polled within twice the polling interval. Overdue: polled before, but not within that time. Failed: deployments that ended as an error in the last 24 hours. Open alerts: devices with a metric beyond its limit. Keys waiting: device keys nobody has accepted or rejected yet.</p>
 
 <div class="panels">
 <div>
@@ -59,6 +60,16 @@
 </tbody></table>
 {{else}}<p class="muted">None.</p>{{end}}
 </section>
+{{if .Data.alerts}}<section class="panel">
+<h2>Open alerts <a href="/ui/t/{{$t}}/alerts">All alerts</a></h2>
+<table><tbody>
+{{range $i, $a := .Data.alerts}}{{if lt $i 8}}<tr>
+  <td><a href="/ui/t/{{$t}}/devices/{{$a.controller_id}}?tab=metrics">{{$a.controller_id}}</a></td>
+  <td>{{$a.metric}} {{$a.op}} {{n $a.threshold}}</td>
+  <td class="num bad">{{n $a.value}}</td>
+</tr>{{end}}{{end}}
+</tbody></table>
+</section>{{end}}
 <section class="panel">
 <h2>Latest events <a href="/ui/t/{{$t}}/audit">Audit log</a></h2>
 {{if .Data.audit}}

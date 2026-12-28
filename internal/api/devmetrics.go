@@ -116,7 +116,10 @@ func (s *Server) storeMetrics(ctx context.Context, tx pgx.Tx, tenant store.Tenan
 			max = greatest(device_metrics_hourly.max, excluded.max),
 			sum = device_metrics_hourly.sum + excluded.sum, n = device_metrics_hourly.n + 1`,
 		tenant.ID, deviceID, names, numbers)
-	return err
+	if err != nil {
+		return err
+	}
+	return checkAlerts(ctx, tx, tenant.ID, deviceID, values, names)
 }
 
 func metricsPartition(day time.Time) string { return "device_metrics_" + day.Format("20060102") }

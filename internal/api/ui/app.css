@@ -91,6 +91,8 @@ dd { margin: 0; }
 .ranges a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1rem; }
 .panel h2 .now { font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel.alerts { margin-bottom: 1rem; border-color: var(--bad); }
+a.state { text-decoration: none; }
 .chart { display: block; width: 100%; height: auto; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }

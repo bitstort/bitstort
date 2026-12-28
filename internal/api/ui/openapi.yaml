@@ -277,6 +277,73 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-rules:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The rules that raise alerts on metrics, each with the number of its open alerts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a rule: a device whose sample of the metric is above or below the threshold gets an alert"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metric, op, threshold]
+              properties:
+                metric: {type: string}
+                op: {type: string, enum: [above, below]}
+                threshold: {type: number}
+                group: {type: string, description: "Only for the devices of this group"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-rules/{rule}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rule, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: "Delete a rule and its alerts"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alerts:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: state, in: query, schema: {type: string, enum: [open, all], default: open}}
+      - {name: device, in: query, description: "Only the alerts of this device", schema: {type: string}}
+    get:
+      summary: "The open alerts, newest first; with state=all also the cleared ones, at most 500"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alerts/{alert}/clear:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: alert, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Clear an open alert by hand"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/devices/{cid}/metrics:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

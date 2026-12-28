@@ -4,8 +4,10 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -108,16 +110,18 @@ func (s *Server) tenantMetrics(m *mgmtCtx) (int, any, error) {
 	}
 	// What wants somebody's attention: deployments that failed in the
 	// last day, and device keys that wait to be accepted.
-	var failedDay, keysPending int
+	var failedDay, keysPending, alertsOpen int
 	if err := m.tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM metric_alerts WHERE cleared_at IS NULL),
 		(SELECT count(*) FROM actions WHERE status = 'error' AND updated_at >= now() - interval '24 hours'),
-		(SELECT count(*) FROM enrolments WHERE status = 'pending')`).Scan(&failedDay, &keysPending); err != nil {
+		(SELECT count(*) FROM enrolments WHERE status = 'pending')`).Scan(&alertsOpen, &failedDay, &keysPending); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusOK, map[string]any{
 		"devices": map[string]int{"total": total, "online": online, "overdue": overdue,
 			"never_seen": never, "disabled": disabled},
 		"failed_24h":      failedDay,
+		"alerts_open":     alertsOpen,
 		"keys_pending":    keysPending,
 		"installed":       installed,
 		"deployments":     deployments,
@@ -174,6 +178,9 @@ func (s *Server) prometheus(w http.ResponseWriter, r *http.Request) {
 		for _, t := range tenants {
 			fmt.Fprintf(&b, "bitstort_storage_bytes{tenant=\"%s\"} %d\n", label(t.Name), t.Storage)
 		}
+		if err := prometheusMetrics(ctx, tx, &b, r.URL.Query().Get("device_metrics") == "1"); err != nil {
+			return err
+		}
 
 		rows, err = tx.Query(ctx, `SELECT t.name, a.status, count(*) FROM actions a
 			JOIN tenants t ON t.id = a.tenant_id GROUP BY t.name, a.status ORDER BY t.name, a.status`)
@@ -198,4 +205,61 @@ func (s *Server) prometheus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Write([]byte(b.String()))
+}
+
+// prometheusMetrics adds what the server knows from the metrics of
+// devices: per tenant the open alerts and the devices that report, and,
+// when asked for with ?device_metrics=1, the latest sample of every
+// device that still reports. That is one series per device and value:
+// with many devices it is a lot, which is why it has to be asked for.
+func prometheusMetrics(ctx context.Context, tx pgx.Tx, b *strings.Builder, devices bool) error {
+	label := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace
+	const fresh = `d.metrics_at >= now() - make_interval(secs => 2 * t.metrics_seconds)`
+	rows, err := tx.Query(ctx, `SELECT t.name,
+		(SELECT count(*) FROM metric_alerts a WHERE a.tenant_id = t.id AND a.cleared_at IS NULL),
+		(SELECT count(*) FROM devices d WHERE d.tenant_id = t.id AND t.metrics_seconds > 0 AND `+fresh+`)
+		FROM tenants t ORDER BY t.name`)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		Name              string
+		Alerts, Reporting int64
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(b, "# HELP bitstort_alerts_open Open alerts on metrics.\n# TYPE bitstort_alerts_open gauge\n")
+	for _, t := range tenants {
+		fmt.Fprintf(b, "bitstort_alerts_open{tenant=\"%s\"} %d\n", label(t.Name), t.Alerts)
+	}
+	fmt.Fprint(b, "# HELP bitstort_devices_reporting Devices that sent metrics within twice the interval.\n"+
+		"# TYPE bitstort_devices_reporting gauge\n")
+	for _, t := range tenants {
+		fmt.Fprintf(b, "bitstort_devices_reporting{tenant=\"%s\"} %d\n", label(t.Name), t.Reporting)
+	}
+	if !devices {
+		return nil
+	}
+	rows, err = tx.Query(ctx, `SELECT t.name, d.controller_id, m.key, (m.value #>> '{}')::float8
+		FROM devices d JOIN tenants t ON t.id = d.tenant_id, jsonb_each(d.metrics) m
+		WHERE t.metrics_seconds > 0 AND `+fresh+` AND jsonb_typeof(m.value) = 'number'
+		ORDER BY t.name, d.controller_id, m.key`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	fmt.Fprint(b, "# HELP bitstort_device_metric Latest value a device reported, by name.\n"+
+		"# TYPE bitstort_device_metric gauge\n")
+	for rows.Next() {
+		var tenant, device, name string
+		var v float64
+		if err := rows.Scan(&tenant, &device, &name, &v); err != nil {
+			return err
+		}
+		fmt.Fprintf(b, "bitstort_device_metric{tenant=\"%s\",device=\"%s\",name=\"%s\"} %s\n",
+			label(tenant), label(device), label(name), strconv.FormatFloat(v, 'g', -1, 64))
+	}
+	return rows.Err()
 }

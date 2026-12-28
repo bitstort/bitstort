@@ -41,6 +41,10 @@ const usage = `usage: bitstort <command>
   device location ID [LOCATION]         set the location (none: no location)
   device metrics ID [HOURS]             the metrics of the last hours (24)
   group list | show NAME | delete NAME
+  alert list [all] | clear ID           alerts on metrics: open, or all
+  alert rules                           the rules that raise alerts
+  alert rule add [-group G] METRIC above|below NUMBER
+  alert rule delete ID                  delete a rule and its alerts
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
@@ -268,6 +272,38 @@ func main() {
 			value = rest[1]
 		}
 		request("PATCH", tenant()+"/devices/"+esc(rest[0]), map[string]any{sub: value})
+	case "alert list":
+		// alert list [all]: the open alerts, or the cleared ones as well
+		path := tenant() + "/alerts"
+		if len(rest) > 0 && rest[0] == "all" {
+			path += "?state=all"
+		}
+		request("GET", path, nil)
+	case "alert clear":
+		need(rest, 1, "alert clear ID")
+		request("POST", tenant()+"/alerts/"+esc(rest[0])+"/clear", nil)
+	case "alert rules":
+		request("GET", tenant()+"/alert-rules", nil)
+	case "alert rule":
+		const usage = "alert rule add [-group G] METRIC above|below NUMBER, or alert rule delete ID"
+		need(rest, 2, usage)
+		if rest[0] == "delete" {
+			request("DELETE", tenant()+"/alert-rules/"+esc(rest[1]), nil)
+			return
+		}
+		if rest[0] != "add" {
+			die("usage: bitstort %s", usage)
+		}
+		fs := flag.NewFlagSet("alert rule add", flag.ExitOnError)
+		group := fs.String("group", "", "only for the devices of this group")
+		fs.Parse(rest[1:])
+		need(fs.Args(), 3, usage)
+		limit, err := strconv.ParseFloat(fs.Arg(2), 64)
+		if err != nil {
+			die("alert rule: %q is not a number", fs.Arg(2))
+		}
+		request("POST", tenant()+"/alert-rules", map[string]any{"metric": fs.Arg(0), "op": fs.Arg(1),
+			"threshold": limit, "group": *group})
 	case "group list":
 		request("GET", tenant()+"/groups", nil)
 	case "group show":
