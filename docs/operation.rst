@@ -403,6 +403,12 @@ connection is cut in the middle of an answer:
   installed stays. Without a retry rule nothing deploys it again by
   itself: deploy again, or publish the release to the channel again.
   With one the server does it, see `Automatic retry`_.
+- Over the native protocol a download that breaks is taken up again in
+  the same way, with a range request.
+- A deployment that is cancelled while SWUpdate downloads it is stopped:
+  SWUpdate asks the server once in a polling interval during a
+  download, ends the download, and acknowledges the cancel. Nothing of
+  the release is installed, and the next deployment goes through.
 - With the native protocol a device whose connection is gone connects
   again, waiting from one second up to five minutes between tries, and
   is then told again what is open for it.

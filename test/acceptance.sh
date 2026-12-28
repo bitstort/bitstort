@@ -31,6 +31,7 @@ PROXY_PID=""
 # Where the device finds the server; the scenarios with a network that
 # fails put a proxy in between.
 DEVICE_URL=""
+NATIVE_URL=""
 
 stop_swupdate() {
 	if [ -n "$SWUPDATE_PID" ]; then
@@ -175,7 +176,7 @@ delta_was_partial() {
 
 start_swupdate() {
 	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
-		"-S hawkbit -t $TENANT -u ${DEVICE_URL:-$URL} -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance $*" \
+		"-S hawkbit -t $TENANT -u ${DEVICE_URL:-$URL} -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance --identify hardware accbox $*" \
 		>>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
 }
@@ -278,6 +279,29 @@ start_swupdate "-c 2"
 wait_for 30 "the rollout to finish" rollout_is finished
 "$WORK/bitstort" metrics | jq -e '.installed[0].release.version == "3.0.0" and .devices.online == 1' >/dev/null ||
 	fail "the figures do not show release 3.0.0 on one online device"
+stop_swupdate
+
+step "a device is in a group by the hardware type it reports, and a rollout for the group reaches it"
+# hardware_set is what an operator set; nobody did.
+"$WORK/bitstort" device show dev1 | jq -e '.hardware == "accbox" and .hardware_set == ""' >/dev/null ||
+	fail "the hardware type SWUpdate reports is not the device's: $("$WORK/bitstort" device show dev1 | jq -c '{hardware, hardware_set}')"
+"$WORK/bitstort" group create -hardware accbox boxes >/dev/null
+"$WORK/bitstort" group create -hardware otherbox others >/dev/null
+[ "$("$WORK/bitstort" device list -group boxes | jq -r '[.[].controller_id] | join(",")')" = dev1 ] ||
+	fail "the device is not in the group of its hardware type"
+[ "$("$WORK/bitstort" device list -group others | jq length)" = 0 ] || fail "the device is in the group of another hardware type"
+make_swu 3.1.0
+RELEASE="$("$WORK/bitstort" release create image 3.1.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-3.1.0.swu" >/dev/null
+"$WORK/bitstort" rollout create -group others -steps 100 "to the others" "$RELEASE" >/dev/null 2>&1 &&
+	fail "a rollout for a group without devices was made"
+ROLLOUT="$("$WORK/bitstort" rollout create -group boxes -steps 100 "to the boxes" "$RELEASE" | jq -r .id)"
+"$WORK/bitstort" rollout start "$ROLLOUT" >/dev/null
+start_swupdate
+wait_for 60 "release 3.1.0 on the device" grep -q "release 3.1.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the rollout for the group to finish" rollout_is finished
 stop_swupdate
 
 step "a release published to a channel reaches the device on it"
@@ -435,6 +459,33 @@ start_swupdate "-c 2"
 wait_for 30 "the deployment to finish" deployment_is "$ACTION" finished
 stop_swupdate
 
+step "a deployment is cancelled while SWUpdate downloads it"
+make_big_swu 4.5.0
+RELEASE="$("$WORK/bitstort" release create image 4.5.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.5.0.swu" >/dev/null
+ACTION="$("$WORK/bitstort" deploy dev1 "$RELEASE" | jq -r .id)"
+# 6 MiB at 100 KiB a second: a minute to cancel in.
+start_swupdate "-n 100k"
+wait_for 30 "the download to begin" deployment_is "$ACTION" running
+sleep 3
+"$WORK/bitstort" deployment cancel "$ACTION" >/dev/null
+deployment_is "$ACTION" canceling || fail "a deployment the device downloads is not waiting for the device to cancel"
+# SWUpdate asks the server while it downloads, once in a polling interval.
+wait_for 45 "SWUpdate to stop the download and acknowledge the cancel" deployment_is "$ACTION" canceled
+grep -q "release 4.5.0" "$WORK/target/hello.txt" && fail "the cancelled release was installed"
+stop_swupdate
+# The device goes on: the next deployment is installed.
+make_swu 4.6.0
+RELEASE="$("$WORK/bitstort" release create image 4.6.0 | jq -r .id)"
+"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-4.6.0.swu" >/dev/null
+ACTION="$("$WORK/bitstort" deploy dev1 "$RELEASE" | jq -r .id)"
+start_swupdate
+wait_for 60 "release 4.6.0 after the cancelled download" grep -q "release 4.6.0" "$WORK/target/hello.txt"
+stop_swupdate
+start_swupdate "-c 2"
+wait_for 30 "the deployment after the cancelled download to finish" deployment_is "$ACTION" finished
+stop_swupdate
+
 if [ -n "${SWUPDATE_DELTA:-}" ]; then
 	step "delta update: a download of chunks that is cut off"
 	# The device has delta 1.0 from before; its source is still the old image.
@@ -532,7 +583,7 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	"$WORK/bitstort" settings polling_seconds=3600 >/dev/null # nothing here relies on polling
 	start_native() {
 		TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG -u \
-			"-S bitstort -t $TENANT -u $URL -i native1 -k $NATIVE_TOKEN --identify board acceptance $*" \
+			"-S bitstort -t $TENANT -u ${NATIVE_URL:-$URL} -i native1 -k $NATIVE_TOKEN --identify board acceptance $*" \
 			>>"$WORK/swupdate.log" 2>&1 &
 		SWUPDATE_PID=$!
 	}
@@ -612,6 +663,40 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	"$WORK/bitstort" deployment cancel "$ACTION" >/dev/null
 	wait_for 10 "the cancel to be rejected" sh -c "'$WORK/bitstort' deployment show $ACTION | jq -e '[.history[].details[]] | index(\"Device rejected the cancel request.\")' >/dev/null"
 	stop_swupdate
+
+	# The proxy reads plain HTTP only.
+	if [ "${URL#http://}" != "$URL" ]; then
+		step "native protocol: a download that is cut off is resumed"
+		start_native "-c 2"
+		wait_for 30 "the deployment before to finish" deployment_now finished
+		stop_swupdate
+		"$WORK/cutproxy" -listen "127.0.0.1:$PROXY_PORT" -to "127.0.0.1:$PORT" -cut "$WORK/cut" >>"$WORK/cutproxy.log" 2>&1 &
+		PROXY_PID=$!
+		wait_for 10 "the proxy" curl -sf "http://127.0.0.1:$PROXY_PORT/healthz"
+		NATIVE_URL="http://127.0.0.1:$PROXY_PORT"
+		make_big_swu 6.5.0
+		RELEASE="$("$WORK/bitstort" release create image 6.5.0 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-6.5.0.swu" >/dev/null
+		CUTS="$(cuts_made)"
+		echo "2097152 1 .swu" >"$WORK/cut"
+		SEEN="$(connections)"
+		start_native "-w 1"
+		wait_for 20 "the device to connect through the proxy" more_connections "$SEEN"
+		ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+		wait_for 90 "release 6.5.0 on the device, after the cut" grep -q "release 6.5.0" "$WORK/target/hello.txt"
+		[ "$(cuts_made)" = $((CUTS + 1)) ] || fail "the proxy did not cut the download of the native device"
+		grep -q "asked with Range bytes=[1-9][0-9]*-: .*image-6\.5\.0\.swu" "$WORK/cutproxy.log" ||
+			fail "the native device did not ask for the rest of the download from where it was cut"
+		cmp -s "$WORK/target/blob.bin" "$WORK/swu-6.5.0/blob.bin" || fail "the file installed from the resumed download differs from the one sent"
+		wait_for 10 "the device to report the install" reported_installed
+		stop_swupdate
+		start_native "-c 2"
+		wait_for 30 "the deployment with the resumed download to finish" deployment_now finished
+		stop_swupdate
+		NATIVE_URL=""
+		kill "$PROXY_PID" && wait "$PROXY_PID" 2>/dev/null || true
+		PROXY_PID=""
+	fi
 
 	if "$SWUPDATE" --help 2>&1 | grep -q -- "--keyfile"; then
 		step "native protocol: a device enrols with a key it created"
