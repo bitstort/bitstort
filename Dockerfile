@@ -5,8 +5,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /out/bitstortd ./cmd/bitstortd && \
-    CGO_ENABLED=0 go build -trimpath -o /out/bitstort ./cmd/bitstort
+# The version of a release: docker build --build-arg VERSION=$(git describe --tags) .
+# Without it the binaries call themselves a development build.
+ARG VERSION=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X bitstort/internal/version.Version=${VERSION}" -o /out/bitstortd ./cmd/bitstortd && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-X bitstort/internal/version.Version=${VERSION}" -o /out/bitstort ./cmd/bitstort
 
 FROM alpine:3.21
 RUN adduser -D -H -u 10001 bitstort && mkdir /data && chown bitstort /data

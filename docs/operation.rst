@@ -85,6 +85,23 @@ containers listen on ``127.0.0.1:8080`` of the host only, unless
 Keep copies of both volumes: ``db`` (a dump with ``pg_dump`` is enough)
 and ``artifacts``. Neither is backed up by this setup.
 
+Versions
+========
+
+Bitstort counts its versions as 0.1.0, 0.2.0 and so on until it is
+published, which will be 1.0.0. A version is a tag in the repository.
+``bitstortd version`` and ``bitstort version`` print it, the server
+logs it when it starts, and the web UI shows it under the menu.
+
+A build is given its version from the tag::
+
+    go build -ldflags "-X bitstort/internal/version.Version=$(git describe --tags --dirty)" ./cmd/bitstortd
+
+and the image with ``--build-arg VERSION=...``, or ``BITSTORT_VERSION``
+in ``deploy/.env``. A build that was given none is a development build
+and says so, with the commit it was made from where that is known:
+``0.1.0-dev+9c7965061852``.
+
 Provider and tenants
 ====================
 

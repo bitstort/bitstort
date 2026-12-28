@@ -22,6 +22,7 @@ import (
 	"bitstort/internal/artifact"
 	"bitstort/internal/config"
 	"bitstort/internal/store"
+	"bitstort/internal/version"
 )
 
 const usage = `usage: bitstortd <command>
@@ -35,6 +36,7 @@ const usage = `usage: bitstortd <command>
                              let the person with this e-mail address log in,
                              with the role admin, operator or viewer (default);
                              without -tenant as a person of the provider
+  version                    print the version and exit
 
 Settings come from the environment:
   BITSTORT_DATABASE_URL        postgres://user:password@host/db  (required)
@@ -66,6 +68,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "version":
+		fmt.Println("bitstortd", version.String())
 	case "serve":
 		err = serve(ctx, log)
 	case "migrate":
@@ -134,7 +138,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		go server.RunDeviceHub(ctx)
 		errc := make(chan error, 1)
 		go func() {
-			log.Info("listening", "address", cfg.Listen, "tls", cfg.TLSCert != "")
+			log.Info("listening", "address", cfg.Listen, "tls", cfg.TLSCert != "", "version", version.String())
 			if cfg.TLSCert != "" {
 				errc <- srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 			} else {

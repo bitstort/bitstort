@@ -19,7 +19,11 @@ services:
       interval: 5s
       retries: 20
   bitstortd:
-    build: ..
+    build:
+      context: ..
+      args:
+        # The version the binaries show; empty for a development build.
+        VERSION: ${BITSTORT_VERSION:-}
     depends_on:
       db:
         condition: service_healthy

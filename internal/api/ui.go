@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bitstort/internal/store"
+	"bitstort/internal/version"
 )
 
 // The web UI. It is rendered on the server and has no script. Every page
@@ -31,7 +32,7 @@ import (
 var uiFS embed.FS
 
 var uiTemplates = func() map[string]*template.Template {
-	funcs := template.FuncMap{"n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
+	funcs := template.FuncMap{"version": version.String, "n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
 		"active":  func(status any) bool { return status == "scheduled" || status == "running" || status == "paused" },
 		"sysinfo": uiSystemInfo,
 		"open":    func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },

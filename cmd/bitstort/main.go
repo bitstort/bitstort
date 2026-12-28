@@ -17,10 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bitstort/internal/version"
 )
 
 const usage = `usage: bitstort <command>
 
+  version                               print the version
   tenant list | create [-admin EMAIL] NAME [DISPLAY NAME]
   settings [KEY=VALUE ...]              show or change the tenant's settings
   metrics | audit
@@ -169,6 +172,10 @@ func main() {
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Print(usage)
+		return
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Println("bitstort", version.String())
 		return
 	}
 	sub := ""

@@ -4,10 +4,14 @@
 package api
 
 import (
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+
+	"bitstort/internal/version"
 )
 
 func TestAlerts(t *testing.T) {
@@ -179,6 +183,19 @@ func TestUIAlerts(t *testing.T) {
 	b := e.browser()
 
 	page := b.mustGet("/ui/t/acme/alerts", "No rule yet.")
+	// Every page says which Bitstort this is; a visitor who is not logged in is not told.
+	if want := `<span class="version">Bitstort ` + version.String() + `</span>`; !strings.Contains(page, want) {
+		t.Fatalf("%q not in the page:\n%s", want, page)
+	}
+	resp, err := http.Get(e.srv.URL + "/ui/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	landing, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(landing), "Bitstort") || strings.Contains(string(landing), version.String()) {
+		t.Fatalf("the landing page tells a visitor the version, or is not the landing page:\n%s", landing)
+	}
 	if !strings.Contains(page, "No open alert.") || !strings.Contains(page, `href="/ui/t/acme/alerts" aria-current="page">Alerts</a>`) {
 		t.Fatalf("alerts page without rules:\n%s", page)
 	}
