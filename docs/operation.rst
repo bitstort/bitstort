@@ -102,6 +102,28 @@ in ``deploy/.env``. A build that was given none is a development build
 and says so, with the commit it was made from where that is known:
 ``0.1.0-dev+9c7965061852``.
 
+Updating
+========
+
+The server brings the database to its own version when it starts:
+stop the old server, start the new one. ``bitstortd migrate`` does only
+that and exits.
+
+- Every change to the tables is a numbered step that the server carries
+  with it; the database remembers which steps it has had, and the server
+  applies those that are missing, in order. Versions can be skipped.
+- A step is done completely or not at all. If one fails the server does
+  not start, and the database is as it was before that step.
+- With several instances of the server, stop all of them before the new
+  version starts: an old one is not made for the tables of a newer one.
+- There is no way back, and that is meant so: a database that a newer
+  version has changed is not for an older one. The server does not
+  check this: that an older version is not started against a newer
+  database is for whoever runs the server to see to. Take a backup of the
+  database before an update; going back is restoring that backup and
+  starting the old version. The files of the releases are not touched by
+  an update and need no restoring.
+
 Provider and tenants
 ====================
 
