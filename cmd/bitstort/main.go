@@ -45,6 +45,7 @@ const usage = `usage: bitstort <command>
   alert rules                           the rules that raise alerts
   alert rule add [-group G] METRIC above|below NUMBER
   alert rule delete ID                  delete a rule and its alerts
+  alert webhook URL [SECRET] | off | test   where alerts are posted to
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
@@ -282,6 +283,19 @@ func main() {
 	case "alert clear":
 		need(rest, 1, "alert clear ID")
 		request("POST", tenant()+"/alerts/"+esc(rest[0])+"/clear", nil)
+	case "alert webhook":
+		const usage = "alert webhook URL [SECRET] | off | test"
+		need(rest, 1, usage)
+		switch {
+		case rest[0] == "test":
+			request("POST", tenant()+"/alert-webhook/test", nil)
+		case rest[0] == "off":
+			request("PUT", tenant()+"/alert-webhook", map[string]any{"url": ""})
+		case len(rest) > 1:
+			request("PUT", tenant()+"/alert-webhook", map[string]any{"url": rest[0], "secret": rest[1]})
+		default:
+			request("PUT", tenant()+"/alert-webhook", map[string]any{"url": rest[0]})
+		}
 	case "alert rules":
 		request("GET", tenant()+"/alert-rules", nil)
 	case "alert rule":

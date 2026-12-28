@@ -319,6 +319,37 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-webhook:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    put:
+      summary: "Set the address alerts are posted to, and the secret that signs the messages. An empty url switches it off; without secret the stored one is kept"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: {type: string}
+                secret: {type: string, description: "16 to 200 characters, or empty for no signature"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-webhook/test:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Send a message of the event test to the webhook"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/alerts:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

@@ -182,6 +182,10 @@ type Tenant struct {
 	// off. MetricsKeepDays is how long the hourly figures are kept.
 	MetricsSeconds  int
 	MetricsKeepDays int
+	// Where the tenant is told of its alerts, and what signs the
+	// messages; empty for none.
+	AlertWebhookURL    string
+	AlertWebhookSecret string
 }
 
 const tenantColumns = `id, name, display_name, status, polling_seconds, auth_target_token,
@@ -189,14 +193,15 @@ const tenantColumns = `id, name, display_name, status, polling_seconds, auth_tar
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
 	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
-	metrics_seconds, metrics_keep_days`
+	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &t.PollingSeconds, &t.AuthTargetToken,
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
-		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays)
+		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays,
+		&t.AlertWebhookURL, &t.AlertWebhookSecret)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}

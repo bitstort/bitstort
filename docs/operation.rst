@@ -698,9 +698,48 @@ device's page. ::
 - Deleting a rule removes its alerts; deleting a group removes the
   rules made for it. A tenant has at most 100 rules.
 
-The server tells nobody about an alert by itself: there is no e-mail and
-no webhook. An outside monitoring system can read the alerts from the
-API, or the figures below.
+Telling somebody about an alert
+-------------------------------
+
+A tenant can name an address, and the server posts every alert that is
+raised or cleared to it. An admin sets it in the settings or with::
+
+    bitstort alert webhook https://hooks.example.com/bitstort "a secret of 16 characters or more"
+    bitstort alert webhook test
+    bitstort alert webhook off
+
+The message is JSON::
+
+    {"event": "alert.raised", "tenant": "acme", "device": "dev42",
+     "metric": "temp_c", "op": "above", "threshold": 80, "value": 91.5,
+     "id": 17, "at": "2026-12-28T14:03:11Z"}
+
+- ``event`` is ``alert.raised``, ``alert.cleared`` (with ``cleared_by``:
+  ``sample``, or who cleared it) or ``test``. It is also in the header
+  ``X-Bitstort-Event``.
+- With a secret the header ``X-Bitstort-Signature`` is ``sha256=``
+  followed by the HMAC-SHA256 of the body with the secret, in hex. The
+  receiver should check it: the address alone does not say who calls.
+  The secret is never shown again; saving the address without a secret
+  keeps the stored one.
+- A message is sent within a few seconds, after the alert is stored: a
+  slow receiver holds up no device. An answer other than 2xx, or none
+  within 10 seconds, is a failure. A message is tried three times, a
+  minute and then four minutes apart; after that it is given up and the
+  audit log has ``alert_webhook.failed`` with the reason.
+- Messages are sent in the order of the alerts, but one that is tried
+  again can arrive after a later one, and in rare cases twice: ``id``
+  and ``at`` tell them apart.
+- The server calls only what a hosted server may call: ``https://``
+  addresses on the public internet. An address in a private, loopback
+  or link-local range is refused, when it is set and again when the
+  name is resolved for the call, and a redirect is not followed. For a
+  server inside one company's network the provider can allow such
+  addresses, and plain ``http://``, with
+  ``BITSTORT_WEBHOOK_ALLOW_PRIVATE=true``.
+
+There is no e-mail: something that turns the message into a mail, a
+chat message or a page is what the address is for.
 
 The export for Prometheus (``/metrics``, with a provider token) has per
 tenant ``bitstort_alerts_open`` and ``bitstort_devices_reporting``, the
@@ -710,8 +749,7 @@ device that still reports, as ``bitstort_device_metric`` with the labels
 ``tenant``, ``device`` and ``name``. That is one series per device and
 value, which is a lot with many devices: it has to be asked for.
 
-Not there yet: telling somebody about an alert, and conditions on
-metrics for a rollout.
+Not there yet: conditions on metrics for a rollout.
 
 Groups
 ======

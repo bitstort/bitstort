@@ -177,14 +177,20 @@ func (s *Server) clearAlert(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, store.ErrNotFound
 	}
-	var cid, metric string
+	var cid, metric, op string
+	var threshold, value float64
 	err = m.tx.QueryRow(m.ctx(), `UPDATE metric_alerts a SET cleared_at = now(), cleared_by = $2
 		FROM devices d, metric_rules r WHERE a.id = $1 AND a.cleared_at IS NULL AND d.id = a.device_id
-		AND r.id = a.rule_id RETURNING d.controller_id, r.metric`, id, m.caller.actor()).Scan(&cid, &metric)
+		AND r.id = a.rule_id RETURNING d.controller_id, r.metric, r.op, r.threshold, a.value`, id, m.caller.actor()).
+		Scan(&cid, &metric, &op, &threshold, &value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, errf(http.StatusNotFound, "no such open alert")
 	}
 	if err != nil {
+		return 0, nil, err
+	}
+	if err := queueWebhook(m.ctx(), m.tx, m.tenant, "alert.cleared", map[string]any{"device": cid, "metric": metric,
+		"op": op, "threshold": threshold, "value": value, "cleared_by": m.caller.actor()}); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusOK, map[string]any{"id": id, "cleared": true},
@@ -192,8 +198,9 @@ func (s *Server) clearAlert(m *mgmtCtx) (int, any, error) {
 }
 
 // checkAlerts holds a sample of a device against the tenant's rules.
-func checkAlerts(ctx context.Context, tx pgx.Tx, tenantID, deviceID int64, values map[string]float64,
+func checkAlerts(ctx context.Context, tx pgx.Tx, tenant store.Tenant, deviceID int64, values map[string]float64,
 	names []string) error {
+	tenantID := tenant.ID
 	rows, err := tx.Query(ctx, `SELECT r.id, r.metric, r.op, r.threshold, g.filter FROM metric_rules r
 		LEFT JOIN device_groups g ON g.id = r.group_id WHERE r.metric = ANY($1) ORDER BY r.id`, names)
 	if err != nil {
@@ -246,6 +253,9 @@ func checkAlerts(ctx context.Context, tx pgx.Tx, tenantID, deviceID int64, value
 				if err := store.Audit(ctx, tx, tenantID, "device:"+cid, "alert.raised", detail); err != nil {
 					return err
 				}
+				if err := queueWebhook(ctx, tx, tenant, "alert.raised", detail); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -256,6 +266,10 @@ func checkAlerts(ctx context.Context, tx pgx.Tx, tenantID, deviceID int64, value
 		}
 		if tag.RowsAffected() > 0 {
 			if err := store.Audit(ctx, tx, tenantID, "device:"+cid, "alert.cleared", detail); err != nil {
+				return err
+			}
+			detail["cleared_by"] = "sample"
+			if err := queueWebhook(ctx, tx, tenant, "alert.cleared", detail); err != nil {
 				return err
 			}
 		}

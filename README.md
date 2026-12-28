@@ -41,7 +41,8 @@ fleet with it.
   days and at what time devices are given updates
 - metrics: devices report numbers about themselves, such as load or a
   temperature; the server keeps them and shows them as charts, and
-  raises an alert when a value is beyond a limit
+  raises an alert when a value is beyond a limit and posts it to an
+  address of the tenant (webhook)
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key

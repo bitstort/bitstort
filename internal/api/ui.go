@@ -817,6 +817,17 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			// An empty field takes the window away.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		_, err = s.call(r, "admin", s.patchTenant, edit)
+	case "webhook-set":
+		body := map[string]any{"url": f("url")}
+		// An empty field keeps the secret that is stored.
+		if f("secret") != "" {
+			body["secret"] = f("secret")
+		}
+		_, err = s.call(r, "admin", s.putAlertWebhook, body)
+		msg = "Saved."
+	case "webhook-test":
+		_, err = s.call(r, "admin", s.testAlertWebhook, nil)
+		msg = "A test message is on its way; if it does not get through, the audit log says so."
 	case "tenant-login":
 		body := map[string]any{"oidc_issuer": f("oidc_issuer"), "oidc_client_id": f("oidc_client_id")}
 		if f("oidc_issuer") != "" {

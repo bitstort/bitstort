@@ -23,8 +23,12 @@ type Config struct {
 	// TrustProxy makes the server believe X-Forwarded-Proto and
 	// X-Forwarded-For. Set it only behind a reverse proxy.
 	TrustProxy bool
-	TLSCert    string
-	TLSKey     string
+	// WebhookAllowPrivate lets the alert webhook of a tenant call
+	// addresses inside the server's own network, and over plain HTTP.
+	// For a server in one company's network; not for a hosted one.
+	WebhookAllowPrivate bool
+	TLSCert             string
+	TLSKey              string
 	// MaxArtifactBytes limits one uploaded file.
 	MaxArtifactBytes int64
 	// DownloadURLTTL is how long a signed download address stays valid.
@@ -79,6 +83,11 @@ func FromEnv() (Config, error) {
 	if v := os.Getenv("BITSTORT_TRUST_PROXY"); v != "" {
 		if c.TrustProxy, err = strconv.ParseBool(v); err != nil {
 			return c, errors.New("BITSTORT_TRUST_PROXY must be true or false")
+		}
+	}
+	if v := os.Getenv("BITSTORT_WEBHOOK_ALLOW_PRIVATE"); v != "" {
+		if c.WebhookAllowPrivate, err = strconv.ParseBool(v); err != nil {
+			return c, errors.New("BITSTORT_WEBHOOK_ALLOW_PRIVATE must be true or false")
 		}
 	}
 	if v := os.Getenv("BITSTORT_MAX_ARTIFACT_BYTES"); v != "" {

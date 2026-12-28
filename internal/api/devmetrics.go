@@ -119,7 +119,7 @@ func (s *Server) storeMetrics(ctx context.Context, tx pgx.Tx, tenant store.Tenan
 	if err != nil {
 		return err
 	}
-	return checkAlerts(ctx, tx, tenant.ID, deviceID, values, names)
+	return checkAlerts(ctx, tx, tenant, deviceID, values, names)
 }
 
 func metricsPartition(day time.Time) string { return "device_metrics_" + day.Format("20060102") }
@@ -175,8 +175,12 @@ func (s *Server) metricsPartitions(ctx context.Context, clean bool) error {
 				}
 			}
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM device_metrics_hourly h USING tenants t
-			WHERE t.id = h.tenant_id AND h.hour < now() - make_interval(days => t.metrics_keep_days)`)
+		if _, err = tx.Exec(ctx, `DELETE FROM device_metrics_hourly h USING tenants t
+			WHERE t.id = h.tenant_id AND h.hour < now() - make_interval(days => t.metrics_keep_days)`); err != nil {
+			return err
+		}
+		// Messages of the alert webhook that were dealt with a week ago.
+		_, err = tx.Exec(ctx, `DELETE FROM webhook_deliveries WHERE done_at < now() - interval '7 days'`)
 		return err
 	})
 	if err == nil {
