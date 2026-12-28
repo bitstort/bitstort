@@ -14,7 +14,7 @@
 <h2>Upload a file</h2>
 <form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>A <code>.swu</code> or <code>.zck</code> file <input type="file" name="file" required accept=".swu,.zck"></label>
+  <label><span>A <code>.swu</code> or <code>.zck</code> file</span> <input type="file" name="file" required accept=".swu,.zck"></label>
   <button>Upload</button>
 </form>
 <p class="hint">Files can be added until the release is first deployed; after that it is frozen.</p>

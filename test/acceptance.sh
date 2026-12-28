@@ -623,6 +623,8 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
 	# Polling is an hour: only a push gets it there in seconds.
 	wait_for 15 "release 5.0.0 on the device" grep -q "release 5.0.0" "$WORK/target/hello.txt"
+	# What the device runs; a later scenario may install another release.
+	NATIVE_INSTALLED=5.0.0
 	reported_installed() {
 		"$WORK/bitstort" deployment show "$ACTION" | jq -e '[.history[].execution] | index("installed")' >/dev/null
 	}
@@ -674,6 +676,31 @@ EOF
 		wait_for 30 "the next sample, with the new value" new_value
 		[ "$("$WORK/bitstort" device metrics native1 1 | jq '.series.load1 | length')" -ge 2 ] ||
 			fail "the samples are not in the metrics of the device"
+
+		step "native protocol: a rollout pauses on a metric the device sends after its update"
+		"$WORK/bitstort" device tag native1 watched >/dev/null
+		make_swu 5.5.0
+		RELEASE="$("$WORK/bitstort" release create image 5.5.0 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-5.5.0.swu" >/dev/null
+		ROLLOUT="$("$WORK/bitstort" rollout create -tags watched -steps 100 -metric "temp_c above 40" \
+			-metric-wait 10s "watched" "$RELEASE" | jq -r .id)"
+		"$WORK/bitstort" rollout start "$ROLLOUT" >/dev/null
+		wait_for 30 "release 5.5.0 on the device" grep -q "release 5.5.0" "$WORK/target/hello.txt"
+		NATIVE_INSTALLED=5.5.0
+		stop_swupdate
+		start_native "-c 2"
+		rollout_watches() { "$WORK/bitstort" rollout show "$ROLLOUT" | jq -e '.watching_step == 1' >/dev/null; }
+		wait_for 30 "the step to be watched" rollout_watches
+		# The device is at 41.5: beyond the limit.
+		wait_for 60 "the rollout to pause" rollout_is paused
+		"$WORK/bitstort" rollout show "$ROLLOUT" | jq -e '.note | contains("temp_c above 40")' >/dev/null ||
+			fail "the rollout does not say why it paused: $("$WORK/bitstort" rollout show "$ROLLOUT" | jq -r .note)"
+		# It cools down; resumed, the step is watched again and found well.
+		set_metric temp_c 30
+		cooled() { "$WORK/bitstort" device show native1 | jq -e '.metrics.temp_c == 30' >/dev/null; }
+		wait_for 30 "the sample with the lower temperature" cooled
+		"$WORK/bitstort" rollout resume "$ROLLOUT" >/dev/null
+		wait_for 60 "the rollout to finish" rollout_is finished
 		stop_swupdate
 		NATIVE_CFG="$KEEP_CFG"
 		start_native "-c 2"
@@ -699,7 +726,7 @@ EOF
 	wait_for 30 "the failure" deployment_now error
 	"$WORK/bitstort" deployment show "$ACTION" | jq -e '.log | length > 0' >/dev/null ||
 		fail "the failed deployment has no log of the device"
-	grep -q "release 5.0.0" "$WORK/target/hello.txt" || fail "the failed update changed the installed file"
+	grep -q "release $NATIVE_INSTALLED" "$WORK/target/hello.txt" || fail "the failed update changed the installed file"
 
 	step "native protocol: cancel, and reconnect after the server was away"
 	make_swu 6.0.0

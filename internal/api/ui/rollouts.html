@@ -35,7 +35,7 @@
   <label>… watching a step for this long after its devices have installed, in minutes (empty: twice the metrics interval) <input name="metric_wait_minutes" type="number" min="1" max="10080" placeholder="10"></label>
   <label>Retries for a device whose update fails (0: none) <input name="retries" type="number" min="0" max="10" value="0" required></label>
   <label>Wait before the first retry, in minutes; doubled for each one after <input name="retry_wait_minutes" type="number" min="1" max="1440" value="5" required></label>
-  <label>Maintenance window (empty: the tenant's; <code>none</code>: at any time) <input name="maintenance_window" placeholder="sat,sun 22:00 6h Europe/Berlin"></label>
+  <label><span>Maintenance window (empty: the tenant's; <code>none</code>: at any time)</span> <input name="maintenance_window" placeholder="sat,sun 22:00 6h Europe/Berlin"></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <button>Create rollout</button>
 </form>

@@ -127,7 +127,7 @@
   <label>Release <select name="release_id">{{range .Data.releases}}{{if .deployable}}<option value="{{n .id}}">{{.name}} {{.version}}</option>{{end}}{{end}}</select></label>
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <label>Retries if it fails <input name="retries" type="number" min="0" max="10" value="0" required></label>
-  <label>Maintenance window (empty: now; <code>tenant</code>: the tenant's) <input name="maintenance_window" placeholder="daily 01:00 4h UTC"></label>
+  <label><span>Maintenance window (empty: now; <code>tenant</code>: the tenant's)</span> <input name="maintenance_window" placeholder="daily 01:00 4h UTC"></label>
   <button>Deploy</button>
 </form>
 <form method="post" action="/ui/t/{{$t}}/do/device-rollback">

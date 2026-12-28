@@ -94,5 +94,14 @@ func TestUIMetrics(t *testing.T) {
 		if err := os.WriteFile(dir+"/metrics.html", []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		for name, path := range map[string]string{"rollouts": "/ui/t/acme/rollouts", "rollout": "/ui/t/acme/rollouts/1",
+			"settings": "/ui/t/acme/settings"} {
+			_, body := b.get(path)
+			body = strings.Replace(body, `<link rel="stylesheet" href="/ui/static/app.css">`, "<style>"+string(css)+"</style>", 1)
+			body = strings.ReplaceAll(body, "/ui/static/logo", dir+"/logo")
+			if err := os.WriteFile(dir+"/"+name+".html", []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
