@@ -61,6 +61,32 @@ func TestUIMetrics(t *testing.T) {
 	b.mustGet("/ui/t/acme/devices/gw1?tab=metrics&hours=720", `Each point is the mean of an hour`)
 	b.mustGet("/ui/t/acme/devices/gw1?tab=metrics&hours=5", `aria-current="true">24 hours</a>`)
 
+	// A rollout with its own conditions on metrics, made with the form.
+	e.release("acme", api, "1.0")
+	csrf = b.csrf("/ui/t/acme/rollouts")
+	rollout := url.Values{"csrf": {csrf}, "name": {"watched"}, "release_id": {"1"}, "steps": {"100"},
+		"success_percent": {"100"}, "error_percent": {"10"}, "retries": {"0"}, "type": {"forced"},
+		"metric_conditions": {"temp_c above 80, mem_mb below 49.5"}, "metric_fail_percent": {"25"}, "metric_wait_minutes": {"30"}}
+	_, body = b.post("/ui/t/acme/do/rollout-create", rollout)
+	for _, want := range []string{"watched for 30 minutes", "more than 25 % of the devices that reported have",
+		"<code>temp_c above 80</code> or <code>mem_mb below 49.5</code>"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("rollout page: %q not in the page:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "is being watched") {
+		t.Fatal("a rollout that has not started says that a step is watched")
+	}
+	rollout.Set("metric_conditions", "temp_c too high")
+	if _, body = b.post("/ui/t/acme/do/rollout-create", rollout); !strings.Contains(body, "Conditions on metrics are written as") {
+		t.Fatalf("a condition that cannot be read:\n%s", body)
+	}
+	// Without conditions the page says so.
+	rollout.Del("metric_conditions")
+	if _, body = b.post("/ui/t/acme/do/rollout-create", rollout); !strings.Contains(body, "<dd>not watched</dd>") {
+		t.Fatalf("a rollout without conditions:\n%s", body)
+	}
+
 	if dir := os.Getenv("SHOT_DIR"); dir != "" {
 		css, _ := uiFS.ReadFile("ui/app.css")
 		body := strings.Replace(page, `<link rel="stylesheet" href="/ui/static/app.css">`, "<style>"+string(css)+"</style>", 1)

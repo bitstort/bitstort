@@ -755,6 +755,18 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			if w := strings.TrimSpace(f("maintenance_window")); w != "" {
 				body["maintenance_window"] = w
 			}
+			// Conditions on metrics; the two numbers only with them.
+			if text := strings.TrimSpace(f("metric_conditions")); text != "" {
+				conditions, convErr := parseMetricConditions(text)
+				if convErr != nil {
+					err = convErr
+				}
+				body["metric_conditions"] = conditions
+				body["metric_fail_percent"] = num("metric_fail_percent")
+				if f("metric_wait_minutes") != "" {
+					body["metric_wait_seconds"] = num("metric_wait_minutes") * 60
+				}
+			}
 			// The form has the limit in hours; empty for none.
 			if hours := strings.TrimSpace(f("step_timeout_hours")); hours != "" {
 				h, convErr := strconv.ParseFloat(hours, 64)

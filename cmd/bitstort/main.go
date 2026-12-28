@@ -63,7 +63,8 @@ const usage = `usage: bitstort <command>
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-window W] [-soft] NAME RELEASE-ID
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-window W]
+                 [-metric "NAME above|below N"]... [-metric-percent 10] [-metric-wait 30m] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
@@ -421,6 +422,21 @@ func main() {
 		errorPct := fs.Int("error", 10, "pause when more than this share of a step's devices fails, in percent")
 		soft := fs.Bool("soft", false, "a soft deployment in place of a forced one")
 		timeout := fs.Duration("timeout", 0, "time limit for a step, such as 72h; after it the devices that have not answered are left behind")
+		var conditions []map[string]any
+		fs.Func("metric", "pause when devices are beyond this after the update, such as \"temp_c above 80\"; can be given several times", func(v string) error {
+			words := strings.Fields(v)
+			if len(words) != 3 {
+				return fmt.Errorf("write it as: METRIC above|below NUMBER")
+			}
+			limit, err := strconv.ParseFloat(words[2], 64)
+			if err != nil {
+				return fmt.Errorf("%q is not a number", words[2])
+			}
+			conditions = append(conditions, map[string]any{"metric": words[0], "op": words[1], "threshold": limit})
+			return nil
+		})
+		metricPct := fs.Int("metric-percent", 10, "with -metric: pause when more than this share of the devices that reported is beyond a limit, in percent")
+		metricWait := fs.Duration("metric-wait", 0, "with -metric: how long a step is watched after its devices have installed, such as 30m; default twice the metrics interval")
 		retry := retryFlags(fs)
 		fs.Parse(rest)
 		need(fs.Args(), 2, "rollout create [options] NAME RELEASE-ID")
@@ -439,6 +455,12 @@ func main() {
 		body["filter"] = filter
 		if *timeout > 0 {
 			body["step_timeout_seconds"] = int(timeout.Seconds())
+		}
+		if conditions != nil {
+			body["metric_conditions"], body["metric_fail_percent"] = conditions, *metricPct
+			if *metricWait > 0 {
+				body["metric_wait_seconds"] = int(metricWait.Seconds())
+			}
 		}
 		retry(fs, body)
 		var list []int64

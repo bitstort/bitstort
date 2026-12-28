@@ -113,8 +113,19 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 		// MaintenanceWindow: a window, or null for none. Left out, or
 		// "tenant", the rollout takes the tenant's window as it is now.
 		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
+		// MetricConditions: after the devices of a step have installed,
+		// the rollout watches their metrics for MetricWaitSeconds and
+		// pauses when more than MetricFailPercent of those that
+		// reported are beyond one of these limits.
+		MetricConditions  []metricCondition `json:"metric_conditions"`
+		MetricFailPercent *int              `json:"metric_fail_percent"`
+		MetricWaitSeconds *int              `json:"metric_wait_seconds"`
 	}{}
 	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	health, err := newRolloutHealth(in.MetricConditions, in.MetricFailPercent, in.MetricWaitSeconds, m.tenant.MetricsSeconds)
+	if err != nil {
 		return 0, nil, err
 	}
 	if in.Name == "" || len(in.Name) > 128 {
@@ -183,10 +194,11 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	var id int64
 	if err := m.tx.QueryRow(m.ctx(), `INSERT INTO rollouts
 		(tenant_id, name, release_id, kind, filter, success_percent, error_percent, created_by, step_timeout_seconds,
-		 retries, retry_wait_seconds, maintenance_window)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING id`,
+		 retries, retry_wait_seconds, maintenance_window, metric_conditions, metric_fail_percent, metric_wait_seconds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15) RETURNING id`,
 		m.tenant.ID, in.Name, in.ReleaseID, in.Type, filter, success, errorPct, m.caller.actor(),
-		in.StepTimeoutSeconds, retry.Retries, retry.WaitSeconds, windowParam(win)).Scan(&id); err != nil {
+		in.StepTimeoutSeconds, retry.Retries, retry.WaitSeconds, windowParam(win),
+		string(health.conditionsJSON()), health.FailPercent, health.WaitSeconds).Scan(&id); err != nil {
 		return 0, nil, err
 	}
 
@@ -281,13 +293,22 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var retry retryRule
 	var rawWindow []byte
 	var relID int64
+	var conditions []byte
+	var failPercent, waitSeconds int
+	var watching *int
+	var watchFrom *time.Time
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
 		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
-		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window
+		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window,
+		o.metric_conditions, o.metric_fail_percent, o.metric_wait_seconds,
+		(SELECT g.position FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
+			AND g.watch_from IS NOT NULL),
+		(SELECT g.watch_from FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
+			AND g.watch_from IS NOT NULL)
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
 			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
-			&rawWindow)
+			&rawWindow, &conditions, &failPercent, &waitSeconds, &watching, &watchFrom)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -300,7 +321,16 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"step_timeout_seconds": stepTimeout,
 		"retries":              retry.Retries, "retry_wait_seconds": retry.WaitSeconds,
 		"maintenance_window": windowJSON(storedWindow(rawWindow)),
-		"release":            map[string]any{"id": relID, "name": relName, "version": relVersion}}
+		// The rollout's conditions on metrics; the two numbers mean
+		// something only when there are conditions.
+		"metric_conditions":   json.RawMessage(conditions),
+		"metric_fail_percent": failPercent,
+		"metric_wait_seconds": waitSeconds,
+		// The step whose devices have installed and are being watched,
+		// and since when; null when none is.
+		"watching_step":  watching,
+		"watching_since": watchFrom,
+		"release":        map[string]any{"id": relID, "name": relName, "version": relVersion}}
 	groups, err := rolloutGroups(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -423,7 +453,9 @@ func (s *Server) resumeRollout(m *mgmtCtx) (int, any, error) {
 	// The step that was running gets its time again: what passed while
 	// the rollout was paused does not count, and resuming a rollout that
 	// paused at the limit gives its devices that long once more.
-	if _, err := m.tx.Exec(m.ctx(), `UPDATE rollout_groups SET clock_at = now()
+	// A step that was being watched is watched anew, for as long again.
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE rollout_groups SET clock_at = now(),
+		watch_from = CASE WHEN watch_from IS NOT NULL THEN now() END
 		WHERE rollout_id = $1 AND status = 'running'`, id); err != nil {
 		return 0, nil, err
 	}
@@ -639,16 +671,20 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 	var success, errorPct int
 	var stepTimeout *int
 	var retry retryRule
-	var rawWindow []byte
+	var rawWindow, rawConditions []byte
+	var health rolloutHealth
 	err := tx.QueryRow(ctx, `SELECT status, kind, release_id, success_percent, error_percent, step_timeout_seconds,
-		retries, retry_wait_seconds, maintenance_window
+		retries, retry_wait_seconds, maintenance_window, metric_conditions, metric_fail_percent, metric_wait_seconds
 		FROM rollouts WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).
 		Scan(&status, &kind, &releaseID, &success, &errorPct, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
-			&rawWindow)
+			&rawWindow, &rawConditions, &health.FailPercent, &health.WaitSeconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(rawConditions, &health.Conditions); err != nil {
 		return err
 	}
 	if status == "scheduled" {
@@ -669,6 +705,40 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 			return err
 		}
 		return store.Audit(ctx, tx, tenantID, "server", event, map[string]any{"rollout": id, "note": note})
+	}
+
+	// done closes a step whose devices have installed, or says that it
+	// is still being watched for the rollout's conditions on metrics.
+	// The step goes on being closed by "done" at every look until the
+	// watch is over; what is to be told once is told when it starts.
+	done := func(g *groupState, timedOut bool) (closed bool, err error) {
+		if len(health.Conditions) > 0 {
+			var began bool
+			if err := tx.QueryRow(ctx, `SELECT watch_from IS NULL FROM rollout_groups WHERE id = $1`, g.ID).
+				Scan(&began); err != nil {
+				return false, err
+			}
+			state, note, err := health.watchStep(ctx, tx, g)
+			if err != nil {
+				return false, err
+			}
+			if began && timedOut {
+				if _, err := tx.Exec(ctx, `UPDATE rollout_groups SET timed_out = true WHERE id = $1`, g.ID); err != nil {
+					return false, err
+				}
+			}
+			switch state {
+			case stepWatching:
+				return false, nil
+			case stepUnwell:
+				return false, finish("paused", note, "rollout.paused")
+			}
+			_, err = tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now() WHERE id = $1`, g.ID)
+			return err == nil, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now(),
+			timed_out = $2 WHERE id = $1`, g.ID, timedOut)
+		return err == nil, err
 	}
 
 	for {
@@ -692,14 +762,30 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 			}
 			continue // look at it again with its deployments
 		}
+		if len(health.Conditions) > 0 {
+			// A step that is being watched has had its devices install:
+			// only the watch decides about it now.
+			var watching bool
+			if err := tx.QueryRow(ctx, `SELECT watch_from IS NOT NULL FROM rollout_groups WHERE id = $1`, g.ID).
+				Scan(&watching); err != nil {
+				return err
+			}
+			if watching {
+				closed, err := done(g, g.TimedOut)
+				if err != nil || !closed {
+					return err
+				}
+				continue
+			}
+		}
 		switch {
 		case g.Failed*100 > errorPct*g.Devices:
 			return finish("paused", fmt.Sprintf("Step %d: %d of %d devices failed, more than %d %%.",
 				g.Position, g.Failed, g.Devices, errorPct), "rollout.paused")
 		case g.Installed*100 >= success*g.Devices:
-			if _, err := tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now()
-				WHERE id = $1`, g.ID); err != nil {
-				return err
+			closed, err := done(g, false)
+			if err != nil || !closed {
+				return err // an error, paused, or still being watched
 			}
 			continue // the next group
 		case g.Open == 0:
@@ -724,13 +810,15 @@ func advanceRollout(ctx context.Context, tx pgx.Tx, tenantID, id int64) error {
 					"Step %d: after %s, %d of the %d devices that answered have installed, below %d %%; %d have not answered.",
 					g.Position, limit, g.Installed, answered, success, g.Open), "rollout.paused")
 			}
-			if _, err := tx.Exec(ctx, `UPDATE rollout_groups SET status = 'finished', finished_at = now(),
-				timed_out = true WHERE id = $1`, g.ID); err != nil {
-				return err
+			if !g.TimedOut {
+				if err := store.Audit(ctx, tx, tenantID, "server", "rollout.step.timeout", map[string]any{
+					"rollout": id, "step": g.Position, "installed": g.Installed, "left_behind": g.Open}); err != nil {
+					return err
+				}
 			}
-			if err := store.Audit(ctx, tx, tenantID, "server", "rollout.step.timeout", map[string]any{
-				"rollout": id, "step": g.Position, "installed": g.Installed, "left_behind": g.Open}); err != nil {
-				return err
+			closed, err := done(g, true)
+			if err != nil || !closed {
+				return err // an error, paused, or still being watched
 			}
 			continue // the next group
 		}

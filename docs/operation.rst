@@ -705,6 +705,47 @@ temperature) and posts them at the interval the server names::
 
     BITSTORT_TARGET_TOKEN=... bitstort-metrics.sh https://bitstort.example.com acme dev42
 
+Metrics and rollouts
+--------------------
+
+A device can install an update and be unwell afterwards: too hot, short
+of memory, restarting. A rollout can have its own conditions on metrics
+for that (``metric_conditions``; web UI: "Pause when devices are unwell
+after the update"; ``bitstort rollout create -metric "temp_c above 80"``,
+which can be given several times)::
+
+    bitstort rollout create -steps 10,50,100 \
+        -metric "temp_c above 80" -metric "mem_available_mb below 50" \
+        -metric-percent 10 -metric-wait 30m  "spring update" 7
+
+- When the devices of a step have installed, the step is not closed at
+  once. It is watched for a time (``metric_wait_seconds``; default twice
+  the tenant's metrics interval), and the next step waits. The rollout's
+  page says which step is being watched and since when.
+- After that time the step is judged by the latest sample of each of its
+  devices that reported after its update. A sample from before the update
+  says nothing about it and does not count. A device that ran the release
+  already is not judged.
+- If more than ``metric_fail_percent`` (default 10) of those devices are
+  beyond one of the limits, the rollout pauses and says how many. "Beyond"
+  is strictly above or below, as for alerts; a device that does not report
+  a metric is within its limit.
+- If none of the devices that installed reported in that time, the rollout
+  pauses as well: nothing is known, and that is not taken as "well".
+  Choose the wait longer than the metrics interval, and longer than a
+  device needs to come back after an update.
+- Resuming a rollout that paused for this watches the step anew, for as
+  long again. A step that its time limit closed is watched like any other.
+- These conditions belong to the rollout. They have nothing to do with the
+  tenant's alert rules, raise no alerts and send nothing to the webhook;
+  the pause is in the audit log as ``rollout.paused``.
+- A rollout with conditions cannot be created while metrics are switched
+  off for the tenant. If they are switched off later, its steps pause
+  because nobody reports.
+
+The watch looks at one moment, the end of the wait. A value that was
+beyond the limit in between and came back does not pause the rollout.
+
 Alerts
 ------
 

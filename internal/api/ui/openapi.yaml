@@ -564,6 +564,19 @@ paths:
                 retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
                 maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. Left out or the text tenant: the tenant's window as it is now; null: none"}
+                metric_conditions:
+                  type: array
+                  maxItems: 8
+                  description: "The rollout's own conditions on metrics; they need metrics switched on for the tenant. When the devices of a step have installed, the step is not closed at once: it is watched for metric_wait_seconds, and then judged by the latest sample of each device that reported after its update. The rollout pauses when more than metric_fail_percent of those devices are beyond one of the limits, or when none reported. These conditions raise no alerts. The rollout shows the step being watched as watching_step, with watching_since"
+                  items:
+                    type: object
+                    required: [metric, op, threshold]
+                    properties:
+                      metric: {type: string}
+                      op: {type: string, enum: [above, below]}
+                      threshold: {type: number}
+                metric_fail_percent: {type: integer, description: "0 to 100, default 10; only with metric_conditions"}
+                metric_wait_seconds: {type: integer, description: "10 to 604800, default twice the tenant's metrics_seconds; only with metric_conditions"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

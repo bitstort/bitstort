@@ -34,7 +34,9 @@ fleet with it.
   for a group
 - deployments to one device, and rollouts to many: in steps by percent,
   start time, pause, stop on failures, roll back, and a time limit so
-  that devices that stay away do not hold a rollout
+  that devices that stay away do not hold a rollout; a rollout can
+  watch the metrics of the devices after each step and pause when too
+  many are beyond a limit
 - automatic retry, if asked for: a deployment that fails is made again
   a number of times, after a wait that grows
 - maintenance windows: a tenant, a rollout or a channel says on which

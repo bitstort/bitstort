@@ -30,6 +30,9 @@
   <label>A step is done when this share of its devices has installed, in percent <input name="success_percent" type="number" min="1" max="100" value="100" required></label>
   <label>Pause when more than this share of a step's devices fails, in percent <input name="error_percent" type="number" min="0" max="100" value="10" required></label>
   <label>Time limit for a step, in hours (empty: wait for all devices) <input name="step_timeout_hours" type="number" min="0.1" max="8760" step="any" placeholder="72"></label>
+  <label>Pause when devices are unwell after the update: conditions on their metrics (empty: none) <input name="metric_conditions" placeholder="temp_c above 80, mem_available_mb below 50"></label>
+  <label>… on more than this share of the devices that reported, in percent <input name="metric_fail_percent" type="number" min="0" max="100" value="10" required></label>
+  <label>… watching a step for this long after its devices have installed, in minutes (empty: twice the metrics interval) <input name="metric_wait_minutes" type="number" min="1" max="10080" placeholder="10"></label>
   <label>Retries for a device whose update fails (0: none) <input name="retries" type="number" min="0" max="10" value="0" required></label>
   <label>Wait before the first retry, in minutes; doubled for each one after <input name="retry_wait_minutes" type="number" min="1" max="1440" value="5" required></label>
   <label>Maintenance window (empty: the tenant's; <code>none</code>: at any time) <input name="maintenance_window" placeholder="sat,sun 22:00 6h Europe/Berlin"></label>
