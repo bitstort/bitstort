@@ -36,6 +36,8 @@ const usage = `usage: bitstortd <command>
                              let the person with this e-mail address log in,
                              with the role admin, operator or viewer (default);
                              without -tenant as a person of the provider
+  user [-tenant T] -remove -email E
+                             take that access away again
   version                    print the version and exit
 
 Settings come from the environment:
@@ -198,6 +200,7 @@ func setUser(ctx context.Context, log *slog.Logger, args []string) error {
 	tenantName := fs.String("tenant", "", "tenant the person works in; empty for a person of the provider")
 	email := fs.String("email", "", "the address the person logs in with at the identity provider")
 	role := fs.String("role", "viewer", "admin, operator or viewer")
+	remove := fs.Bool("remove", false, "take the person's access away, in place of giving it")
 	fs.Parse(args)
 	if *role != "admin" && *role != "operator" && *role != "viewer" {
 		return errors.New("user: -role must be admin, operator or viewer")
@@ -214,6 +217,24 @@ func setUser(ctx context.Context, log *slog.Logger, args []string) error {
 				return fmt.Errorf("tenant %q: %w", *tenantName, err)
 			}
 			tenantID = &tenant.ID
+		}
+		// A person of the provider and a person of a tenant with the same
+		// address are two entries: only the one that was named goes.
+		if *remove {
+			tag, err := st.Pool.Exec(ctx, `DELETE FROM users WHERE tenant_id IS NOT DISTINCT FROM $1 AND email = $2`,
+				tenantID, address)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				where := "of the provider"
+				if *tenantName != "" {
+					where = "in tenant " + *tenantName
+				}
+				return fmt.Errorf("user: nobody %s has the address %s", where, address)
+			}
+			log.Info("user removed", "email", address, "tenant", *tenantName)
+			return nil
 		}
 		_, err := st.Pool.Exec(ctx, `INSERT INTO users (tenant_id, email, role) VALUES ($1, $2, $3)
 			ON CONFLICT (tenant_id, email) DO UPDATE SET role = EXCLUDED.role`, tenantID, address, *role)

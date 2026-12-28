@@ -47,6 +47,10 @@ containers listen on ``127.0.0.1:8080`` of the host only, unless
        docker compose exec bitstortd bitstortd user -email admin@example.com -role admin
        docker compose exec bitstortd bitstortd token -name admin -role admin
 
+   ``bitstortd user -remove -email admin@example.com`` takes a person of
+   the provider away again, and with ``-tenant`` a person of that tenant.
+   Somebody who is logged in loses the access with the next request.
+
 4. Let the proxy pass everything to ``127.0.0.1:8080``. It must
 
    - pass WebSocket upgrades (the native protocol, under
