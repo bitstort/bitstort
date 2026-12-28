@@ -37,6 +37,20 @@
 </form>
 <p class="hint">The server only checks certificates; it does not issue them. The common name of a device certificate is the device id.</p>
 
+<h2>Logo</h2>
+<p>{{if $s.logo_at}}The people of this tenant see its own logo, set {{ts $s.logo_at}}:{{else}}This tenant has no logo of its own; Bitstort's is shown.{{end}}</p>
+{{if $s.logo_at}}<p class="logo-now"><img src="/ui/t/{{$t}}/logo.png?v={{$s.logo_at}}" alt="The logo of {{$t}}"></p>{{end}}
+<form method="post" action="/ui/t/{{$t}}/logo" enctype="multipart/form-data" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Logo file <input type="file" name="logo" accept="image/png" required></label>
+  <button>{{if $s.logo_at}}Replace the logo{{else}}Set the logo{{end}}</button>
+</form>
+{{if $s.logo_at}}<form method="post" action="/ui/t/{{$t}}/do/logo-delete" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
+  <button class="danger">Remove the logo</button>
+</form>{{end}}
+<p class="hint">A PNG file of at most 256 KiB, 32 to 512 pixels wide and high. It is shown at the top of the menu, at most 184 pixels wide and 56 high, so a file twice that size, such as 368 × 112, stays sharp on every screen; a wider or higher one is made smaller, never cut. Leave the background transparent, or white: on a dark page the logo stands on a white plate.</p>
+
 <h2>Telling about alerts</h2>
 <p>{{if $s.alert_webhook_url}}Each alert that is raised or cleared is posted to <code>{{$s.alert_webhook_url}}</code>, {{if $s.alert_webhook_signed}}signed with the secret{{else}}without a signature{{end}}.{{else}}Nobody is told about alerts; they are shown here only.{{end}}</p>
 <form method="post" action="/ui/t/{{$t}}/do/webhook-set" class="stack">

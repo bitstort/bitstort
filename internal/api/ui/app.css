@@ -138,3 +138,13 @@ progress, meter { width: 8rem; height: .7rem; vertical-align: middle; accent-col
   overflow-x: auto; user-select: all; }
 .log { font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
 code.fp { font-size: 12px; }
+
+/* A tenant's own logo, in place of Bitstort's: as large as the menu lets
+   it be, never cut. On a dark page it stands on a white plate, since most
+   logos are drawn for a bright background. */
+.side .brand.own { display: flex; justify-content: flex-start; }
+.brand.own img, .logo-now img { max-width: 11.5rem; max-height: 3.5rem; width: auto; height: auto; object-fit: contain; }
+.logo-now img { border: 1px solid var(--line); border-radius: .4rem; padding: .4rem; background: #fff; }
+@media (prefers-color-scheme: dark) {
+  .brand.own img { background: #fff; border-radius: .4rem; padding: .3rem; }
+}

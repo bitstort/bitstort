@@ -132,10 +132,12 @@ func uiSystemInfo(attributes any) []uiPair {
 
 type uiPage struct {
 	Title, Tenant, Nav string
-	User, Role, CSRF   string
-	Msg, Err           string
-	CanEdit, IsAdmin   bool
-	Data               map[string]any
+	// Logo is the address of the tenant's own logo; empty for Bitstort's.
+	Logo             string
+	User, Role, CSRF string
+	Msg, Err         string
+	CanEdit, IsAdmin bool
+	Data             map[string]any
 }
 
 func (s *Server) registerUI(mux *http.ServeMux) {
@@ -257,6 +259,8 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		return "Release", l.get("release", s.getRelease)
 	}))
 	mux.HandleFunc("POST "+t+"/releases/{release}/upload", s.uiUpload)
+	mux.HandleFunc("POST "+t+"/logo", s.uiSetLogo)
+	mux.HandleFunc("GET "+t+"/logo.png", s.serveLogo)
 	mux.HandleFunc("GET "+t+"/deployments/{action}", s.uiTenantPage("deployment", "devices", func(l *uiLoader) (string, error) {
 		return "Deployment " + l.r.PathValue("action"), l.get("deployment", s.getDeployment)
 	}))
@@ -518,14 +522,34 @@ func (s *Server) uiHome(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiCreateTenant(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	raw, _ := json.Marshal(map[string]string{"name": r.PostFormValue("name"),
-		"display_name": r.PostFormValue("display_name"), "admin_email": r.PostFormValue("admin_email")})
-	r2 := r.Clone(r.Context())
-	r2.Body = io.NopCloser(bytes.NewReader(raw))
-	if _, _, err := s.runProvider(r2, s.createTenant); err != nil {
+	// The form can carry a logo for the tenant.
+	r2, logo, err := uiLogoFile(w, r)
+	if err != nil {
 		uiRedirect(w, r, "/ui/", "", err)
 		return
+	}
+	if logo != nil {
+		// Before the tenant is made: a picture that is not taken should
+		// not leave a tenant behind.
+		if err := checkLogo(logo); err != nil {
+			uiRedirect(w, r, "/ui/", "", err)
+			return
+		}
+	}
+	raw, _ := json.Marshal(map[string]string{"name": r.PostFormValue("name"),
+		"display_name": r.PostFormValue("display_name"), "admin_email": r.PostFormValue("admin_email")})
+	create := r2.Clone(r.Context())
+	create.Body = io.NopCloser(bytes.NewReader(raw))
+	if _, _, err := s.runProvider(create, s.createTenant); err != nil {
+		uiRedirect(w, r, "/ui/", "", err)
+		return
+	}
+	if logo != nil {
+		r2.SetPathValue("tenant", r.PostFormValue("name"))
+		if err := s.setLogo(r2, logo); err != nil {
+			uiRedirect(w, r, "/ui/", "", fmt.Errorf("the tenant is created, but its logo was not set: %w", err))
+			return
+		}
 	}
 	uiRedirect(w, r, "/ui/", "Tenant created.", nil)
 }
@@ -550,7 +574,7 @@ func (s *Server) uiTenantPage(name, nav string, load func(l *uiLoader) (string, 
 			s.uiError(w, r, err)
 			return
 		}
-		s.render(w, r, http.StatusOK, name, uiPage{Title: title, Tenant: tenant.Name, Nav: nav,
+		s.render(w, r, http.StatusOK, name, uiPage{Title: title, Tenant: tenant.Name, Nav: nav, Logo: logoURL(tenant),
 			User: sess.Email, Role: c.Role, CSRF: sess.CSRF,
 			CanEdit: roleRank[c.Role] >= roleRank["operator"], IsAdmin: c.Role == "admin", Data: l.data})
 	}
@@ -887,6 +911,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 	case "ca-create":
 		_, err = s.call(r, "admin", s.createCA, map[string]any{"pem": f("pem")})
 		msg = "The authority is trusted now."
+	case "logo-delete":
+		err = s.setLogo(r, nil)
+		msg = "The logo is removed; Bitstort's is shown."
 	case "ca-delete":
 		_, err = s.call(r, "admin", s.deleteCA, nil, "ca", f("ca"))
 		msg = "Removed."

@@ -11,7 +11,7 @@
 <body{{if .User}} class="app"{{end}}>
 {{if .User}}
 <aside class="side">
-  <a class="brand" href="/ui/"><picture><source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg" alt="" width="36" height="36"></picture>Bitstort</a>
+  {{if .Logo}}<a class="brand own" href="/ui/t/{{.Tenant}}/"><img src="{{.Logo}}" alt="{{.Tenant}}"></a>{{else}}<a class="brand" href="/ui/"><picture><source srcset="/ui/static/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="/ui/static/logo.svg" alt="" width="36" height="36"></picture>Bitstort</a>{{end}}
   {{if .Tenant}}
   <p class="tenant">{{.Tenant}}</p>
   <nav aria-label="Tenant {{.Tenant}}">

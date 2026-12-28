@@ -26,6 +26,8 @@ const usage = `usage: bitstort <command>
   version                               print the version
   tenant list | create [-admin EMAIL] NAME [DISPLAY NAME]
   settings [KEY=VALUE ...]              show or change the tenant's settings
+  logo FILE.png | off                   the tenant's own logo in the web UI: a PNG of at most
+                                        256 KiB, 32 to 512 pixels wide and high; off: Bitstort's
   metrics | audit
 
   device list [-overdue] [-not-seen DAYS] [-group NAME] [TAG]
@@ -519,6 +521,18 @@ func main() {
 		// Commands without a sub-command.
 		rest = args[1:]
 		switch args[0] {
+		case "logo":
+			need(rest, 1, "logo FILE.png | off")
+			if rest[0] == "off" {
+				request("DELETE", tenant()+"/logo", nil)
+				return
+			}
+			f, err := os.Open(rest[0])
+			if err != nil {
+				die("%v", err)
+			}
+			defer f.Close()
+			request("PUT", tenant()+"/logo", f)
 		case "metrics":
 			request("GET", tenant()+"/metrics", nil)
 		case "audit":

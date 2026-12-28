@@ -319,6 +319,38 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/logo:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The tenant's own logo, which the web UI shows in place of Bitstort's. 404 without one; logo_at of the tenant says whether there is one"
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/png: {}
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      summary: "Set the tenant's logo: the body is a PNG file of at most 256 KiB, 32 to 512 pixels wide and high"
+      description: "Role: admin."
+      requestBody:
+        required: true
+        content:
+          image/png: {}
+      responses:
+        "204":
+          description: Set
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Remove the tenant's logo; Bitstort's is shown again"
+      description: "Role: admin."
+      responses:
+        "204":
+          description: Removed, or there was none
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/alert-webhook:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

@@ -143,6 +143,16 @@ in at the identity provider with this address, lands directly in the
 tenant, and adds further people there under Settings. Somebody who
 belongs to one tenant never sees the list of tenants.
 
+A tenant can have a logo of its own, so that the pages look like the
+customer's: it is shown at the top of the menu in place of Bitstort's,
+to the people who work in that tenant. Without one, Bitstort's is shown.
+It is set when the tenant is created, or later by an admin of the tenant
+under Settings, Logo, or with ``bitstort logo FILE.png`` (``bitstort logo
+off`` removes it). The file is a PNG of at most 256 KiB, 32 to 512 pixels
+wide and high; other formats are refused. It is shown at most 184 pixels
+wide and 56 high, made smaller as needed and never cut, and on a dark
+page on a white plate. The pages before the login show Bitstort's logo.
+
 People and tokens belong either to one tenant or to the provider. Those of
 the provider work in every tenant. Only a provider admin creates tenants,
 suspends them and sets their limits.

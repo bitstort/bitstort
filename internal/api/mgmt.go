@@ -68,6 +68,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerDeviceMetrics(mux)
 	s.registerAlerts(mux)
 	s.registerWebhook(mux)
+	s.registerLogo(mux)
 }
 
 // caller is who makes a management request: an API token, or a person
@@ -286,6 +287,8 @@ func tenantJSON(t store.Tenant) map[string]any {
 		// Where alerts are posted to; the secret is never shown.
 		"alert_webhook_url":    t.AlertWebhookURL,
 		"alert_webhook_signed": t.AlertWebhookSecret != "",
+		// When the tenant's own logo was set; null without one.
+		"logo_at": t.LogoAt,
 		// For an identity provider that does not mark addresses as
 		// verified, such as Microsoft Entra ID.
 		"oidc_allow_unverified_email": t.OIDCAllowUnverifiedEmail,

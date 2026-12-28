@@ -13,14 +13,15 @@
 {{else}}<p>No tenant yet.</p>{{end}}
 {{if .Data.provider_admin}}
 <h2>New tenant</h2>
-<form method="post" action="/ui/tenants" class="row">
+<form method="post" action="/ui/tenants" enctype="multipart/form-data" class="row">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Name in addresses <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}" title="Letters, digits, _ . and - only, beginning with a letter or digit; at most 63 characters; no spaces" placeholder="acme"></label>
   <label>Display name <input name="display_name"></label>
   <label>First admin, e-mail address <input name="admin_email" type="email" placeholder="optional"></label>
+  <label>Logo, optional <input type="file" name="logo" accept="image/png"></label>
   <button>Create tenant</button>
 </form>
-<p class="hint">The name in addresses is the short name that stands in the tenant's web addresses, such as <code>acme</code> in <code>/ui/t/acme/</code>, and in the address its devices ask: letters, digits, <code>_</code>, <code>.</code> and <code>-</code>, no spaces, at most 63 characters. It cannot be changed later. The display name is free.</p>
+<p class="hint">The name in addresses is the short name that stands in the tenant's web addresses, such as <code>acme</code> in <code>/ui/t/acme/</code>, and in the address its devices ask: letters, digits, <code>_</code>, <code>.</code> and <code>-</code>, no spaces, at most 63 characters. It cannot be changed later. The display name is free. The logo is shown to the people of the tenant in place of Bitstort's: a PNG file of at most 256 KiB, 32 to 512 pixels wide and high. It can be set or changed later in the tenant's settings.</p>
 <p class="hint">The first admin is the person the tenant is handed to. They log in at the identity provider with this address, land in their tenant, and add further people there under Settings. They see nothing of other tenants.</p>
 {{end}}
 {{end}}
