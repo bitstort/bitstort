@@ -6,8 +6,30 @@
   <a href="{{$here}}"{{if eq $tab "overview"}} aria-current="page"{{end}}>Overview</a>
   <a href="{{$here}}?tab=deployments"{{if eq $tab "deployments"}} aria-current="page"{{end}}>Deployments</a>
   <a href="{{$here}}?tab=attributes"{{if eq $tab "attributes"}} aria-current="page"{{end}}>Attributes</a>
+  <a href="{{$here}}?tab=metrics"{{if eq $tab "metrics"}} aria-current="page"{{end}}>Metrics</a>
   {{if .CanEdit}}<a href="{{$here}}?tab=settings"{{if eq $tab "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
 </nav>
+
+{{if eq $tab "metrics"}}
+{{$hours := .Data.hours}}
+<nav class="ranges" aria-label="Time shown">
+  <a href="{{$here}}?tab=metrics&amp;hours=6"{{if eq $hours "6"}} aria-current="true"{{end}}>6 hours</a>
+  <a href="{{$here}}?tab=metrics"{{if eq $hours "24"}} aria-current="true"{{end}}>24 hours</a>
+  <a href="{{$here}}?tab=metrics&amp;hours=168"{{if eq $hours "168"}} aria-current="true"{{end}}>7 days</a>
+  <a href="{{$here}}?tab=metrics&amp;hours=720"{{if eq $hours "720"}} aria-current="true"{{end}}>30 days</a>
+</nav>
+{{if not .Data.interval}}<p class="hint">Metrics are switched off for this tenant. An administrator switches them on under Settings.</p>{{end}}
+{{if .Data.charts}}
+<p class="hint">{{if $d.metrics_at}}Latest sample {{ts $d.metrics_at}}. {{end}}{{if .Data.by_hour}}Each point is the mean of an hour; the band behind the line goes from the smallest to the largest value of that hour.{{else}}Each point is one sample.{{end}} Times are UTC. A gap in a line is a time without samples.</p>
+<div class="charts">
+{{range .Data.charts}}<section class="panel">
+<h2>{{.Name}} <span class="now">{{.Latest}}</span></h2>
+{{.SVG}}
+<p class="hint">In this time: smallest {{.Min}}, mean {{.Avg}}, largest {{.Max}}.</p>
+</section>{{end}}
+</div>
+{{else}}<p class="muted">{{if $d.metrics_at}}No samples in this time; the latest came {{ts $d.metrics_at}}.{{else}}This device has sent no metrics yet.{{end}}</p>{{end}}
+{{end}}
 
 {{if eq $tab "overview"}}
 <div class="panels">

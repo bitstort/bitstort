@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"bitstort/internal/artifact"
 	"bitstort/internal/config"
@@ -36,6 +37,10 @@ type Server struct {
 	oidcClients map[string]*oidcClient
 
 	hub deviceHub
+
+	// The day for which the partitions of metrics were made, and the
+	// hour in which old metrics were last removed.
+	metricsDay, metricsCleaned atomic.Int64
 }
 
 func New(st *store.Store, art *artifact.Storage, cfg config.Config, log *slog.Logger, urlKey []byte) *Server {

@@ -82,6 +82,8 @@ paths:
               properties:
                 display_name: {type: string}
                 polling_seconds: {type: integer}
+                metrics_seconds: {type: integer, description: "Time between two metric samples of a device, 10 to 86400; 0 is off"}
+                metrics_keep_days: {type: integer, description: "How long the hourly figures of metrics are kept, 1 to 365"}
                 maintenance_window: {nullable: true, description: "The tenant's maintenance window, as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin; null takes it away. Rollouts and channels use it unless they say otherwise"}
                 auth_target_token: {type: boolean}
                 auth_gateway_token: {type: boolean}
@@ -270,6 +272,20 @@ paths:
     delete:
       summary: "Delete a device and its history"
       description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices/{cid}/metrics:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: cid, in: path, required: true, schema: {type: string}}
+      - {name: hours, in: query, schema: {type: integer, minimum: 1, maximum: 8760, default: 24}}
+      - {name: name, in: query, description: "Only this metric", schema: {type: string}}
+    get:
+      summary: "The metrics of a device over the last hours: the latest sample, and per name a series of points. resolution is sample (each point one sample) or hour (value is the mean of the hour, with min and max)"
+      description: "Role: viewer."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

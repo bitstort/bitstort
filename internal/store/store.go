@@ -178,20 +178,25 @@ type Tenant struct {
 	OIDCAllowUnverifiedEmail bool
 	// MaintenanceWindow is the tenant's window as JSON; empty for none.
 	MaintenanceWindow []byte
+	// MetricsSeconds is how often devices are asked for metrics; 0 is
+	// off. MetricsKeepDays is how long the hourly figures are kept.
+	MetricsSeconds  int
+	MetricsKeepDays int
 }
 
 const tenantColumns = `id, name, display_name, status, polling_seconds, auth_target_token,
 	auth_gateway_token, gateway_token_hash, max_devices, max_storage_bytes, auth_certificate, auth_device_key,
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
-	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window`
+	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
+	metrics_seconds, metrics_keep_days`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &t.PollingSeconds, &t.AuthTargetToken,
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
-		&t.MaintenanceWindow)
+		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}

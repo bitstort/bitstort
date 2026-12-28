@@ -33,6 +33,10 @@ GET      ``/softwaremodules/{id}/artifacts/{file}``        download, with Range
 GET      ``/softwaremodules/{id}/artifacts/{file}.MD5SUM`` MD5 of the file
 =======  ================================================  =====================================
 
+Next to these, and not part of hawkBit's protocol, ``POST /metrics``
+takes a sample of metrics with the same login; see "Metrics" in
+``operation.rst``.
+
 The device takes every address after the first one from the ``_links`` of
 an earlier answer. SWUpdate builds only the feedback and configData
 addresses itself, from its own settings. The server therefore has to know

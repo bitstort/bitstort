@@ -65,6 +65,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerGroups(mux)
 	s.registerEnrolments(mux)
 	s.registerMetrics(mux)
+	s.registerDeviceMetrics(mux)
 }
 
 // caller is who makes a management request: an API token, or a person
@@ -269,6 +270,8 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"display_name":       t.DisplayName,
 		"status":             t.Status,
 		"polling_seconds":    t.PollingSeconds,
+		"metrics_seconds":    t.MetricsSeconds,
+		"metrics_keep_days":  t.MetricsKeepDays,
 		"maintenance_window": windowJSON(storedWindow(t.MaintenanceWindow)),
 		"auth_target_token":  t.AuthTargetToken,
 		"auth_gateway_token": t.AuthGatewayToken,
@@ -355,6 +358,8 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	var in struct {
 		DisplayName      *string `json:"display_name"`
 		PollingSeconds   *int    `json:"polling_seconds"`
+		MetricsSeconds   *int    `json:"metrics_seconds"`
+		MetricsKeepDays  *int    `json:"metrics_keep_days"`
 		AuthTargetToken  *bool   `json:"auth_target_token"`
 		AuthGatewayToken *bool   `json:"auth_gateway_token"`
 		AuthCertificate  *bool   `json:"auth_certificate"`
@@ -435,6 +440,18 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if in.PollingSeconds != nil {
 		t.PollingSeconds = *in.PollingSeconds
 	}
+	if in.MetricsSeconds != nil {
+		t.MetricsSeconds = *in.MetricsSeconds
+	}
+	if in.MetricsKeepDays != nil {
+		t.MetricsKeepDays = *in.MetricsKeepDays
+	}
+	if t.MetricsSeconds != 0 && (t.MetricsSeconds < 10 || t.MetricsSeconds > 86400) {
+		return 0, nil, errf(http.StatusBadRequest, "metrics_seconds is 0 for off, or 10 to 86400")
+	}
+	if t.MetricsKeepDays < 1 || t.MetricsKeepDays > 365 {
+		return 0, nil, errf(http.StatusBadRequest, "metrics_keep_days is 1 to 365")
+	}
 	if in.AuthTargetToken != nil {
 		t.AuthTargetToken = *in.AuthTargetToken
 	}
@@ -473,10 +490,11 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
 		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb,
-		maintenance_window = $12::jsonb
+		maintenance_window = $12::jsonb, metrics_seconds = $13, metrics_keep_days = $14
 		WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
-		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login, windowParam(win))
+		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login, windowParam(win),
+		t.MetricsSeconds, t.MetricsKeepDays)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")
@@ -565,7 +583,7 @@ var deviceSelect = `SELECT d.controller_id, d.name, d.attributes, d.last_poll, d
 	d.tags, d.disabled, r.id, r.name, r.version, d.protocol, d.ustate, d.slot, d.bootcount, d.swupdate,
 	coalesce(ch.name, ''), ` + hardwareD + `, d.hardware, d.location,
 	coalesce((SELECT e.fingerprint FROM enrolments e WHERE e.controller_id = d.controller_id
-		AND e.status = 'accepted'), ''), d.description
+		AND e.status = 'accepted'), ''), d.description, d.metrics, d.metrics_at
 	FROM devices d LEFT JOIN releases r ON r.id = d.installed_release_id
 	LEFT JOIN channels ch ON ch.id = d.channel_id`
 
@@ -583,9 +601,12 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 	var protocol, ustate, slot, swupdate, channel, keyFingerprint string
 	var hardware, hardwareSet, location, description string
 	var bootcount *int
+	var metrics []byte
+	var metricsAt *time.Time
 	if err := row.Scan(&cid, &name, &attributes, &lastPoll, &address, &created,
 		&tags, &disabled, &relID, &relName, &relVersion, &protocol, &ustate, &slot, &bootcount, &swupdate,
-		&channel, &hardware, &hardwareSet, &location, &keyFingerprint, &description); err != nil {
+		&channel, &hardware, &hardwareSet, &location, &keyFingerprint, &description,
+		&metrics, &metricsAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -601,12 +622,15 @@ func scanDevice(row pgx.Row) (map[string]any, error) {
 		"tags":          tags,
 		"disabled":      disabled,
 		"installed":     nil,
-		"protocol":      protocol,
-		"ustate":        ustate,
-		"slot":          slot,
-		"bootcount":     bootcount,
-		"swupdate":      swupdate,
-		"channel":       channel,
+		// The latest metrics the device reported, and when.
+		"metrics":    json.RawMessage(metrics),
+		"metrics_at": metricsAt,
+		"protocol":   protocol,
+		"ustate":     ustate,
+		"slot":       slot,
+		"bootcount":  bootcount,
+		"swupdate":   swupdate,
+		"channel":    channel,
 		// The hardware type: what an operator set (hardware_set), or
 		// else what the device reports as the attribute "hardware".
 		"hardware":     hardware,

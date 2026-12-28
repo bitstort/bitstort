@@ -39,6 +39,7 @@ const usage = `usage: bitstort <command>
 
   device hardware ID [TYPE]             set the hardware type (none: as reported)
   device location ID [LOCATION]         set the location (none: no location)
+  device metrics ID [HOURS]             the metrics of the last hours (24)
   group list | show NAME | delete NAME
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
@@ -253,6 +254,13 @@ func main() {
 			die("%v", err)
 		}
 		request("POST", tenant()+"/enrolments", map[string]string{"controller_id": rest[0], "public_key": string(key)})
+	case "device metrics":
+		need(rest, 1, "device metrics ID [HOURS]")
+		path := tenant() + "/devices/" + esc(rest[0]) + "/metrics"
+		if len(rest) > 1 {
+			path += "?hours=" + url.QueryEscape(rest[1])
+		}
+		request("GET", path, nil)
 	case "device hardware", "device location":
 		need(rest, 1, "device "+sub+" ID [VALUE]")
 		value := ""

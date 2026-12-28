@@ -39,6 +39,8 @@ fleet with it.
   a number of times, after a wait that grows
 - maintenance windows: a tenant, a rollout or a channel says on which
   days and at what time devices are given updates
+- metrics: devices report numbers about themselves, such as load or a
+  temperature; the server keeps them and shows them as charts
 - enrolment with a device key (native protocol): the device creates an
   ECDSA P-256 key, somebody accepts it at the server or makes it known
   beforehand; the device can change its key

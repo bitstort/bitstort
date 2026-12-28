@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -205,6 +206,29 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		switch tab := l.r.URL.Query().Get("tab"); tab {
 		case "deployments", "attributes", "settings":
 			l.data["tab"] = tab
+		case "metrics":
+			l.data["tab"] = tab
+			// The times the page offers; anything else is a day.
+			hours := l.r.URL.Query().Get("hours")
+			if hours != "6" && hours != "168" && hours != "720" {
+				hours = "24"
+			}
+			q := l.r.URL.Query()
+			q.Set("hours", hours)
+			q.Del("name")
+			l.r.URL.RawQuery = q.Encode()
+			var dm *deviceMetrics
+			if err := l.get("metrics", func(m *mgmtCtx) (int, any, error) {
+				var err error
+				dm, err = s.deviceMetrics(m)
+				return http.StatusOK, nil, err
+			}); err != nil {
+				return "", err
+			}
+			l.data["hours"] = hours
+			l.data["interval"] = dm.Interval
+			l.data["by_hour"] = dm.Resolution == "hour"
+			l.data["charts"] = metricCharts(dm)
 		}
 		// listDeployments reads the device from the query.
 		q := l.r.URL.Query()
@@ -729,7 +753,13 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			back = home + "/rollouts"
 		}
 	case "tenant-edit":
-		_, err = s.call(r, "admin", s.patchTenant, map[string]any{"display_name": f("display_name"),
+		edit := map[string]any{}
+		for _, name := range []string{"metrics_seconds", "metrics_keep_days"} {
+			if f(name) != "" {
+				edit[name] = num(name)
+			}
+		}
+		maps.Copy(edit, map[string]any{"display_name": f("display_name"),
 			"polling_seconds":    num("polling_seconds"),
 			"auth_target_token":  f("auth_target_token") != "",
 			"auth_gateway_token": f("auth_gateway_token") != "",
@@ -737,6 +767,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_device_key":    f("auth_device_key") != "",
 			// An empty field takes the window away.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
+		_, err = s.call(r, "admin", s.patchTenant, edit)
 	case "tenant-login":
 		body := map[string]any{"oidc_issuer": f("oidc_issuer"), "oidc_client_id": f("oidc_client_id")}
 		if f("oidc_issuer") != "" {

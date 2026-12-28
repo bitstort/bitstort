@@ -68,20 +68,24 @@ type nativeConn struct {
 
 // msgIn is any message of a device.
 type msgIn struct {
-	Type       string            `json:"type"`
-	SWUpdate   string            `json:"swupdate"`
-	Ustate     string            `json:"ustate"`
-	Slot       string            `json:"slot"`
-	Bootcount  *int              `json:"bootcount"`
-	Attributes map[string]string `json:"attributes"`
-	Deployment int64             `json:"deployment"`
-	State      string            `json:"state"`
-	Progress   *int              `json:"progress"`
-	Messages   []string          `json:"messages"`
-	Text       string            `json:"text"`
-	Key        string            `json:"key"`
-	Signature  string            `json:"signature"`
+	Type       string             `json:"type"`
+	SWUpdate   string             `json:"swupdate"`
+	Ustate     string             `json:"ustate"`
+	Slot       string             `json:"slot"`
+	Bootcount  *int               `json:"bootcount"`
+	Attributes map[string]string  `json:"attributes"`
+	Deployment int64              `json:"deployment"`
+	State      string             `json:"state"`
+	Progress   *int               `json:"progress"`
+	Messages   []string           `json:"messages"`
+	Text       string             `json:"text"`
+	Key        string             `json:"key"`
+	Signature  string             `json:"signature"`
+	Values     map[string]float64 `json:"values"`
 }
+
+// errDropped ends the transaction of a message that is not kept.
+var errDropped = errors.New("message dropped")
 
 func (s *Server) registerNative(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{tenant}/device/v1/{cid}", s.nativeConnect)
@@ -246,6 +250,10 @@ func (c *nativeConn) run(ctx context.Context, first *msgIn) (websocket.StatusCod
 	}()
 
 	welcome := map[string]any{"type": "welcome", "heartbeat": heartbeat}
+	// How often the device is asked to send metrics; without it, not at all.
+	if c.tenant.MetricsSeconds > 0 {
+		welcome["metrics"] = c.tenant.MetricsSeconds
+	}
 	if open != nil {
 		welcome["open"] = *open
 	}
@@ -488,6 +496,15 @@ func (c *nativeConn) handle(ctx context.Context, m msgIn) error {
 			}
 			_, err = tx.Exec(ctx, `UPDATE devices SET attributes = $2 WHERE id = $1`, c.dev.ID, raw)
 			return err
+		case "metrics":
+			// A sample that comes too soon, or that is not wanted, is
+			// dropped; the connection stays.
+			err := c.s.storeMetrics(ctx, tx, c.tenant, c.dev.ID, m.Values)
+			var he *httpError
+			if errors.As(err, &he) && (he.code == http.StatusTooManyRequests || he.code == http.StatusForbidden) {
+				return errDropped
+			}
+			return err
 		case "rekey":
 			fingerprint, err := c.rekey(ctx, tx, m)
 			if err == nil {
@@ -499,6 +516,9 @@ func (c *nativeConn) handle(ctx context.Context, m msgIn) error {
 		}
 		return nil // unknown types are ignored
 	})
+	if errors.Is(err, errDropped) {
+		return nil
+	}
 	if err != nil || ack == nil {
 		return err
 	}

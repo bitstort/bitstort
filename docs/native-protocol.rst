@@ -93,6 +93,18 @@ Messages of the device
     deployment; the server answers them with ``ack``, and the device
     repeats an ending state after a reconnect until it got the ``ack``.
 
+``metrics``
+    Numbers the device reports about itself, if the ``welcome`` asked
+    for them. ::
+
+        {"type": "metrics", "values": {"load1": 0.4, "mem_free_mb": 212}}
+
+    At most 32 values; a name is up to 40 characters of ``a-z``,
+    ``0-9``, ``_`` and ``.`` and starts with a letter. There is no
+    answer. The server takes the time at which the message arrives, and
+    drops a sample that comes sooner than half the interval after the
+    one before, or that was not asked for.
+
 ``log``
     The log of a failed update, in pieces of at most 32 KiB, sent before
     the ``failure`` status. ::
@@ -114,6 +126,11 @@ Messages of the server
     Answer to ``hello``. ::
 
         {"type": "welcome", "heartbeat": 60, "open": 17}
+
+    ``metrics``, when it is there, is the number of seconds between two
+    ``metrics`` messages the server wants from the device; without it
+    the device sends none. A change of this reaches a device when it
+    connects the next time.
 
     ``open`` is the deployment the server considers open for this device,
     if any. After a restart this is how the device learns which

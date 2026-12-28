@@ -584,6 +584,47 @@ does not find anything out by itself; what is not set is not shown.
 An operator can add a name, a location, tags and a free description to
 a device; a device does not send these.
 
+Metrics
+=======
+
+A device can report numbers about itself: its load, free memory, a
+temperature, whatever the integrator finds worth watching. The server
+keeps them and shows them on the device's page, under Metrics. A tenant
+switches this on by saying how often a sample is wanted::
+
+    bitstort settings metrics_seconds=300 metrics_keep_days=90
+    bitstort device metrics dev42
+    bitstort device metrics dev42 720
+
+- ``metrics_seconds`` is the time between two samples of a device, 10
+  seconds to a day; 0, the default, switches metrics off.
+- A sample is a set of names with a number each, at most 32. A name is
+  up to 40 characters of ``a-z``, ``0-9``, ``_`` and ``.`` and starts
+  with a letter: ``load1``, ``mem_free_mb``, ``temp_c``. The server does
+  not know what a name means; it helps to put the unit into it.
+- A sample comes one of two ways, and both end in the same place. Over
+  the native protocol the device sends a ``metrics`` message; the
+  ``welcome`` tells it how often. Or a program on the device posts it,
+  with the login of the device::
+
+      curl -H "Authorization: TargetToken $TOKEN" -d '{"values": {"load1": 0.4, "temp_c": 41.5}}' \
+          https://bitstort.example.com/acme/controller/v1/dev42/metrics
+
+  The answer names the interval. A device that uses hawkBit's protocol
+  has only this second way.
+- The time of a sample is when it reached the server; the clock of a
+  device is not relied on. A sample that comes sooner than half the
+  interval after the one before is refused (429).
+- Every sample is kept for 7 days. For each hour the smallest, the
+  largest and the mean value are kept for ``metrics_keep_days``, 90 if
+  nothing is said, at most a year. A chart of a short time shows the
+  samples, a chart of a long time the hours.
+- The latest sample is part of the device: ``metrics`` and
+  ``metrics_at`` in what ``bitstort device show`` prints.
+
+Not there yet: sending the samples from SWUpdate itself, alerts when a
+value leaves its range, and metrics in the Prometheus export.
+
 Groups
 ======
 
