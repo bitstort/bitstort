@@ -55,7 +55,7 @@ acceptance:
   variables:
     EXTRA_PACKAGES: >-
       libconfig-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libwebsockets-dev
-      libubootenv-dev zlib1g-dev libzstd-dev libzck-dev zchunk jq cpio openssl curl
+      libubootenv-dev libubootenv-tool zlib1g-dev libzstd-dev libzck-dev zchunk jq cpio openssl curl
     BITSTORT_DATABASE_URL: postgres://fleet:fleet@postgres/fleet_acc
     SWUPDATE: /tmp/swupdate/swupdate
     SWUPDATE_DELTA: "1"

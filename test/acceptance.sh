@@ -28,6 +28,7 @@ SERVER_PID=""
 CURL_CA=""
 SWUPDATE_PID=""
 PROXY_PID=""
+SENDER_PID=""
 # Where the device finds the server; the scenarios with a network that
 # fails put a proxy in between.
 DEVICE_URL=""
@@ -44,6 +45,9 @@ stop_swupdate() {
 cleanup() {
 	status=$?
 	stop_swupdate
+	if [ -n "$SENDER_PID" ]; then
+		kill "$SENDER_PID" 2>/dev/null || true
+	fi
 	if [ -n "$PROXY_PID" ]; then
 		kill "$PROXY_PID" 2>/dev/null || true
 		wait "$PROXY_PID" 2>/dev/null || true
@@ -577,6 +581,25 @@ EOF
 	stop_swupdate
 fi
 
+step "metrics: a program on the device posts them with the device's login"
+has_metric() { "$WORK/bitstort" device show "$1" | jq -e ".metrics.$2 != null" >/dev/null; }
+if BITSTORT_TARGET_TOKEN="$DEVICE_TOKEN" "$ROOT/contrib/metrics/bitstort-metrics.sh" -1 "$URL" "$TENANT" dev1 2>/dev/null; then
+	fail "a sample was taken although metrics are switched off"
+fi
+"$WORK/bitstort" settings metrics_seconds=10 >/dev/null
+BITSTORT_TARGET_TOKEN="$DEVICE_TOKEN" "$ROOT/contrib/metrics/bitstort-metrics.sh" -1 "$URL" "$TENANT" dev1 ||
+	fail "the sample was not taken"
+has_metric dev1 load1 || fail "the sample is not on the device"
+"$WORK/bitstort" device metrics dev1 1 | jq -e '.series.load1 | length == 1' >/dev/null ||
+	fail "the sample is not in the metrics of the device"
+# It goes on by itself at the interval the server names; the second sample has the CPU usage.
+BITSTORT_TARGET_TOKEN="$DEVICE_TOKEN" "$ROOT/contrib/metrics/bitstort-metrics.sh" "$URL" "$TENANT" dev1 2>>"$WORK/metrics.log" &
+SENDER_PID=$!
+wait_for 30 "a second sample, with the CPU usage" has_metric dev1 cpu_pct
+kill "$SENDER_PID" 2>/dev/null || true
+wait "$SENDER_PID" 2>/dev/null || true
+SENDER_PID=""
+
 if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	step "native protocol: a deployment reaches the connected device at once"
 	NATIVE_TOKEN="$("$WORK/bitstort" device create native1 | jq -r .target_token)"
@@ -612,6 +635,49 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	wait_for 20 "the deployment to finish" deployment_now finished
 	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "5.0.0"' >/dev/null ||
 		fail "the device does not show release 5.0.0 as installed"
+
+	if command -v fw_setenv >/dev/null; then
+		step "native protocol: SWUpdate sends the metrics it finds in a namespace of libubootenv"
+		# Asked for since the scenario with the program; the device learns of it when it connects.
+		has_metric native1 load1 && fail "the device sent metrics before it was told where they are"
+		stop_swupdate
+		cat >"$WORK/fw_env.yaml" <<EOF
+metrics:
+  size : 0x1000
+  lockfile : $WORK/metrics.lock
+  devices:
+    - path : $WORK/metrics.env
+EOF
+		truncate -s 4096 "$WORK/metrics.env"
+		set_metric() { fw_setenv -c "$WORK/fw_env.yaml" -m metrics -f /dev/null "$1" "$2" 2>/dev/null; }
+		set_metric load1 0.42
+		set_metric temp_c 41.5
+		set_metric note "not a number"
+		set_metric Bad_Name 1
+		# The settings of this run, with the place of the variables added.
+		if [ -n "$NATIVE_CFG" ]; then
+			sed "s|verbose = true;|verbose = true; fwenv-config-location = \"$WORK/fw_env.yaml\";|" \
+				"$WORK/swupdate.cfg" >"$WORK/metrics.cfg"
+		else
+			printf 'globals :\n{\n\tfwenv-config-location = "%s";\n};\n' "$WORK/fw_env.yaml" >"$WORK/metrics.cfg"
+		fi
+		printf 'bitstort :\n{\n\tmetrics-namespace = "metrics";\n};\n' >>"$WORK/metrics.cfg"
+		KEEP_CFG="$NATIVE_CFG"
+		NATIVE_CFG="-f $WORK/metrics.cfg"
+		start_native "-c 2"
+		wait_for 20 "the first sample" has_metric native1 load1
+		"$WORK/bitstort" device show native1 | jq -e '.metrics == {"load1": 0.42, "temp_c": 41.5}' >/dev/null ||
+			fail "the sample is not what is in the namespace: $("$WORK/bitstort" device show native1 | jq -c .metrics)"
+		# A value that changes is in the next sample, at the interval of the server.
+		set_metric load1 1.25
+		new_value() { "$WORK/bitstort" device show native1 | jq -e '.metrics.load1 == 1.25' >/dev/null; }
+		wait_for 30 "the next sample, with the new value" new_value
+		[ "$("$WORK/bitstort" device metrics native1 1 | jq '.series.load1 | length')" -ge 2 ] ||
+			fail "the samples are not in the metrics of the device"
+		stop_swupdate
+		NATIVE_CFG="$KEEP_CFG"
+		start_native "-c 2"
+	fi
 
 	if [ -n "${SWUPDATE_DELTA:-}" ]; then
 		step "native protocol: delta update"

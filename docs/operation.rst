@@ -603,7 +603,7 @@ switches this on by saying how often a sample is wanted::
   with a letter: ``load1``, ``mem_free_mb``, ``temp_c``. The server does
   not know what a name means; it helps to put the unit into it.
 - A sample comes one of two ways, and both end in the same place. Over
-  the native protocol the device sends a ``metrics`` message; the
+  the native protocol SWUpdate sends a ``metrics`` message; the
   ``welcome`` tells it how often. Or a program on the device posts it,
   with the login of the device::
 
@@ -622,8 +622,52 @@ switches this on by saying how often a sample is wanted::
 - The latest sample is part of the device: ``metrics`` and
   ``metrics_at`` in what ``bitstort device show`` prints.
 
-Not there yet: sending the samples from SWUpdate itself, alerts when a
-value leaves its range, and metrics in the Prometheus export.
+SWUpdate measures nothing itself. With the backend for the native
+protocol it sends the variables of a namespace of libubootenv, and a
+program on the device fills that namespace; who may write there is
+ruled by libubootenv. The namespace is named in ``swupdate.cfg``::
+
+    globals :
+    {
+        fwenv-config-location = "/etc/fw_env.yaml";
+    };
+    bitstort :
+    {
+        metrics-namespace = "metrics";
+    };
+
+and is a set of its own in the configuration of libubootenv. The values
+change often, so the set belongs on a file in memory, not on flash::
+
+    metrics:
+      size : 0x1000
+      lockfile : /run/metrics.lock
+      devices:
+        - path : /run/metrics.env
+
+    # once after each start: the file, and an empty set in it
+    truncate -s 4096 /run/metrics.env
+    fw_setenv -c /etc/fw_env.yaml -m metrics -f /dev/null started 1
+    # then, whenever there is a new value
+    fw_setenv -c /etc/fw_env.yaml -m metrics load1 0.42
+
+- A variable is sent when its name is a name for a value and its value
+  is a number; anything else in the namespace is left out.
+- SWUpdate sends what it finds. A value that nobody updates any more is
+  sent again and again: a program that stops measuring should remove its
+  variables.
+- Without ``metrics-namespace`` SWUpdate sends nothing, whatever the
+  server asks for.
+
+For a device that uses hawkBit's protocol, and as an example of posting
+samples, ``contrib/metrics/bitstort-metrics.sh`` reads a few values
+from ``/proc`` (load, memory, uptime, CPU usage, free space, a
+temperature) and posts them at the interval the server names::
+
+    BITSTORT_TARGET_TOKEN=... bitstort-metrics.sh https://bitstort.example.com acme dev42
+
+Not there yet: alerts when a value leaves its range, and metrics in the
+Prometheus export.
 
 Groups
 ======

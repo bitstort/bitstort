@@ -1,0 +1,239 @@
+From d54c454f26cfae7335a7eeb5e7c365a9833849a3 Mon Sep 17 00:00:00 2001
+From: Stefano Babic <stefano.babic@swupdate.org>
+Date: Mon, 28 Dec 2026 14:09:38 +0100
+Subject: [PATCH] suricatta: bitstort: send metrics from a namespace of
+ libubootenv
+
+A Bitstort server can ask its devices for metrics: numbers about the
+device, such as its load or a temperature, that it keeps and shows as
+charts. The server names the interval in welcome.
+
+SWUpdate does not measure anything. It sends the variables of a
+namespace of libubootenv, named by metrics-namespace in the bitstort
+section of the configuration file. A program on the device fills the
+namespace with fw_setenv or with the library, and who may write there
+is ruled by libubootenv. Without the setting nothing is sent.
+
+A variable is sent when its name is one the server takes and its value
+is a number; a sample has at most 32 values. The time of the next
+sample outlives a connection, so a device that reconnects often does
+not send more than it was asked to.
+
+Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
+---
+ doc/source/suricatta.rst    |  39 +++++++++++++
+ suricatta/server_bitstort.c | 106 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 145 insertions(+)
+
+diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
+index 10d5b4d2..0363c341 100644
+--- a/doc/source/suricatta.rst
++++ b/doc/source/suricatta.rst
+@@ -760,6 +760,45 @@ bootloader's environment: their values are reported to the server as the
+ running slot and the boot counter. The attributes are read from the
+ ``identify`` section.
+ 
++The server can ask for metrics: numbers about the device, such as its load
++or a temperature. SWUpdate does not measure anything itself. It sends the
++variables of a namespace of libubootenv, named by ``metrics-namespace`` in
++the ``bitstort`` section, at the interval the server names; without the
++setting nothing is sent. ::
++
++    globals :
++    {
++        fwenv-config-location = "/etc/fw_env.yaml";
++    };
++    bitstort :
++    {
++        metrics-namespace = "metrics";
++    };
++
++The namespace is a set of its own in the YAML configuration of libubootenv,
++and a program on the device fills it, with ``fw_setenv`` or with the
++library. Who may write the values is ruled by libubootenv and by the
++permissions of the files. The values change often: put the set on a file in
++a filesystem in memory, not on flash. ::
++
++    metrics:
++      size : 0x1000
++      lockfile : /run/metrics.lock
++      devices:
++        - path : /run/metrics.env
++
++    # once after each start: the file, and an empty set in it
++    truncate -s 4096 /run/metrics.env
++    fw_setenv -c /etc/fw_env.yaml -m metrics -f /dev/null started 1
++    # then, whenever there is a new value
++    fw_setenv -c /etc/fw_env.yaml -m metrics load1 0.42
++
++A variable is sent when its name is up to 40 characters of ``a-z``, ``0-9``,
++``_`` and ``.`` starting with a letter, and its value is a number; anything
++else is left out, as is what goes beyond 32 values. SWUpdate sends what it
++finds: a value that is no longer updated is sent again and again, so a
++program that stops measuring should remove its variables.
++
+ With ``-K`` (``CONFIG_SURICATTA_BITSTORT_KEY``, it needs OpenSSL) the device
+ enrols with a key of its own and no token has to be put on it. The file
+ holds an ECDSA P-256 private key in PEM; if it is missing, the key is
+diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
+index 3673ea64..6d22f2e3 100644
+--- a/suricatta/server_bitstort.c
++++ b/suricatta/server_bitstort.c
+@@ -128,6 +128,7 @@ static struct {
+ 	char *slotvar;
+ 	char *bootcountvar;
+ 	struct dict identify;
++	char *metrics_ns;		/* namespace with the metrics; none: nothing is sent */
+ 	channel_t *channel;
+ 
+ 	/*
+@@ -165,6 +166,8 @@ static struct {
+ 	time_t last_ping;
+ 	time_t next_connect;
+ 	int backoff;
++	int metrics_interval;		/* 0: the server wants no metrics */
++	time_t next_metrics;
+ 	char *rxbuf;
+ 	size_t rxlen;
+ 	bool rxdrop;
+@@ -673,6 +676,84 @@ static void send_hello(void)
+ /*
+  * Messages of the server, websocket thread
+  */
++/*
++ * Metrics: numbers about the device, sent when the server asks for them
++ * in welcome. SWUpdate does not measure anything: it sends the variables
++ * of a namespace of libubootenv, which a program on the device fills
++ * (fw_setenv -m <namespace>, or the library). Who may write them is
++ * ruled there.
++ */
++#define METRICS_MAX		32	/* values in a sample */
++#define METRICS_NAME_MAX	40
++
++static bool metric_name_valid(const char *name)
++{
++	size_t i, len = strlen(name);
++
++	if (!len || len > METRICS_NAME_MAX || name[0] < 'a' || name[0] > 'z')
++		return false;
++	for (i = 1; i < len; i++) {
++		char c = name[i];
++
++		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++		      c == '_' || c == '.'))
++			return false;
++	}
++	return true;
++}
++
++static void send_metrics(void)
++{
++	struct uboot_ctx *ctx = NULL;
++	json_object *json, *values;
++	void *entry = NULL;
++	int count = 0;
++
++	if (swupdate_vars_initialize(&ctx, srv.metrics_ns)) {
++		if (ctx)
++			libuboot_exit(ctx);
++		return;
++	}
++
++	values = json_object_new_object();
++	while ((entry = libuboot_iterator(ctx, entry)) != NULL) {
++		const char *name = libuboot_getname(entry);
++		const char *value = libuboot_getvalue(entry);
++		char *end;
++		double number;
++
++		if (!name || !value)
++			continue;
++		errno = 0;
++		number = strtod(value, &end);
++		if (!metric_name_valid(name) || end == value || *end != '\0' ||
++		    errno == ERANGE || number != number ||
++		    number - number != 0) {
++			TRACE("Metrics: %s=%s is not a name with a number, not sent",
++			      name, value);
++			continue;
++		}
++		if (count == METRICS_MAX) {
++			WARN("Metrics: more than %d values in %s, the rest is not sent",
++			     METRICS_MAX, srv.metrics_ns);
++			break;
++		}
++		json_object_object_add(values, name, json_object_new_double(number));
++		count++;
++	}
++	libuboot_close(ctx);
++	libuboot_exit(ctx);
++
++	if (!count) {
++		json_object_put(values);
++		return;
++	}
++	json = json_object_new_object();
++	json_object_object_add(json, "type", json_object_new_string("metrics"));
++	json_object_object_add(json, "values", values);
++	send_json(json);
++}
++
+ static void handle_welcome(json_object *json)
+ {
+ 	json_object *obj;
+@@ -687,6 +768,13 @@ static void handle_welcome(json_object *json)
+ 	}
+ 	if (json_object_object_get_ex(json, "open", &obj))
+ 		open = json_object_get_int(obj);
++	/* How often the server wants metrics; not at all without it */
++	srv.metrics_interval = 0;
++	if (srv.metrics_ns && json_object_object_get_ex(json, "metrics", &obj)) {
++		int interval = json_object_get_int(obj);
++		if (interval >= 10 && interval <= 86400)
++			srv.metrics_interval = interval;
++	}
+ 
+ 	srv.welcomed = true;
+ 	srv.backoff = RECONNECT_MIN;
+@@ -1203,6 +1291,14 @@ static void *ws_thread(void __attribute__ ((__unused__)) *data)
+ 				srv.last_ping = now;
+ 				ws_queue(LWS_WRITE_PING, NULL, 0, false);
+ 			}
++			/*
++			 * The time of the next sample outlives a connection: a
++			 * device that reconnects often does not send more.
++			 */
++			if (srv.metrics_interval && now >= srv.next_metrics) {
++				srv.next_metrics = now + srv.metrics_interval;
++				send_metrics();
++			}
+ 		}
+ 
+ #if LWS_LIBRARY_VERSION_NUMBER >= 4001000
+@@ -1523,6 +1619,10 @@ static int server_bitstort_settings(void *elem, void  __attribute__ ((__unused__
+ 	if (strlen(tmp))
+ 		SETSTRING(srv.keyfile, tmp);
+ 	/* Variables of the bootloader with the running slot and the boot counter */
++	/* Namespace of libubootenv with the metrics to send */
++	GET_FIELD_STRING_RESET(LIBCFG_PARSER, elem, "metrics-namespace", tmp);
++	if (strlen(tmp))
++		SETSTRING(srv.metrics_ns, tmp);
+ 	GET_FIELD_STRING_RESET(LIBCFG_PARSER, elem, "slot-variable", tmp);
+ 	if (strlen(tmp))
+ 		SETSTRING(srv.slotvar, tmp);
+@@ -1629,6 +1729,12 @@ static server_op_res_t server_start(const char *fname, int argc, char *argv[])
+ 		suricatta_print_help();
+ 		return SERVER_EINIT;
+ 	}
++	if (srv.metrics_ns && !swupdate_vars_namespace_exists(srv.metrics_ns)) {
++		ERROR("metrics-namespace %s is not in %s, no metrics are sent",
++		      srv.metrics_ns, get_fwenv_config());
++		free(srv.metrics_ns);
++		srv.metrics_ns = NULL;
++	}
+ 	if (srv.targettoken && srv.gatewaytoken) {
+ 		ERROR("both target and gateway tokens have been provided, "
+ 		      "but just one at a time is supported.");
+-- 
+2.53.0
+

@@ -95,7 +95,8 @@ Messages of the device
 
 ``metrics``
     Numbers the device reports about itself, if the ``welcome`` asked
-    for them. ::
+    for them. SWUpdate takes them from a namespace of libubootenv that a
+    program on the device fills. ::
 
         {"type": "metrics", "values": {"load1": 0.4, "mem_free_mb": 212}}
 

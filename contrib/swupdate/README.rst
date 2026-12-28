@@ -12,6 +12,10 @@ the licence of this repository. They were made against SWUpdate commit
 - ``0001-suricatta-add-a-backend-for-Bitstort.patch``: the backend.
 - ``0002-suricatta-bitstort-enrol-with-a-device-key.patch``: enrolment
   with a key the device creates, in place of a token.
+- ``0003-suricatta-bitstort-send-metrics.patch``: metrics. SWUpdate
+  sends the variables of a namespace of libubootenv, which a program on
+  the device fills; ``metrics-namespace`` in the ``bitstort`` section of
+  the configuration file names it.
 
 ::
 
@@ -34,4 +38,5 @@ builds it with ``test/swupdate_defconfig``; the pipeline in
 
 ``test/acceptance.sh`` runs the native scenarios when the SWUpdate binary it
 is given has this backend, and the scenarios with a device key when the
-binary knows ``--keyfile``.
+binary knows ``--keyfile``, and the scenario with metrics when
+``fw_setenv`` of libubootenv is there.
