@@ -28,7 +28,7 @@
 <h2>New device</h2>
 <form method="post" action="/ui/t/{{$t}}/do/device-create" class="row">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Device id <input name="controller_id" required pattern="[A-Za-z0-9_.:@\-]{1,128}"></label>
+  <label>Device id <input name="controller_id" required pattern="[A-Za-z0-9_.:@\-]{1,128}" title="Letters, digits, _ . : @ and - only; at most 128 characters; no spaces"></label>
   <label>Name <input name="name"></label>
   <button>Create device</button>
 </form>

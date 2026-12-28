@@ -47,9 +47,9 @@
 <h2>New rule</h2>
 <form method="post" action="/ui/t/{{$t}}/do/alert-rule-create" class="stack">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
-  <label>Metric <input name="metric" required pattern="[a-z][a-z0-9_.]{0,39}" placeholder="temp_c"></label>
+  <label>Metric <input name="metric" required pattern="[a-z][a-z0-9_.]{0,39}" title="Small letters, digits, _ and . only, beginning with a letter; at most 40 characters" placeholder="temp_c"></label>
   <label>Alert when a sample is <select name="op"><option value="above">above</option><option value="below">below</option></select></label>
-  <label>Limit <input name="threshold" required inputmode="decimal" pattern="-?[0-9]+([.][0-9]+)?" placeholder="80"></label>
+  <label>Limit <input name="threshold" required inputmode="decimal" pattern="-?[0-9]+([.][0-9]+)?" title="A number, such as 80 or 49.5" placeholder="80"></label>
   <label>Devices <select name="group"><option value="">all</option>{{range .Data.groups}}<option value="{{.name}}">group {{.name}}</option>{{end}}</select></label>
   <button>Create rule</button>
 </form>

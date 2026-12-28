@@ -35,7 +35,7 @@
 <h2>New channel</h2>
 <form method="post" action="/ui/t/{{$t}}/do/channel-create" class="row">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/ui/t/{{$t}}/channels">
-  <label>Name <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}" placeholder="stable"></label>
+  <label>Name <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}" title="Letters, digits, _ . and - only, beginning with a letter or digit; at most 63 characters; no spaces" placeholder="stable"></label>
   <button>Create channel</button>
 </form>
 {{end}}
