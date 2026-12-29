@@ -535,6 +535,7 @@ func (s *Server) rollbackRollout(m *mgmtCtx) (int, any, error) {
 	}
 	rows, err := m.tx.Query(m.ctx(), `SELECT a.device_id, a.previous_release_id, a.kind
 		FROM actions a JOIN devices d ON d.id = a.device_id
+		JOIN releases p ON p.id = a.previous_release_id AND p.deleted_at IS NULL
 		WHERE a.rollout_id = $1 AND a.status = 'finished' AND a.previous_release_id IS NOT NULL
 		AND d.installed_release_id = a.release_id AND NOT d.disabled ORDER BY a.id`, id)
 	if err != nil {
@@ -593,6 +594,14 @@ func (s *Server) rollbackDevice(m *mgmtCtx) (int, any, error) {
 	}
 	if err != nil {
 		return 0, nil, err
+	}
+	var deleted bool
+	if err := m.tx.QueryRow(m.ctx(), `SELECT deleted_at IS NOT NULL FROM releases WHERE id = $1`, previous).
+		Scan(&deleted); err != nil {
+		return 0, nil, err
+	}
+	if deleted {
+		return 0, nil, errf(http.StatusConflict, "the previous release of this device was deleted")
 	}
 	id, err := assign(m.ctx(), m.tx, m.tenant.ID, deviceID, previous, kind, m.caller.actor(), nil, retryRule{}, nil)
 	if err != nil {

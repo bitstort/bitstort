@@ -485,8 +485,18 @@ paths:
         default:
           $ref: "#/components/responses/Error"
     delete:
-      summary: "Delete a release that was never deployed"
-      description: "Role: operator."
+      summary: "Delete a release"
+      description: >-
+        Role: operator. A release that was never deployed is removed. One
+        that was deployed loses its files and is marked as deleted
+        (deleted_at); its deployments stay. Refused with 409 while a
+        channel publishes it, a deployment of it is open, a rollout of it
+        is under way, or a device runs it.
+      parameters:
+        - name: force
+          in: query
+          schema: {type: boolean}
+          description: Delete also when devices still run the release.
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

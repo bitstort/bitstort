@@ -935,8 +935,9 @@ func (s *Server) deleteDevice(m *mgmtCtx) (int, any, error) {
 func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 	var name, version string
 	var created time.Time
-	err := m.tx.QueryRow(m.ctx(), `SELECT name, version, created_at FROM releases WHERE id = $1`, id).
-		Scan(&name, &version, &created)
+	var deleted *time.Time
+	err := m.tx.QueryRow(m.ctx(), `SELECT name, version, created_at, deleted_at FROM releases WHERE id = $1`, id).
+		Scan(&name, &version, &created, &deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -961,8 +962,13 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 		artifacts = append(artifacts, map[string]any{"filename": filename, "kind": kind, "size": size,
 			"sha1": sha1, "md5": md5, "sha256": sha256})
 	}
-	return map[string]any{"id": id, "name": name, "version": version, "created_at": created,
-		"artifacts": artifacts, "deployable": deployable}, rows.Err()
+	out := map[string]any{"id": id, "name": name, "version": version, "created_at": created,
+		"artifacts": artifacts, "deployable": deployable}
+	// A deleted release is still there for the deployments it had.
+	if deleted != nil {
+		out["deleted_at"] = *deleted
+	}
+	return out, rows.Err()
 }
 
 func (m *mgmtCtx) releaseID() (int64, error) {
@@ -974,7 +980,7 @@ func (m *mgmtCtx) releaseID() (int64, error) {
 }
 
 func (s *Server) listReleases(m *mgmtCtx) (int, any, error) {
-	rows, err := m.tx.Query(m.ctx(), `SELECT id FROM releases ORDER BY id DESC LIMIT 1000`)
+	rows, err := m.tx.Query(m.ctx(), `SELECT id FROM releases WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1000`)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1034,8 +1040,26 @@ func (s *Server) getRelease(m *mgmtCtx) (int, any, error) {
 }
 
 // deleteRelease removes a release that was never deployed, with its files.
+// deleteRelease removes a release. One that was never deployed goes
+// entirely. One that was deployed loses its files and is marked as
+// deleted: the deployments it had still name it. That is refused while
+// something still needs the release; that devices still run it can be
+// overruled with force, for devices that never come back.
 func (s *Server) deleteRelease(m *mgmtCtx) (int, any, error) {
 	id, err := m.releaseID()
+	if err != nil {
+		return 0, nil, err
+	}
+	// force: also when devices still have it as their software.
+	force := m.r.URL.Query().Get("force") == "true"
+	var name, version string
+	var gone, used bool
+	err = m.tx.QueryRow(m.ctx(), `SELECT name, version, deleted_at IS NOT NULL,
+		EXISTS (SELECT 1 FROM actions WHERE release_id = r.id) OR EXISTS (SELECT 1 FROM rollouts WHERE release_id = r.id)
+		FROM releases r WHERE id = $1 FOR UPDATE`, id).Scan(&name, &version, &gone, &used)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && gone) {
+		return 0, nil, store.ErrNotFound
+	}
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1047,32 +1071,52 @@ func (s *Server) deleteRelease(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	// A savepoint, so that a refused delete leaves the transaction usable.
-	sp, err := m.tx.Begin(m.ctx())
-	if err != nil {
-		return 0, nil, err
-	}
-	tag, err := sp.Exec(m.ctx(), `DELETE FROM releases WHERE id = $1`, id)
-	if isForeignKeyViolation(err) {
-		sp.Rollback(m.ctx())
+	var channel string
+	err = m.tx.QueryRow(m.ctx(), `SELECT name FROM channels WHERE release_id = $1 ORDER BY name LIMIT 1`, id).Scan(&channel)
+	if err == nil {
 		return 0, nil, errf(http.StatusConflict,
-			"the release has deployments, or is published in a channel, and is kept")
+			fmt.Sprintf("the release is published in channel %q: take it away there first", channel))
 	}
-	if err != nil {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, err
 	}
-	if err := sp.Commit(m.ctx()); err != nil {
+	if used {
+		var open, rollouts, devices int
+		if err := m.tx.QueryRow(m.ctx(), `SELECT
+			(SELECT count(*) FROM actions WHERE release_id = $1 AND status IN `+store.ActiveStatuses+`),
+			(SELECT count(*) FROM rollouts WHERE release_id = $1 AND status NOT IN ('finished', 'stopped')),
+			(SELECT count(*) FROM devices WHERE installed_release_id = $1)`, id).
+			Scan(&open, &rollouts, &devices); err != nil {
+			return 0, nil, err
+		}
+		switch {
+		case open > 0:
+			return 0, nil, errf(http.StatusConflict,
+				fmt.Sprintf("%d deployments of the release are still open: cancel them first", open))
+		case rollouts > 0:
+			return 0, nil, errf(http.StatusConflict,
+				fmt.Sprintf("%d rollouts of the release are not through: stop them first", rollouts))
+		case devices > 0 && !force:
+			// Devices that are lost never report another release.
+			return 0, nil, errf(http.StatusConflict, fmt.Sprintf(
+				"%d devices run this release: it is kept as long as one does, unless the delete is forced", devices))
+		}
+		if _, err := m.tx.Exec(m.ctx(), `DELETE FROM artifacts WHERE release_id = $1`, id); err != nil {
+			return 0, nil, err
+		}
+		if _, err := m.tx.Exec(m.ctx(), `UPDATE releases SET deleted_at = now() WHERE id = $1`, id); err != nil {
+			return 0, nil, err
+		}
+	} else if _, err := m.tx.Exec(m.ctx(), `DELETE FROM releases WHERE id = $1`, id); err != nil {
 		return 0, nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return 0, nil, store.ErrNotFound
 	}
 	for _, sha := range blobs {
 		if err := s.removeBlobIfUnused(m.ctx(), m.tx, m.tenant.ID, sha); err != nil {
 			return 0, nil, err
 		}
 	}
-	return http.StatusNoContent, nil, m.audit("release.deleted", map[string]any{"release": id})
+	return http.StatusNoContent, nil, m.audit("release.deleted", map[string]any{"release": id,
+		"name": name, "version": version, "history_kept": used, "forced": force})
 }
 
 // removeBlobIfUnused deletes a stored file no artifact of the tenant
@@ -1122,7 +1166,7 @@ func (s *Server) upload(r *http.Request, filename string, body io.Reader) (map[s
 	// Check the release before taking the upload.
 	err = s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
 		var exists bool
-		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM releases WHERE id = $1)`,
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM releases WHERE id = $1 AND deleted_at IS NULL)`,
 			releaseID).Scan(&exists); err != nil {
 			return err
 		}

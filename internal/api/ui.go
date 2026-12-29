@@ -761,7 +761,15 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			msg = "Release created. Upload its files."
 		}
 	case "release-delete":
-		_, err = s.call(r, "", s.deleteRelease, nil, "release", f("release"))
+		del := r
+		if f("force") == "true" {
+			// The API takes it as a parameter of the address.
+			del = r.Clone(r.Context())
+			u := *r.URL
+			u.RawQuery = "force=true"
+			del.URL = &u
+		}
+		_, err = s.call(del, "", s.deleteRelease, nil, "release", f("release"))
 		msg = "Release deleted."
 		if err != nil {
 			back = uiBack(r, "onerror", back)

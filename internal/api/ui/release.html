@@ -2,7 +2,8 @@
 {{$t := .Tenant}}{{$r := .Data.release}}{{$back := printf "/ui/t/%s/releases/%s" .Tenant (n $r.id)}}
 <p class="crumb"><a href="/ui/t/{{$t}}/releases">Releases</a></p>
 <h1>{{$r.name}} {{$r.version}}</h1>
-<p>Created {{ts $r.created_at}}.{{if not $r.deployable}} It cannot be deployed until it has a <code>.swu</code>.{{end}}</p>
+{{if $r.deleted_at}}<p>Created {{ts $r.created_at}}, <span class="state error">deleted</span> {{ts $r.deleted_at}}. Its files are gone; it is kept because deployments refer to it.</p>
+{{else}}<p>Created {{ts $r.created_at}}.{{if not $r.deployable}} It cannot be deployed until it has a <code>.swu</code>.{{end}}</p>{{end}}
 <h2>Files</h2>
 {{if $r.artifacts}}
 <table>
@@ -10,7 +11,7 @@
 <tbody>{{range $r.artifacts}}<tr><td>{{.filename}}</td><td>{{.kind}}</td><td class="num">{{bytes .size}}</td><td><code>{{.sha256}}</code></td></tr>{{end}}</tbody>
 </table>
 {{else}}<p class="muted">No file yet.</p>{{end}}
-{{if .CanEdit}}
+{{if and .CanEdit (not $r.deleted_at)}}
 <h2>Upload a file</h2>
 <form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row" data-upload>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -23,7 +24,9 @@
 <form method="post" action="/ui/t/{{$t}}/do/release-delete">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/ui/t/{{$t}}/releases">
   <input type="hidden" name="release" value="{{n $r.id}}"><input type="hidden" name="onerror" value="{{$back}}">
+  <label class="check"><input type="checkbox" name="force" value="true"> Also if devices still run it</label>
   <button class="danger">Delete release</button>
 </form>
+<p class="hint">A release that was deployed can be deleted when nothing needs it any more: no open deployment, no rollout under way, no channel, and no device that runs it. Its files are removed; its deployments stay in the history. Tick the box for devices that are lost and will never report other software.</p>
 {{end}}
 {{end}}

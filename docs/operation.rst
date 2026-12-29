@@ -428,6 +428,24 @@ A release is one ``.swu`` file, plus one ``.zck`` file for each artifact
 delivered as delta update. Files can be added until the release is first
 deployed.
 
+A release that was never deployed can be deleted at any time. One that
+was deployed can be deleted when nothing needs it any more:
+
+- no deployment of it is open, and no rollout of it is under way,
+- no channel publishes it,
+- no device runs it.
+
+Its files are then removed, which frees the storage, and it leaves the
+list of releases. Its deployments stay in the history and still say which
+release they brought; its name and version can be given to a new release.
+A device that moved on from it can no longer be brought back to it.
+
+A device that is lost keeps the release it last reported for good. For
+that case the delete can be forced: in the UI with the box "Also if
+devices still run it", on the command line with
+``bitstort release delete -force ID``. Open deployments, rollouts and
+channels are not overruled by it.
+
 A deployment gives one release to one device. A device has at most one
 open deployment; a new one cancels the open one. The device reports progress while it installs; the final result
 arrives after it restarted into the new software and SWUpdate confirmed

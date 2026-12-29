@@ -58,7 +58,7 @@ const usage = `usage: bitstort <command>
                                         deploy the release to the channel's devices
   channel unpublish NAME                the channel has no release
 
-  release list | show ID | create NAME VERSION | delete ID
+  release list | show ID | create NAME VERSION | delete [-force] ID
   release upload ID FILE                a .swu or .zck file
 
   deploy [-retries N] [-retry-wait TIME] [-window W] DEVICE RELEASE-ID [soft]
@@ -384,8 +384,12 @@ func main() {
 		need(rest, 2, "release create NAME VERSION")
 		request("POST", tenant()+"/releases", map[string]string{"name": rest[0], "version": rest[1]})
 	case "release delete":
-		need(rest, 1, "release delete ID")
-		request("DELETE", tenant()+"/releases/"+esc(rest[0]), nil)
+		force := ""
+		if len(rest) > 0 && rest[0] == "-force" {
+			force, rest = "?force=true", rest[1:]
+		}
+		need(rest, 1, "release delete [-force] ID")
+		request("DELETE", tenant()+"/releases/"+esc(rest[0])+force, nil)
 	case "release upload":
 		need(rest, 2, "release upload ID FILE")
 		f, err := os.Open(rest[1])
