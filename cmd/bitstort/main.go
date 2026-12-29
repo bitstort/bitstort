@@ -61,7 +61,7 @@ const usage = `usage: bitstort <command>
   release list | show ID | create NAME VERSION | delete [-force] ID
   release upload ID FILE                a .swu or .zck file
 
-  deploy [-retries N] [-retry-wait TIME] [-window W] DEVICE RELEASE-ID [soft]
+  deploy [-retries N] [-retry-wait TIME] [-window W] [-log] DEVICE RELEASE-ID [soft]
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
@@ -553,10 +553,14 @@ func main() {
 		case "deploy":
 			fs := flag.NewFlagSet("deploy", flag.ExitOnError)
 			retry := retryFlags(fs)
+			log := fs.Bool("log", false, "ask the device for the log of the installation also when it goes well")
 			fs.Parse(rest)
 			rest = fs.Args()
-			need(rest, 2, "deploy [-retries N] [-retry-wait TIME] [-window W] DEVICE RELEASE-ID [soft]")
+			need(rest, 2, "deploy [-retries N] [-retry-wait TIME] [-window W] [-log] DEVICE RELEASE-ID [soft]")
 			body := map[string]any{"controller_id": rest[0], "release_id": number(rest[1], "RELEASE-ID")}
+			if *log {
+				body["log"] = true
+			}
 			if len(rest) > 2 {
 				body["type"] = rest[2]
 			}

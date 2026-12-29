@@ -24,8 +24,9 @@ import (
 	"bitstort/internal/version"
 )
 
-// The web UI. It is rendered on the server. Its one script, upload.js,
-// shows how far an upload is; every page works without it. Every page
+// The web UI. It is rendered on the server. Its two scripts show how far
+// an upload is (upload.js) and keep the page of a running deployment up
+// to date (live.js); every page works without them. Every page
 // and every form goes through the handlers of the management API (call),
 // so a person in the UI may do exactly what the API lets them do.
 
@@ -36,7 +37,9 @@ var uiTemplates = func() map[string]*template.Template {
 	funcs := template.FuncMap{"version": version.String, "n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
 		"active":  func(status any) bool { return status == "scheduled" || status == "running" || status == "paused" },
 		"sysinfo": uiSystemInfo,
-		"open":    func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
+		// has: a value was given, even if it is 0.
+		"has":  func(v any) bool { return v != nil },
+		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
 			return map[string][]string{
 				"ready":     {"delete"},
@@ -151,14 +154,17 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "max-age=300")
 		w.Write(css)
 	})
-	// The only script: it shows how far the upload of a file is.
-	mux.HandleFunc("GET /ui/static/upload.js", func(w http.ResponseWriter, r *http.Request) {
-		js, _ := uiFS.ReadFile("ui/upload.js")
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "max-age=300")
-		w.Write(js)
-	})
+	// The two scripts: one shows how far the upload of a file is, the
+	// other keeps the page of a running deployment up to date.
+	for _, name := range []string{"upload.js", "live.js"} {
+		js, _ := uiFS.ReadFile("ui/" + name)
+		mux.HandleFunc("GET /ui/static/"+name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "max-age=300")
+			w.Write(js)
+		})
+	}
 	// The icon, and its variant with bright roots for a dark page.
 	for _, name := range []string{"logo.svg", "logo-dark.svg"} {
 		logo, _ := uiFS.ReadFile("ui/" + name)
@@ -747,6 +753,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 	case "deploy":
 		_, err = s.call(r, "", s.createDeployment, map[string]any{"controller_id": f("controller_id"),
 			"release_id": num("release_id"), "type": f("type"), "retries": num("retries"),
+			"log": f("log") == "true",
 			// Empty: a deployment by hand waits for no window.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		msg = "Deployment created."

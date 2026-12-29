@@ -620,7 +620,7 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	make_swu 5.0.0
 	RELEASE="$("$WORK/bitstort" release create image 5.0.0 | jq -r .id)"
 	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-5.0.0.swu" >/dev/null
-	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	ACTION="$("$WORK/bitstort" deploy -log native1 "$RELEASE" | jq -r .id)"
 	# Polling is an hour: only a push gets it there in seconds.
 	wait_for 15 "release 5.0.0 on the device" grep -q "release 5.0.0" "$WORK/target/hello.txt"
 	# What the device runs; a later scenario may install another release.
@@ -630,6 +630,13 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	}
 	wait_for 10 "the device to report the install" reported_installed
 	deployment_now running || fail "the deployment is not open while the device waits for the restart"
+	# SWUpdate said how far it was, step by step, and sent the log that
+	# the deployment asked for.
+	"$WORK/bitstort" deployment show "$ACTION" |
+		jq -e '.progress.download == 100 and .progress.install == 100 and .progress.steps >= 1 and .progress.step == .progress.steps' >/dev/null ||
+		fail "the progress of the installation is not on the server: $("$WORK/bitstort" deployment show "$ACTION" | jq -c .progress)"
+	"$WORK/bitstort" deployment show "$ACTION" | jq -e '.log_wanted and (.log | length > 0)' >/dev/null ||
+		fail "the log of the installation was asked for and is not on the server"
 	stop_swupdate
 
 	step "native protocol: after the restart the device confirms"
@@ -637,6 +644,21 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	wait_for 20 "the deployment to finish" deployment_now finished
 	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "5.0.0"' >/dev/null ||
 		fail "the device does not show release 5.0.0 as installed"
+
+	step "native protocol: a good installation sends its log only when asked"
+	make_swu 5.0.1
+	RELEASE="$("$WORK/bitstort" release create image 5.0.1 | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-5.0.1.swu" >/dev/null
+	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	wait_for 15 "release 5.0.1 on the device" grep -q "release 5.0.1" "$WORK/target/hello.txt"
+	NATIVE_INSTALLED=5.0.1
+	wait_for 10 "the device to report the install" reported_installed
+	"$WORK/bitstort" deployment show "$ACTION" |
+		jq -e '(.log_wanted | not) and .log == "" and .progress.install == 100' >/dev/null ||
+		fail "a deployment that did not ask for the log: $("$WORK/bitstort" deployment show "$ACTION" | jq -c '{log_wanted, log, progress}')"
+	stop_swupdate
+	start_native "-c 2"
+	wait_for 20 "the deployment to finish" deployment_now finished
 
 	if command -v fw_setenv >/dev/null; then
 		step "native protocol: SWUpdate sends the metrics it finds in a namespace of libubootenv"

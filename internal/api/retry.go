@@ -100,6 +100,11 @@ func retryFailed(ctx context.Context, tx pgx.Tx, tenantID, actionID int64) (int6
 		Scan(&id, &notBefore); err != nil {
 		return 0, err
 	}
+	// Who followed the first try follows the next one.
+	if _, err := tx.Exec(ctx, `UPDATE actions SET want_log = (SELECT want_log FROM actions WHERE id = $2)
+		WHERE id = $1`, id, actionID); err != nil {
+		return 0, err
+	}
 	// The rollout counts the device by its latest deployment: open again,
 	// not failed.
 	if rolloutID != nil {

@@ -546,6 +546,7 @@ paths:
                 retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
                 maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. The device is not offered the deployment while the window is closed. The text tenant takes the tenant's window. Left out: no window"}
+                log: {type: boolean, description: "Default false. Ask the device for the log of the installation also when it goes well; a failed installation sends its log anyway. Native protocol only. A deployment then shows log_wanted, and log once the device sent it. A deployment also shows progress: download and install in percent and, from a device that says so, step, steps and image"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

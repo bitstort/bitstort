@@ -82,6 +82,11 @@ type msgIn struct {
 	Key        string             `json:"key"`
 	Signature  string             `json:"signature"`
 	Values     map[string]float64 `json:"values"`
+	Download   *int               `json:"download"`
+	Install    *int               `json:"install"`
+	Step       int                `json:"step"`
+	Steps      int                `json:"steps"`
+	Image      string             `json:"image"`
 }
 
 // errDropped ends the transaction of a message that is not kept.
@@ -492,8 +497,22 @@ func (c *nativeConn) deployMessage(ctx context.Context, tx pgx.Tx, act ddiAction
 				url.PathEscape(filename) + "?e=" + strconv.FormatInt(expires, 10) + "&s=" +
 				c.s.signDownload(c.tenant.ID, c.dev.ControllerID, act.ReleaseID, filename, expires)})
 	}
-	return map[string]any{"type": "deploy", "deployment": act.ID, "kind": act.Kind,
-		"release": map[string]string{"name": name, "version": version}, "artifacts": artifacts}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	out := map[string]any{"type": "deploy", "deployment": act.ID, "kind": act.Kind,
+		"release": map[string]string{"name": name, "version": version}, "artifacts": artifacts}
+	// Somebody follows this deployment: the log of a good installation
+	// is wanted as well.
+	var wantLog bool
+	if err := tx.QueryRow(ctx, `SELECT want_log FROM actions WHERE id = $1`, act.ID).Scan(&wantLog); err != nil {
+		return nil, err
+	}
+	if wantLog {
+		out["log"] = true
+	}
+	return out, nil
 }
 
 // handle deals with one message of the device after hello.
@@ -509,6 +528,8 @@ func (c *nativeConn) handle(ctx context.Context, m msgIn) error {
 			return err
 		case "log":
 			return c.log(ctx, tx, m)
+		case "progress":
+			return c.progress(ctx, tx, m)
 		case "attributes":
 			attrs, err := cleanAttributes(m.Attributes)
 			if err != nil {
@@ -630,10 +651,45 @@ func (c *nativeConn) status(ctx context.Context, tx pgx.Tx, m msgIn) (ended bool
 		m.State, finished, cnt, of, details); err != nil {
 		return false, err
 	}
+	// The last steps of the progress can be lost between the installer
+	// and this message: installed is all of it.
+	if m.State == "installed" {
+		if _, err := tx.Exec(ctx, `UPDATE actions SET progress = progress || '{"download": 100, "install": 100}'
+			WHERE id = $1 AND progress IS NOT NULL`, act.ID); err != nil {
+			return false, err
+		}
+	}
 	if isActive(status) {
 		return ended, nil
 	}
 	return true, actionClosed(ctx, tx, c.tenant.ID, c.dev, act, status)
+}
+
+// progress keeps how far the device is with a deployment that is open:
+// the latest values only, and no entry in the history.
+func (c *nativeConn) progress(ctx context.Context, tx pgx.Tx, m msgIn) error {
+	percent := func(p *int) int {
+		if p == nil {
+			return 0
+		}
+		return min(max(*p, 0), 100)
+	}
+	p := map[string]any{"download": percent(m.Download), "install": percent(m.Install)}
+	if m.Steps > 0 && m.Steps <= 10000 && m.Step >= 0 && m.Step <= m.Steps {
+		p["step"], p["steps"] = m.Step, m.Steps
+		if image := cleanText(m.Image, 256); image != "" {
+			p["image"] = image
+		}
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	// It does not count as a change of the deployment: the times that
+	// rollouts and time limits go by stay as they are.
+	_, err = tx.Exec(ctx, `UPDATE actions SET progress = $3::jsonb WHERE id = $1 AND device_id = $2
+		AND status IN `+store.ActiveStatuses, m.Deployment, c.dev.ID, string(raw))
+	return err
 }
 
 // log adds a piece of the device's log to a deployment.

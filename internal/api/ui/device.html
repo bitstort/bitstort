@@ -128,6 +128,7 @@
   <label>Type <select name="type"><option value="forced">forced</option><option value="soft">soft</option></select></label>
   <label>Retries if it fails <input name="retries" type="number" min="0" max="10" value="0" required></label>
   <label><span>Maintenance window (empty: now; <code>tenant</code>: the tenant's)</span> <input name="maintenance_window" placeholder="daily 01:00 4h UTC"></label>
+  <label class="check" title="A failed installation sends its log anyway. Tick this to get the log of a good one too, when you follow the update of this device."><input type="checkbox" name="log" value="true"> Send the log of the installation</label>
   <button>Deploy</button>
 </form>
 <form method="post" action="/ui/t/{{$t}}/do/device-rollback">

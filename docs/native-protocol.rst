@@ -89,7 +89,8 @@ Messages of the device
     States, in order: ``received``, ``downloading``, ``installing``,
     ``installed`` (waiting for the restart), then one of ``success``,
     ``failure``, ``canceled``, ``rejected``. ``progress`` is 0 to 100
-    within ``downloading`` and ``installing``. The last four end the
+    within ``downloading``; the server keeps each status in the history
+    of the deployment, so they are few. The last four end the
     deployment; the server answers them with ``ack``, and the device
     repeats an ending state after a reconnect until it got the ``ack``.
 
@@ -106,9 +107,25 @@ Messages of the device
     drops a sample that comes sooner than half the interval after the
     one before, or that was not asked for.
 
+``progress``
+    How far the deployment in work is, for somebody who watches it. ::
+
+        {"type": "progress", "deployment": 17, "download": 60,
+         "install": 35, "step": 2, "steps": 3, "image": "rootfs.ext4.gz"}
+
+    ``download`` is the share of the SWU that arrived and ``install``
+    the share of the installation over all its steps, both 0 to 100.
+    SWUpdate installs while it downloads, so both move at the same
+    time. ``step``, ``steps`` and ``image`` are SWUpdate's own count of
+    the steps and what the current one installs; they can be left out.
+    There is no answer. The server keeps the latest values only, and
+    only for a deployment that is open; ``installed`` completes them.
+    The backend sends it for a new step and for every five points.
+
 ``log``
-    The log of a failed update, in pieces of at most 32 KiB, sent before
-    the ``failure`` status. ::
+    The log of an installation, in pieces of at most 32 KiB: of a failed
+    one always, sent before the ``failure`` status, and of a good one if
+    the ``deploy`` asked for it, sent before ``installed``. ::
 
         {"type": "log", "deployment": 17, "seq": 0, "last": false,
          "text": "..."}
@@ -163,6 +180,10 @@ Messages of the server
 
     ``sha1`` is there because it is the checksum SWUpdate's download
     channel computes today.
+
+    ``"log": true`` is added when somebody wants the log of the
+    installation also if it goes well; see ``log``. It is left out
+    otherwise, as it is for the deployments of rollouts and channels.
 
     ``kind`` is ``forced`` or ``soft``. The backend passes it to the
     installer as ``forced`` or ``attempt``, as the hawkBit backend does

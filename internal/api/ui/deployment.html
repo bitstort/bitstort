@@ -1,7 +1,14 @@
 {{define "content"}}
 {{$t := .Tenant}}{{$d := .Data.deployment}}
 <p class="crumb"><a href="/ui/t/{{$t}}/devices/{{$d.controller_id}}">{{$d.controller_id}}</a></p>
+<div id="live"{{if open $d.status}} data-live{{end}}>
 <h1>Deployment {{n $d.id}} <span class="state {{$d.status}}">{{$d.status}}</span></h1>
+{{with $d.progress}}
+<table class="bars">
+<tr><th>Download</th><td><progress max="100" value="{{n .download}}"></progress></td><td class="num">{{n .download}} %</td><td></td></tr>
+{{if has .install}}<tr><th>Installation</th><td><progress max="100" value="{{n .install}}"></progress></td><td class="num">{{n .install}} %</td><td>{{if .steps}}step {{n .step}} of {{n .steps}}{{if .image}}: {{.image}}{{end}}{{end}}</td></tr>{{end}}
+</table>
+{{end}}
 <dl>
   <dt>Device</dt><dd><a href="/ui/t/{{$t}}/devices/{{$d.controller_id}}">{{$d.controller_id}}</a></dd>
   <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $d.release.id}}">{{$d.release.name}} {{$d.release.version}}</a></dd>
@@ -12,6 +19,7 @@
   {{if $d.retries_left}}<dt>Retries left</dt><dd>{{n $d.retries_left}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $d.created_at}}</dd>
   <dt>Last change</dt><dd>{{ts $d.updated_at}}</dd>
+  <dt>Log</dt><dd>{{if $d.log_wanted}}the device sends the log of the installation{{else}}only if the installation fails{{end}}</dd>
 </dl>
 {{if and .CanEdit (open $d.status)}}
 <form method="post" action="/ui/t/{{$t}}/do/deployment-cancel">
@@ -28,7 +36,7 @@
 {{range $d.history}}<tr>
   <td>{{ts .at}}</td><td>{{.source}}</td>
   <td>{{.execution}}{{if and .finished (ne .finished "none")}} · {{.finished}}{{end}}</td>
-  <td>{{range .details}}<div class="log">{{.}}</div>{{end}}</td>
+  <td>{{if has .progress_cnt}}<div class="log">{{n .progress_cnt}} %</div>{{end}}{{range .details}}<div class="log">{{.}}</div>{{end}}</td>
 </tr>{{end}}
 </tbody>
 </table>
@@ -36,4 +44,6 @@
 <h2>Log of the device</h2>
 <pre class="secret">{{$d.log}}</pre>
 {{end}}
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{end}}

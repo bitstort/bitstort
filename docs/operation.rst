@@ -452,6 +452,22 @@ arrives after it restarted into the new software and SWUpdate confirmed
 it. What the server shows is what the device last reported at a poll, so
 it can be as old as the polling interval.
 
+Following a deployment
+---------------------
+
+The page of a deployment shows how far it is with two bars, one for the
+download and one for the installation, and with the step SWUpdate is at
+and what it installs. While the deployment is open the page brings
+itself up to date every few seconds. A device that speaks DDI, or runs a
+backend without this, shows the download only.
+
+A device sends the log of its installer by itself when the installation
+fails. To get it for a good installation as well, tick "Send the log of
+the installation" when deploying to a device, or give ``-log`` to
+``bitstort deploy``. It is off unless asked for, and the deployments of
+rollouts and channels never ask: nobody reads the logs of a thousand
+devices that went well. The log is at the foot of the deployment's page.
+
 Rollback
 --------
 

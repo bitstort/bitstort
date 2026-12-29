@@ -16,6 +16,10 @@ the licence of this repository. They were made against SWUpdate commit
   sends the variables of a namespace of libubootenv, which a program on
   the device fills; ``metrics-namespace`` in the ``bitstort`` section of
   the configuration file names it.
+- ``0004-suricatta-bitstort-tell-how-far-an-installation-is.patch``:
+  progress. SWUpdate tells the server how far the download and the
+  installation are, step by step, and sends the log of a good
+  installation when the deployment asks for it.
 
 ::
 

@@ -1359,7 +1359,27 @@ func (s *Server) getDeployment(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	rows.Close()
-	// The device's log of a failed update, if it sent one.
+	// How far the device is. One that speaks the native protocol says
+	// it; for others the download is taken from what they reported.
+	var rawProgress []byte
+	var wantLog bool
+	if err := m.tx.QueryRow(m.ctx(), `SELECT progress, want_log FROM actions WHERE id = $1`, id).
+		Scan(&rawProgress, &wantLog); err != nil {
+		return 0, nil, err
+	}
+	d["log_wanted"] = wantLog
+	d["progress"] = nil
+	if rawProgress != nil {
+		d["progress"] = json.RawMessage(rawProgress)
+	} else {
+		for i := len(history) - 1; i >= 0; i-- {
+			if cnt, _ := history[i]["progress_cnt"].(*int); history[i]["execution"] == "downloading" && cnt != nil {
+				d["progress"] = map[string]any{"download": *cnt}
+				break
+			}
+		}
+	}
+	// The device's log: of a failed update, or of any if it was asked for.
 	var log string
 	err = m.tx.QueryRow(m.ctx(), `SELECT log FROM action_logs WHERE action_id = $1`, id).Scan(&log)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -1386,6 +1406,9 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 		// is open: a window, or "tenant" for the tenant's one. Left
 		// out, a deployment made by hand waits for no window.
 		MaintenanceWindow json.RawMessage `json:"maintenance_window"`
+		// Log asks the device for the log of the installation also
+		// when it goes well. A failed one sends its log anyway.
+		Log bool `json:"log"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -1430,8 +1453,13 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	if in.Log {
+		if _, err := m.tx.Exec(m.ctx(), `UPDATE actions SET want_log = true WHERE id = $1`, id); err != nil {
+			return 0, nil, err
+		}
+	}
 	if err := m.audit("deployment.created", map[string]any{"deployment": id, "device": in.ControllerID,
-		"release": in.ReleaseID, "type": in.Type, "retries": retry.Retries}); err != nil {
+		"release": in.ReleaseID, "type": in.Type, "retries": retry.Retries, "log": in.Log}); err != nil {
 		return 0, nil, err
 	}
 	d, err := scanDeployment(m.tx.QueryRow(m.ctx(), deploymentSelect+` WHERE a.id = $1`, id))
