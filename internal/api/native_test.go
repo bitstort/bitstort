@@ -228,10 +228,18 @@ func TestNativeUpdate(t *testing.T) {
 		t.Fatalf("failed deployment: %v %q", dep["status"], dep["log"])
 	}
 
-	// A status for a deployment of another device ends the connection.
+	// The end of a deployment of another device changes nothing. It is
+	// answered like the end of one that does not exist, see
+	// TestNativeCancelDuringRestart; anything else about it ends the
+	// connection.
 	other := e.device("acme", api, "dev2")
 	otherID := e.deploy("acme", api, "dev2", release)
 	d.status(json.Number(otherID), "success")
+	d.recv("ack")
+	if s := e.deploymentStatus("acme", api, otherID); s != "pending" {
+		t.Fatalf("another device's deployment: %s", s)
+	}
+	d.status(json.Number(otherID), "installing")
 	if code := d.closed(); code != closeProtocol {
 		t.Fatalf("status for another device's deployment: close code %d", code)
 	}
@@ -304,5 +312,76 @@ func TestNativeProtocolErrors(t *testing.T) {
 	e.want(200, "GET", "/acme/controller/v1/dev1", token, nil)
 	if dev := e.want(200, "GET", "/api/v1/tenants/acme/devices/dev1", api, nil).json(t); dev["protocol"] != "ddi" {
 		t.Fatalf("protocol after a DDI poll: %v", dev["protocol"])
+	}
+}
+
+// A deployment is cancelled while the device restarts into what it
+// installed, and another one is made before the device is back. What the
+// device says after the restart is about the first one.
+func TestNativeCancelDuringRestart(t *testing.T) {
+	e := newEnv(t)
+	e.hub()
+	api := e.tenant("acme")
+	token := e.device("acme", api, "dev1")
+	one, _ := e.release("acme", api, "1.0")
+	two, _ := e.release("acme", api, "2.0")
+
+	d, _ := e.connect("acme", "dev1", token, nil)
+	first := e.deploy("acme", api, "dev1", one)
+	number := d.recv("deploy")["deployment"]
+	d.status(number, "installed")
+	d.ws.Close(websocket.StatusNormalClosure, "restart")
+
+	e.want(200, "POST", "/api/v1/tenants/acme/deployments/"+first+"/cancel", api, nil)
+	second := e.deploy("acme", api, "dev1", two)
+	if s := e.deploymentStatus("acme", api, first); s != "canceling" {
+		t.Fatalf("the cancelled deployment while the device is away: %s", s)
+	}
+
+	// The oldest open one is named in welcome, and its cancel follows.
+	d, welcome := e.connect("acme", "dev1", token, map[string]any{"ustate": "testing"})
+	if welcome["open"] != number {
+		t.Fatalf("welcome names %v, want %v", welcome["open"], number)
+	}
+	if c := d.recv("cancel"); c["deployment"] != number {
+		t.Fatalf("cancel: %v", c)
+	}
+	d.status(number, "success")
+	if a := d.recv("ack"); a["deployment"] != number {
+		t.Fatalf("ack: %v", a)
+	}
+	if s := e.deploymentStatus("acme", api, first); s != "finished" {
+		t.Fatalf("the deployment that was installed before its cancel: %s", s)
+	}
+	dev := e.want(200, "GET", "/api/v1/tenants/acme/devices/dev1", api, nil).json(t)
+	if dev["installed"].(map[string]any)["version"] != "1.0" {
+		t.Fatalf("installed: %v", dev["installed"])
+	}
+	if s := e.deploymentStatus("acme", api, second); s != "pending" {
+		t.Fatalf("the second deployment took the result of the first: %s", s)
+	}
+
+	// The second one comes now. The device answers the cancel with the
+	// end it has said already: acknowledged, and nothing changes.
+	next := d.recv("deploy")["deployment"]
+	if jsonNumber(next.(float64)) != second {
+		t.Fatalf("deploy %v, want %s", next, second)
+	}
+	d.status(number, "success")
+	d.recv("ack")
+	if s := e.deploymentStatus("acme", api, second); s != "pending" {
+		t.Fatalf("the second deployment after a repeated end of the first: %s", s)
+	}
+
+	// The end of a deployment that the server does not have is
+	// acknowledged too, so that the device stops saying it. Anything
+	// else about such a deployment is an error.
+	d.status(987654321, "success")
+	if a := d.recv("ack"); a["deployment"] != float64(987654321) {
+		t.Fatalf("ack for a deployment that is gone: %v", a)
+	}
+	d.status(987654321, "installing")
+	if code := d.closed(); code != closeProtocol {
+		t.Fatalf("progress of a deployment that is gone: close code %d", code)
 	}
 }

@@ -37,6 +37,10 @@ const (
 	closeProtocol = websocket.StatusCode(4002)
 )
 
+// endStates are the states of a status message that the server answers
+// with ack.
+var endStates = map[string]bool{"success": true, "failure": true, "canceled": true, "rejected": true}
+
 var ustates = map[string]bool{"ok": true, "installed": true, "testing": true, "failed": true,
 	"not_available": true, "error": true, "wait": true, "in_progress": true}
 
@@ -589,6 +593,14 @@ func (c *nativeConn) nativeAction(ctx context.Context, tx pgx.Tx, id int64) (ddi
 func (c *nativeConn) status(ctx context.Context, tx pgx.Tx, m msgIn) (ended bool, err error) {
 	act, err := c.nativeAction(ctx, tx, m.Deployment)
 	if err != nil {
+		// A device says after its restart how the deployment ended
+		// whose number it kept. If that one is not there, or not
+		// this device's, nothing changes; the device is told that it
+		// was heard, or it would say it for ever.
+		var he *httpError
+		if errors.As(err, &he) && endStates[m.State] {
+			return true, nil
+		}
 		return false, err
 	}
 	details := m.Messages

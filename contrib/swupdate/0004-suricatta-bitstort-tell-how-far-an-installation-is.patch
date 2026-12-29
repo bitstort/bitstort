@@ -1,4 +1,4 @@
-From 7a2e90fad55e3557edd2cc99f823a8cb98875246 Mon Sep 17 00:00:00 2001
+From 4e0c38b1e7328f00001a7715d83da6e32bdf1108 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Tue, 29 Dec 2026 13:10:32 +0100
 Subject: [PATCH] suricatta: bitstort: tell how far an installation is
@@ -27,7 +27,7 @@ Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
  2 files changed, 113 insertions(+), 3 deletions(-)
 
 diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
-index 0363c341..55ab8b78 100644
+index 735eb1bd..06f84d20 100644
 --- a/doc/source/suricatta.rst
 +++ b/doc/source/suricatta.rst
 @@ -812,6 +812,15 @@ connection the server is told, and when it has answered, ``<file>.new``
@@ -47,7 +47,7 @@ index 0363c341..55ab8b78 100644
  deployment stays open on the server. After the restart the update state
  (from the bootloader's environment, or ``-c``) tells the result: with
 diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
-index 6d22f2e3..44a5c834 100644
+index 833be434..b61f5c71 100644
 --- a/suricatta/server_bitstort.c
 +++ b/suricatta/server_bitstort.c
 @@ -44,6 +44,7 @@
@@ -76,7 +76,7 @@ index 6d22f2e3..44a5c834 100644
  	char *name;
  	char *version;
  	struct artifact *artifacts;
-@@ -151,6 +154,19 @@ static struct {
+@@ -153,6 +156,19 @@ static struct {
  	long long dwl_done;
  	int dwl_percent;
  
@@ -96,7 +96,7 @@ index 6d22f2e3..44a5c834 100644
  	/* Messages to send: txlock */
  	pthread_mutex_t txlock;
  	struct txqueue txqueue;
-@@ -610,6 +626,38 @@ static void send_end(int id, const char *state, bool initial, const char *messag
+@@ -612,6 +628,38 @@ static void send_end(int id, const char *state, bool initial, const char *messag
  	send_status(id, state, -1, message);
  }
  
@@ -135,7 +135,7 @@ index 6d22f2e3..44a5c834 100644
  static void send_log(int id, const char *log)
  {
  	size_t len = strlen(log);
-@@ -833,6 +881,8 @@ static struct deployment *parse_deploy(json_object *json)
+@@ -843,6 +891,8 @@ static struct deployment *parse_deploy(json_object *json)
  	if (json_object_object_get_ex(json, "kind", &obj) &&
  	    json_object_is_type(obj, json_type_string))
  		dep->soft = !strcmp(json_object_get_string(obj), "soft");
@@ -144,7 +144,7 @@ index 6d22f2e3..44a5c834 100644
  	if (json_object_object_get_ex(json, "release", &release) &&
  	    json_object_is_type(release, json_type_object)) {
  		if (json_object_object_get_ex(release, "name", &obj))
-@@ -1329,7 +1379,7 @@ static int server_update_status_callback(ipc_message *msg)
+@@ -1347,7 +1397,7 @@ static int server_update_status_callback(ipc_message *msg)
  	const char *desc = msg->data.status.desc;
  	size_t len = strlen(desc);
  
@@ -153,7 +153,7 @@ index 6d22f2e3..44a5c834 100644
  	if (!len || !install_log || install_log_len + len + 2 > MAX_LOG_SIZE)
  		return 0;
  	memcpy(install_log + install_log_len, desc, len);
-@@ -1340,6 +1390,46 @@ static int server_update_status_callback(ipc_message *msg)
+@@ -1358,6 +1408,46 @@ static int server_update_status_callback(ipc_message *msg)
  	return 0;
  }
  
@@ -200,7 +200,7 @@ index 6d22f2e3..44a5c834 100644
  /* Called by the channel for each piece of the SWU */
  static size_t server_check_during_dwl(char  __attribute__ ((__unused__)) *streamdata,
  				      size_t size,
-@@ -1366,6 +1456,10 @@ static size_t server_check_during_dwl(char  __attribute__ ((__unused__)) *stream
+@@ -1384,6 +1474,10 @@ static size_t server_check_during_dwl(char  __attribute__ ((__unused__)) *stream
  			srv.dwl_percent = percent - percent % 10;
  			send_status(id, "downloading", srv.dwl_percent, NULL);
  		}
@@ -211,7 +211,7 @@ index 6d22f2e3..44a5c834 100644
  	}
  	return size * nmemb;
  }
-@@ -1416,6 +1510,9 @@ static server_op_res_t server_install_update(void)
+@@ -1434,6 +1528,9 @@ static server_op_res_t server_install_update(void)
  		srv.current_id = dep->id;
  		srv.phase = PHASE_DOWNLOADING;
  		srv.cancel = false;
@@ -221,7 +221,7 @@ index 6d22f2e3..44a5c834 100644
  	}
  	pthread_mutex_unlock(&srv.lock);
  	if (!dep)
-@@ -1495,7 +1592,7 @@ static server_op_res_t server_install_update(void)
+@@ -1513,7 +1610,7 @@ static server_op_res_t server_install_update(void)
  	}
  #endif
  
@@ -230,7 +230,7 @@ index 6d22f2e3..44a5c834 100644
  	switch (ipc_wait_for_complete(server_update_status_callback)) {
  	case FAILURE:
  		failure = "Installation failed";
-@@ -1523,6 +1620,9 @@ end:
+@@ -1541,6 +1638,9 @@ end:
  		/* A cancel that came when the download was through */
  		if (toolate)
  			send_status(dep->id, "rejected", -1, NULL);
@@ -240,7 +240,7 @@ index 6d22f2e3..44a5c834 100644
  		send_status(dep->id, "installed", -1, "Installed, waiting for the restart");
  	} else if (cancelled) {
  		INFO("Deployment %d cancelled by the server", dep->id);
-@@ -1788,6 +1888,7 @@ static server_op_res_t server_start(const char *fname, int argc, char *argv[])
+@@ -1816,6 +1916,7 @@ static server_op_res_t server_start(const char *fname, int argc, char *argv[])
  
  	srand(time(NULL) ^ getpid());
  	start_thread(ws_thread, NULL);

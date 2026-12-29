@@ -94,6 +94,12 @@ Messages of the device
     deployment; the server answers them with ``ack``, and the device
     repeats an ending state after a reconnect until it got the ``ack``.
 
+    An ending state is answered with ``ack`` also when it changes
+    nothing: for a deployment that is closed already, and for one that
+    the server does not have for this device, as the number that a
+    device kept from before its restart can be. Any other state of such
+    a deployment is a protocol error.
+
 ``metrics``
     Numbers the device reports about itself, if the ``welcome`` asked
     for them. SWUpdate takes them from a namespace of libubootenv that a
@@ -151,11 +157,17 @@ Messages of the server
     connects the next time.
 
     ``open`` is the deployment the server considers open for this device,
-    if any. After a restart this is how the device learns which
-    deployment its ``ustate`` belongs to: with ``open`` set and ``ustate``
-    ``testing`` it reports ``success``; with ``ustate`` ``failed`` it
-    reports ``failure``. This is what the hawkBit backend does with the
-    action id it gets from the server.
+    if any: the oldest one, so a deployment that is being cancelled comes
+    before one that was made after it. After a restart the device's
+    ``ustate`` is the result of a deployment: with ``testing`` the device
+    reports ``success``, with ``failed`` it reports ``failure``. The
+    deployment is the one whose number the device stored when it began to
+    install it; a device that cannot store it takes ``open``. This is
+    what the hawkBit backend does with its action id.
+
+    The device does this once, at the first ``welcome`` after it
+    started. A deployment that a later ``welcome`` names is a new one
+    and is installed: the restart is not its result.
 
 ``deploy``
     ::
@@ -198,6 +210,13 @@ Messages of the server
     The device answers with status ``canceled``, or with ``rejected`` if
     it is past the point where it can stop (installing). Both are
     answered with ``ack``; after ``rejected`` the deployment goes on.
+
+    A cancel can cross the end of the deployment, above all when it was
+    asked for while the device restarted into the new software: the
+    device is back with ``success`` and finds the ``cancel``. It answers
+    with the end it has reported and still waits the ``ack`` for; the
+    deployment ends as the device said, and the cancel came too late.
+    The deployments made in the meantime follow.
 
 ``ack``
     ::

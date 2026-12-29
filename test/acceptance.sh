@@ -671,8 +671,13 @@ metrics:
   lockfile : $WORK/metrics.lock
   devices:
     - path : $WORK/metrics.env
+vars:
+  size : 0x1000
+  lockfile : $WORK/vars.lock
+  devices:
+    - path : $WORK/vars.env
 EOF
-		truncate -s 4096 "$WORK/metrics.env"
+		truncate -s 4096 "$WORK/metrics.env" "$WORK/vars.env"
 		set_metric() { fw_setenv -c "$WORK/fw_env.yaml" -m metrics -f /dev/null "$1" "$2" 2>/dev/null; }
 		set_metric load1 0.42
 		set_metric temp_c 41.5
@@ -680,10 +685,10 @@ EOF
 		set_metric Bad_Name 1
 		# The settings of this run, with the place of the variables added.
 		if [ -n "$NATIVE_CFG" ]; then
-			sed "s|verbose = true;|verbose = true; fwenv-config-location = \"$WORK/fw_env.yaml\";|" \
+			sed "s|verbose = true;|verbose = true; fwenv-config-location = \"$WORK/fw_env.yaml\"; namespace-vars = \"vars\";|" \
 				"$WORK/swupdate.cfg" >"$WORK/metrics.cfg"
 		else
-			printf 'globals :\n{\n\tfwenv-config-location = "%s";\n};\n' "$WORK/fw_env.yaml" >"$WORK/metrics.cfg"
+			printf 'globals :\n{\n\tfwenv-config-location = "%s";\n\tnamespace-vars = "vars";\n};\n' "$WORK/fw_env.yaml" >"$WORK/metrics.cfg"
 		fi
 		printf 'bitstort :\n{\n\tmetrics-namespace = "metrics";\n};\n' >>"$WORK/metrics.cfg"
 		KEEP_CFG="$NATIVE_CFG"
@@ -812,6 +817,88 @@ EOF
 		kill "$PROXY_PID" && wait "$PROXY_PID" 2>/dev/null || true
 		PROXY_PID=""
 	fi
+
+	step "native protocol: a cancel that comes while the device restarts, with a new deployment behind it"
+	# Whatever the steps before left open is confirmed first.
+	stop_swupdate
+	# With a place for its variables SWUpdate keeps the number of the
+	# deployment over the restart; without one it takes the number that
+	# the server names.
+	KEEP_CFG="$NATIVE_CFG"
+	[ -f "$WORK/metrics.cfg" ] && NATIVE_CFG="-f $WORK/metrics.cfg"
+	stored_number() { fw_printenv -c "$WORK/fw_env.yaml" -m vars -n bitstort_action 2>/dev/null || true; }
+	start_native "-c 2"
+	wait_for 30 "the deployment before to finish" deployment_now finished
+	stop_swupdate
+	for v in 6.7.0 6.8.0 6.9.0; do
+		make_swu "$v"
+		"$WORK/bitstort" release create image "$v" | jq -r .id >"$WORK/release-$v"
+		"$WORK/bitstort" release upload "$(cat "$WORK/release-$v")" "$WORK/image-$v.swu" >/dev/null
+	done
+	SEEN="$(connections)"
+	start_native
+	wait_for 20 "the device to connect" more_connections "$SEEN"
+	FIRST="$("$WORK/bitstort" deploy native1 "$(cat "$WORK/release-6.7.0")" | jq -r .id)"
+	ACTION="$FIRST"
+	wait_for 15 "release 6.7.0 on the device" grep -q "release 6.7.0" "$WORK/target/hello.txt"
+	wait_for 10 "the device to report the install" reported_installed
+	if [ -f "$WORK/metrics.cfg" ]; then
+		[ "$(stored_number)" = "$FIRST" ] ||
+			fail "SWUpdate did not store the number of the deployment it installed"
+	fi
+	# The device restarts. Meanwhile the deployment is cancelled, and
+	# another one is made for the device.
+	stop_swupdate
+	"$WORK/bitstort" deployment cancel "$FIRST" >/dev/null
+	deployment_now canceling || fail "the cancel does not wait for the device"
+	SECOND="$("$WORK/bitstort" deploy native1 "$(cat "$WORK/release-6.8.0")" | jq -r .id)"
+	deployment_now canceling || fail "the new deployment closed the one that is being cancelled"
+	start_native "-c 2"
+	# What the device says after the restart is about the first one: the
+	# cancel came too late for it.
+	wait_for 20 "the cancelled deployment to finish" deployment_now finished
+	ACTION="$SECOND"
+	wait_for 20 "release 6.8.0 on the device" grep -q "release 6.8.0" "$WORK/target/hello.txt"
+	wait_for 10 "the device to report the install" reported_installed
+	deployment_now running || fail "the second deployment is $("$WORK/bitstort" deployment show "$ACTION" | jq -r .status) before the device restarted"
+
+	step "native protocol: what the device says after a restart is said once"
+	# Once more a cancel that comes too late. After it the device must
+	# not take its restart for the result of anything else.
+	stop_swupdate
+	"$WORK/bitstort" deployment cancel "$SECOND" >/dev/null
+	start_native "-c 2"
+	wait_for 20 "the second deployment to finish" deployment_now finished
+	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "6.8.0"' >/dev/null ||
+		fail "the device does not show release 6.8.0 as installed"
+	# The device does not see that the server restarts: it is held, and
+	# finds a new deployment waiting when it connects again.
+	sleep 1
+	swupdate_pids() {
+		echo "$SWUPDATE_PID"
+		grep -ls "^PPid:[[:space:]]*$SWUPDATE_PID\$" /proc/[0-9]*/status | cut -d/ -f3
+	}
+	HELD="$(swupdate_pids)"
+	kill -STOP $HELD
+	kill "$SERVER_PID" && wait "$SERVER_PID" 2>/dev/null || true
+	"$WORK/bitstortd" serve >>"$WORK/bitstortd.log" 2>&1 &
+	SERVER_PID=$!
+	wait_for 10 "the server again" curl -sf $CURL_CA "$URL/healthz"
+	ACTION="$("$WORK/bitstort" deploy native1 "$(cat "$WORK/release-6.9.0")" | jq -r .id)"
+	SEEN="$(connections)"
+	kill -CONT $HELD
+	wait_for 30 "the device to reconnect" more_connections "$SEEN"
+	wait_for 20 "release 6.9.0 on the device" grep -q "release 6.9.0" "$WORK/target/hello.txt"
+	wait_for 10 "the device to report the install" reported_installed
+	deployment_now running || fail "the third deployment is $("$WORK/bitstort" deployment show "$ACTION" | jq -r .status) before the device restarted"
+	stop_swupdate
+	start_native "-c 2"
+	wait_for 20 "the third deployment to finish" deployment_now finished
+	if [ -f "$WORK/metrics.cfg" ]; then
+		wait_for 10 "SWUpdate to forget the number of the closed deployment" sh -c "[ -z \"\$(fw_printenv -c '$WORK/fw_env.yaml' -m vars -n bitstort_action 2>/dev/null)\" ]"
+	fi
+	stop_swupdate
+	NATIVE_CFG="$KEEP_CFG"
 
 	if "$SWUPDATE" --help 2>&1 | grep -q -- "--keyfile"; then
 		step "native protocol: a device enrols with a key it created"

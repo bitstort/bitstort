@@ -1,4 +1,4 @@
-From f43efa6a41fec9c41aeaec3ae1091f64bcfc45a6 Mon Sep 17 00:00:00 2001
+From af7cde6b07ef64b884ac530671b171a6678b95d2 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Mon, 28 Dec 2026 14:09:38 +0100
 Subject: [PATCH] suricatta: bitstort: send metrics from a namespace of
@@ -27,7 +27,7 @@ Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
  3 files changed, 150 insertions(+)
 
 diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
-index 10d5b4d2..0363c341 100644
+index 81aeff28..735eb1bd 100644
 --- a/doc/source/suricatta.rst
 +++ b/doc/source/suricatta.rst
 @@ -760,6 +760,45 @@ bootloader's environment: their values are reported to the server as the
@@ -100,7 +100,7 @@ index 0be2239f..93466032 100644
  	bootcount-variable = "bootcount";
  */
 diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
-index 3673ea64..6d22f2e3 100644
+index ba7d0ff5..833be434 100644
 --- a/suricatta/server_bitstort.c
 +++ b/suricatta/server_bitstort.c
 @@ -128,6 +128,7 @@ static struct {
@@ -111,7 +111,7 @@ index 3673ea64..6d22f2e3 100644
  	channel_t *channel;
  
  	/*
-@@ -165,6 +166,8 @@ static struct {
+@@ -167,6 +168,8 @@ static struct {
  	time_t last_ping;
  	time_t next_connect;
  	int backoff;
@@ -120,7 +120,7 @@ index 3673ea64..6d22f2e3 100644
  	char *rxbuf;
  	size_t rxlen;
  	bool rxdrop;
-@@ -673,6 +676,84 @@ static void send_hello(void)
+@@ -675,6 +678,84 @@ static void send_hello(void)
  /*
   * Messages of the server, websocket thread
   */
@@ -205,7 +205,7 @@ index 3673ea64..6d22f2e3 100644
  static void handle_welcome(json_object *json)
  {
  	json_object *obj;
-@@ -687,6 +768,13 @@ static void handle_welcome(json_object *json)
+@@ -689,6 +770,13 @@ static void handle_welcome(json_object *json)
  	}
  	if (json_object_object_get_ex(json, "open", &obj))
  		open = json_object_get_int(obj);
@@ -219,7 +219,7 @@ index 3673ea64..6d22f2e3 100644
  
  	srv.welcomed = true;
  	srv.backoff = RECONNECT_MIN;
-@@ -1203,6 +1291,14 @@ static void *ws_thread(void __attribute__ ((__unused__)) *data)
+@@ -1221,6 +1309,14 @@ static void *ws_thread(void __attribute__ ((__unused__)) *data)
  				srv.last_ping = now;
  				ws_queue(LWS_WRITE_PING, NULL, 0, false);
  			}
@@ -234,7 +234,7 @@ index 3673ea64..6d22f2e3 100644
  		}
  
  #if LWS_LIBRARY_VERSION_NUMBER >= 4001000
-@@ -1523,6 +1619,10 @@ static int server_bitstort_settings(void *elem, void  __attribute__ ((__unused__
+@@ -1541,6 +1637,10 @@ static int server_bitstort_settings(void *elem, void  __attribute__ ((__unused__
  	if (strlen(tmp))
  		SETSTRING(srv.keyfile, tmp);
  	/* Variables of the bootloader with the running slot and the boot counter */
@@ -245,7 +245,7 @@ index 3673ea64..6d22f2e3 100644
  	GET_FIELD_STRING_RESET(LIBCFG_PARSER, elem, "slot-variable", tmp);
  	if (strlen(tmp))
  		SETSTRING(srv.slotvar, tmp);
-@@ -1629,6 +1729,12 @@ static server_op_res_t server_start(const char *fname, int argc, char *argv[])
+@@ -1647,6 +1747,12 @@ static server_op_res_t server_start(const char *fname, int argc, char *argv[])
  		suricatta_print_help();
  		return SERVER_EINIT;
  	}

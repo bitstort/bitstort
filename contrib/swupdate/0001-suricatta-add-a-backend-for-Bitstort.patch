@@ -1,4 +1,4 @@
-From 3ebf509a7fd123a3c30fdf73dd6807c96a685a3c Mon Sep 17 00:00:00 2001
+From 60827936b920f56be4b7618135a911f509905858 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Sun, 27 Dec 2026 11:24:52 +0100
 Subject: [PATCH] suricatta: add a backend for Bitstort
@@ -20,14 +20,14 @@ added: it does what the "trigger" IPC command does.
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
  Makefile.flags                      |    5 +
- doc/source/suricatta.rst            |   63 ++
+ doc/source/suricatta.rst            |   68 ++
  examples/configuration/swupdate.cfg |   40 +
  include/suricatta/suricatta.h       |    1 +
  suricatta/Kconfig                   |   12 +
  suricatta/Makefile                  |    1 +
- suricatta/server_bitstort.c         | 1357 +++++++++++++++++++++++++++
+ suricatta/server_bitstort.c         | 1385 +++++++++++++++++++++++++++
  suricatta/suricatta.c               |   12 +
- 8 files changed, 1491 insertions(+)
+ 8 files changed, 1524 insertions(+)
  create mode 100644 suricatta/server_bitstort.c
 
 diff --git a/Makefile.flags b/Makefile.flags
@@ -47,10 +47,10 @@ index 2813eb9c..47c117d6 100644
  ifneq ($(CONFIG_DELTA),)
  LDLIBS += zck
 diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
-index 61571972..ef65a207 100644
+index 61571972..a6e00284 100644
 --- a/doc/source/suricatta.rst
 +++ b/doc/source/suricatta.rst
-@@ -705,6 +705,69 @@ ThingsBoard and assigned by URL.
+@@ -705,6 +705,74 @@ ThingsBoard and assigned by URL.
  The access token is part of the URLs of the HTTP device API: at the TRACE log
  level, the URLs and then the token are in the log.
  
@@ -111,7 +111,12 @@ index 61571972..ef65a207 100644
 +(from the bootloader's environment, or ``-c``) tells the result: with
 +``testing`` the deployment is reported as successful, with ``failed`` as
 +failed, and the state is set back to ``ok`` when the server has acknowledged
-+it.
++it. The deployment is the one whose number SWUpdate stored in its variables
++before it installed; without a namespace for them (``namespace-vars``) it is
++the one that the server names as open. The result is reported once: a
++deployment that the server makes later is installed, even if the state was
++never set back. A cancel that the server sends for a deployment whose result
++is on the way is answered with that result.
 +
 +Limits: an update is cancelled only while it is downloaded, not once it is
 +installed; a cached SWU (``-2`` of hawkBit), a proxy and the IPC commands of
@@ -214,10 +219,10 @@ index 5b369dce..ddb2b197 100644
 +obj-$(CONFIG_SURICATTA_BITSTORT) += server_bitstort.o
 diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
 new file mode 100644
-index 00000000..5bbf0459
+index 00000000..42104d03
 --- /dev/null
 +++ b/suricatta/server_bitstort.c
-@@ -0,0 +1,1357 @@
+@@ -0,0 +1,1385 @@
 +/*
 + * (C) Copyright 2026
 + * Stefano Babic, stefano.babic@swupdate.org.
@@ -343,6 +348,8 @@ index 00000000..5bbf0459
 +	int end_id;			/* end to report until the server acks */
 +	const char *end_state;
 +	bool end_initial;		/* the end is the result after a restart */
++	int stored_id;			/* installed before the restart, if known */
++	bool restart_seen;		/* the state after the restart was dealt with */
 +	bool reset_state;		/* acked: the suricatta thread resets the state */
 +
 +	/* Download progress, suricatta thread only */
@@ -608,28 +615,36 @@ index 00000000..5bbf0459
 +	INFO("Connected to the server, heartbeat %d s", srv.heartbeat);
 +
 +	pthread_mutex_lock(&srv.lock);
-+	if (open > 0 && !srv.end_id && !srv.current_id && srv.done_id != open) {
++	if (!srv.restart_seen) {
 +		/*
-+		 * After a restart the update state tells how the open
-+		 * deployment ended.
++		 * After a restart the update state tells how a deployment
++		 * ended: the one whose number was stored before the
++		 * restart, else the one that the server has open. This is
++		 * said once: the state is not the result of a deployment
++		 * that the server opens later.
 +		 */
-+		switch (srv.ustate) {
-+		case STATE_TESTING:
-+			srv.end_id = open;
-+			srv.end_state = "success";
-+			srv.end_initial = true;
-+			break;
-+		case STATE_FAILED:
-+			srv.end_id = open;
-+			srv.end_state = "failure";
-+			srv.end_initial = true;
-+			break;
-+		case STATE_INSTALLED:
-+			/* Installed and waiting for the restart */
-+			srv.done_id = open;
-+			break;
-+		default:
-+			break;
++		int id = srv.stored_id > 0 ? srv.stored_id : open;
++
++		srv.restart_seen = true;
++		if (id > 0) {
++			switch (srv.ustate) {
++			case STATE_TESTING:
++				srv.end_id = id;
++				srv.end_state = "success";
++				srv.end_initial = true;
++				break;
++			case STATE_FAILED:
++				srv.end_id = id;
++				srv.end_state = "failure";
++				srv.end_initial = true;
++				break;
++			case STATE_INSTALLED:
++				/* Installed and waiting for the restart */
++				srv.done_id = id;
++				break;
++			default:
++				break;
++			}
 +		}
 +	}
 +	end_id = srv.end_id;
@@ -748,7 +763,15 @@ index 00000000..5bbf0459
 +	id = json_object_get_int(obj);
 +
 +	pthread_mutex_lock(&srv.lock);
-+	if (srv.pending && srv.pending->id == id) {
++	if (srv.end_id && id == srv.end_id) {
++		/*
++		 * Ended already, and the server does not know yet: it is
++		 * told again how. This is the case of a cancel that comes
++		 * while the device restarts into the new software.
++		 */
++		answer = srv.end_state;
++		end = false;
++	} else if (srv.pending && srv.pending->id == id) {
 +		/* Not started: drop it */
 +		free_deployment(srv.pending);
 +		srv.pending = NULL;
@@ -784,7 +807,7 @@ index 00000000..5bbf0459
 +	id = json_object_get_int(obj);
 +
 +	pthread_mutex_lock(&srv.lock);
-+	if (id == srv.end_id) {
++	if (srv.end_id && id == srv.end_id) {
 +		srv.end_id = 0;
 +		srv.end_state = NULL;
 +		if (srv.end_initial) {
@@ -1540,6 +1563,16 @@ index 00000000..5bbf0459
 +	if (update_state == STATE_NOT_AVAILABLE)
 +		update_state = get_state();
 +	srv.ustate = update_state;
++	if (update_state == STATE_INSTALLED || update_state == STATE_TESTING ||
++	    update_state == STATE_FAILED) {
++		/* The deployment that was installed before the restart */
++		char *stored = swupdate_vars_get(ACTION_VAR, NULL);
++
++		if (stored) {
++			srv.stored_id = atoi(stored);
++			free(stored);
++		}
++	}
 +
 +	srand(time(NULL) ^ getpid());
 +	start_thread(ws_thread, NULL);
