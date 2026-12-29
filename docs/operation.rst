@@ -162,9 +162,10 @@ of the backup is logged in again.
 Versions
 ========
 
-Bitstort counts its versions as 0.1.0, 0.2.0 and so on until it is
-published, which will be 1.0.0; fixes to one of them count the last
-number, as 0.1.1. A version is a tag in the repository.
+Bitstort counts its versions as 0.1.0, 0.2.0 and so on; fixes to one of
+them count the last number, as 0.1.1. While the first number is 0, a new
+version may change what an earlier one did. A version is a tag in the
+repository.
 ``bitstortd version`` and ``bitstort version`` print it, the server
 logs it when it starts, and the web UI shows it under the menu.
 
