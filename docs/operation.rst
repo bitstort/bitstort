@@ -761,7 +761,7 @@ public key and keep it with the id of the device::
 The list of ids and public keys then goes to the server, by the command
 line, the API (``POST .../enrolments``) or the page *Device keys*::
 
-    bitstort enrolment preauthorize tbox-88-a2-9e-33-18-a0 tbox-88-a2-9e-33-18-a0.pem
+    bitstort enrolment preauthorize gateway-0042 gateway-0042.pem
 
 A device whose key is known is accepted and registered at its first
 connection, with nobody watching. The id must be the one the device
