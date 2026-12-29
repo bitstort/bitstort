@@ -23,7 +23,6 @@ not at the connection.
 
 It is optional (CONFIG_SURICATTA_BITSTORT_KEY) because it needs OpenSSL.
 
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
  doc/source/suricatta.rst    |  18 +-

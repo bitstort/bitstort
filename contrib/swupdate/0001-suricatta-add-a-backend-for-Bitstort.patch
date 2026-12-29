@@ -17,7 +17,6 @@ A thread of the backend owns the connection. To let it wake the
 suricatta main loop when a deployment arrives, suricatta_wakeup() is
 added: it does what the "trigger" IPC command does.
 
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
  Makefile.flags                |    5 +
