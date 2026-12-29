@@ -472,6 +472,9 @@ and what it installs. While the deployment is open the page brings
 itself up to date every few seconds. A device that speaks DDI, or runs a
 backend without this, shows the download only.
 
+The page of the channels does the same for the count of devices that are
+up to date, as long as devices of a channel are updating.
+
 A device sends the log of its installer by itself when the installation
 fails. To get it for a good installation as well, tick "Send the log of
 the installation" when deploying to a device, or give ``-log`` to

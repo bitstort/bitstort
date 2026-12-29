@@ -4,11 +4,14 @@
 package api
 
 import (
+	"strings"
 	"testing"
 )
 
 func TestChannels(t *testing.T) {
+	idp := newFakeIDP(t)
 	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
 	api := e.tenant("acme")
 	otherAPI := e.tenant("other")
 	const base = "/api/v1/tenants/acme"
@@ -62,6 +65,22 @@ func TestChannels(t *testing.T) {
 	if open("dev1") != "pending 1.0" || open("dev2") != "pending 1.0" || open("dev3") != "" {
 		t.Fatalf("after publish: %q %q %q", open("dev1"), open("dev2"), open("dev3"))
 	}
+	// The channel says how many of its devices are at it, and its page
+	// marks that part: the script keeps it up to date until they are through.
+	if c := e.want(200, "GET", base+"/channels/stable", api, nil).json(t); c["updating"] != float64(2) || c["up_to_date"] != float64(0) {
+		t.Fatalf("channel with two devices updating: %v", c)
+	}
+	if _, err := e.st.Pool.Exec(t.Context(), `INSERT INTO users (email, role) VALUES ('root@example.com', 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	idp.email, idp.subject = "root@example.com", "sub-root"
+	b := e.browser()
+	page := b.mustGet("/ui/t/acme/channels", `<td id="channel-stable" data-live>`)
+	for _, want := range []string{`<span class="muted">(2 updating)</span>`, `<script src="/ui/static/live.js" defer></script>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("channels page while devices update: %q not in the page:\n%s", want, page)
+		}
+	}
 	// Publishing again changes nothing for devices with an open deployment.
 	if n := publish(r1); n != 0 {
 		t.Fatalf("published again to %v devices, want 0", n)
@@ -77,8 +96,12 @@ func TestChannels(t *testing.T) {
 		t.Fatalf("a failed device was retried without a new publish: %s", open("dev2"))
 	}
 	c := e.want(200, "GET", base+"/channels/stable", api, nil).json(t)
-	if c["devices"] != float64(2) || c["up_to_date"] != float64(1) || c["release"].(map[string]any)["version"] != "1.0" {
+	if c["devices"] != float64(2) || c["up_to_date"] != float64(1) || c["updating"] != float64(0) ||
+		c["release"].(map[string]any)["version"] != "1.0" {
 		t.Fatalf("channel: %v", c)
+	}
+	if page := b.mustGet("/ui/t/acme/channels", `<td id="channel-stable">`); strings.Contains(page, "updating") || strings.Contains(page, "data-live") {
+		t.Fatalf("channels page with nothing under way still asks to be refreshed:\n%s", page)
 	}
 	// Publishing the same release again retries it, and leaves the device
 	// that runs the release alone.

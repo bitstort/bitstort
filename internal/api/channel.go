@@ -35,6 +35,8 @@ func (s *Server) registerChannels(mux *http.ServeMux) {
 const channelSelect = `SELECT c.name, c.kind, c.published_at, c.published_by, c.created_at, r.id, r.name, r.version,
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id),
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND d.installed_release_id = c.release_id),
+	(SELECT count(DISTINCT a.device_id) FROM actions a JOIN devices d ON d.id = a.device_id
+		WHERE d.channel_id = c.id AND a.release_id = c.release_id AND a.status IN ` + store.ActiveStatuses + `),
 	c.retries, c.retry_wait_seconds, c.window_mode,
 	CASE c.window_mode WHEN 'own' THEN c.maintenance_window
 		WHEN 'tenant' THEN (SELECT t.maintenance_window FROM tenants t WHERE t.id = c.tenant_id) END
@@ -46,18 +48,18 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	var created time.Time
 	var relID *int64
 	var relName, relVersion *string
-	var devices, upToDate, retries, retryWait int
+	var devices, upToDate, updating, retries, retryWait int
 	var windowMode string
 	var rawWindow []byte
 	if err := row.Scan(&name, &kind, &publishedAt, &publishedBy, &created, &relID, &relName, &relVersion,
-		&devices, &upToDate, &retries, &retryWait, &windowMode, &rawWindow); err != nil {
+		&devices, &upToDate, &updating, &retries, &retryWait, &windowMode, &rawWindow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
 		return nil, err
 	}
 	out := map[string]any{"name": name, "type": kind, "published_at": publishedAt, "published_by": publishedBy,
-		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate,
+		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate, "updating": updating,
 		"retries": retries, "retry_wait_seconds": retryWait,
 		// window_from: tenant, none or own; maintenance_window is the
 		// window that holds now.
