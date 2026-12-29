@@ -54,8 +54,9 @@ func TestUIMetrics(t *testing.T) {
 			t.Fatalf("metrics tab: %q not in the page:\n%s", want, page)
 		}
 	}
-	if strings.Contains(page, "style=") || strings.Contains(page, "<script") {
-		t.Fatal("the charts need a style attribute or a script, which the page's policy does not allow")
+	// The one script of every page is the one for the times.
+	if strings.Contains(page, "style=") || strings.Count(page, "<script") != 1 {
+		t.Fatal("the charts need a style attribute or a script of their own, which the page's policy does not allow")
 	}
 	// A month is shown by its hours; a time the page does not offer is a day.
 	b.mustGet("/ui/t/acme/devices/gw1?tab=metrics&hours=720", `Each point is the mean of an hour`)

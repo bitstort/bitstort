@@ -24,9 +24,10 @@ import (
 	"bitstort/internal/version"
 )
 
-// The web UI. It is rendered on the server. Its two scripts show how far
-// an upload is (upload.js) and keep the page of a running deployment up
-// to date (live.js); every page works without them. Every page
+// The web UI. It is rendered on the server. Its scripts show how far an
+// upload is (upload.js), keep the page of a running deployment up to
+// date (live.js) and show times in the time zone of the browser
+// (time.js); every page works without them, in UTC. Every page
 // and every form goes through the handlers of the management API (call),
 // so a person in the UI may do exactly what the API lets them do.
 
@@ -75,16 +76,38 @@ func uiNumber(v any) string {
 	return fmt.Sprint(v)
 }
 
-func uiTime(v any) string {
+// uiTime writes a time in UTC, marked up so that the script of the pages
+// can show it in the time zone of the browser instead.
+func uiTime(v any) template.HTML {
 	s, _ := v.(string)
 	if s == "" {
 		return "never"
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return s
+		return template.HTML(template.HTMLEscapeString(s))
 	}
-	return t.UTC().Format("2006-01-02 15:04:05") + " UTC"
+	t = t.UTC()
+	return template.HTML(`<time datetime="` + t.Format(time.RFC3339) + `">` +
+		t.Format("2006-01-02 15:04:05") + ` UTC</time>`)
+}
+
+// uiWait says how long something is away: "58 minutes", "3 hours".
+func uiWait(d time.Duration) string {
+	unit := func(n int, name string) string {
+		if n != 1 {
+			name += "s"
+		}
+		return strconv.Itoa(n) + " " + name
+	}
+	switch minutes := int(d.Round(time.Minute) / time.Minute); {
+	case minutes < 120:
+		return unit(minutes, "minute")
+	case minutes < 48*60:
+		return unit((minutes+30)/60, "hour")
+	default:
+		return unit((minutes+12*60)/(24*60), "day")
+	}
 }
 
 func uiBytes(v any) string {
@@ -154,9 +177,10 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "max-age=300")
 		w.Write(css)
 	})
-	// The two scripts: one shows how far the upload of a file is, the
-	// other keeps the page of a running deployment up to date.
-	for _, name := range []string{"upload.js", "live.js"} {
+	// The scripts: one shows how far the upload of a file is, one keeps
+	// the page of a running deployment up to date, and one shows and
+	// takes times in the time zone of the browser.
+	for _, name := range []string{"upload.js", "live.js", "time.js"} {
 		js, _ := uiFS.ReadFile("ui/" + name)
 		mux.HandleFunc("GET /ui/static/"+name, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -833,17 +857,32 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		}
 	case "rollout-start":
 		var body any
+		msg = "Rollout started."
 		if at := f("start_at"); at != "" {
 			t, convErr := time.Parse("2006-01-02T15:04", at)
 			if convErr != nil {
 				err = errf(http.StatusBadRequest, "start time is not a date and time")
 			}
+			// The time is UTC as it stands. A browser that runs the
+			// script takes it in its own time zone and says how far
+			// that is from UTC at that time, in minutes, as JavaScript
+			// counts them: UTC minus the local time.
+			if off := f("tz_offset"); off != "" && err == nil {
+				minutes, convErr := strconv.Atoi(off)
+				if convErr != nil || minutes < -14*60 || minutes > 14*60 {
+					err = errf(http.StatusBadRequest, "the time zone of the start time is not understood")
+				}
+				t = t.Add(time.Duration(minutes) * time.Minute)
+			}
 			body = map[string]any{"start_at": t}
+			// Said as a span: it reads the same in every time zone.
+			if wait := time.Until(t); wait >= time.Minute {
+				msg = "Rollout scheduled: it starts in " + uiWait(wait) + "."
+			}
 		}
 		if err == nil {
 			_, err = s.call(r, "", s.startRollout, body, "rollout", f("rollout"))
 		}
-		msg = "Rollout started."
 	case "rollout-pause":
 		_, err = s.call(r, "", s.pauseRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout paused."

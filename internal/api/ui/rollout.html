@@ -33,7 +33,7 @@
 {{if or (eq $r.status "ready") (eq $r.status "scheduled")}}
 <form method="post" action="/ui/t/{{$t}}/do/rollout-start" class="row">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
-  <label>Start time in UTC (empty: now) <input type="datetime-local" name="start_at"></label>
+  <label><span>Start time in <span data-zone>UTC</span> (empty: now)</span> <input type="datetime-local" name="start_at"><input type="hidden" name="tz_offset"></label>
   <button>Start</button>
 </form>
 {{end}}

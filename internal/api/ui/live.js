@@ -40,6 +40,8 @@
 			}
 			live.replaceWith(fresh);
 			live = fresh;
+			// The times in it are UTC again: time.js shows them anew.
+			document.dispatchEvent(new Event("bitstort:fresh"));
 			if (live.hasAttribute("data-live")) {
 				again();
 			}

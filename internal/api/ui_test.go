@@ -288,8 +288,9 @@ func TestLoginAndUI(t *testing.T) {
 			t.Fatalf("the release page lacks %s", want)
 		}
 	}
-	if strings.Count(body, "<script") != 1 {
-		t.Fatal("the release page has more than its one script")
+	// Next to the script of every page, which shows the times.
+	if strings.Count(body, "<script") != 2 {
+		t.Fatal("the release page should have its one script, and the one of every page")
 	}
 	res, err := http.Get(e.srv.URL + "/ui/static/upload.js")
 	if err != nil {
@@ -315,9 +316,18 @@ func TestLoginAndUI(t *testing.T) {
 	if strings.Contains(policy, "unsafe") {
 		t.Fatalf("policy %q", policy)
 	}
-	// No other page brings a script.
-	if _, page := b.get("/ui/t/acme/devices"); strings.Contains(page, "<script") {
-		t.Fatal("the devices page has a script")
+	// Other pages bring only the script for the times: a time is written
+	// in UTC and marked, so that it can be shown in the browser's zone.
+	if _, page := b.get("/ui/t/acme/devices"); strings.Count(page, "<script") != 1 ||
+		!strings.Contains(page, `<script src="/ui/static/time.js" defer></script>`) {
+		t.Fatal("the devices page should have the script for the times and no other")
+	}
+	if !regexp.MustCompile(`<time datetime="20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ">20\d\d-\d\d-\d\d \d\d:\d\d:\d\d UTC</time>`).MatchString(body) {
+		t.Fatalf("the times of the release page are not marked:\n%s", body)
+	}
+	if res, err := http.Get(e.srv.URL + "/ui/static/time.js"); err != nil || res.StatusCode != 200 ||
+		!strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("time.js: %v %v", res, err)
 	}
 	_, body = b.post("/ui/t/acme/do/deploy", url.Values{"csrf": {csrf}, "controller_id": {"dev1"}, "release_id": {"1"},
 		"type": {"forced"}, "back": {"/ui/t/acme/devices/dev1"}})
@@ -329,6 +339,39 @@ func TestLoginAndUI(t *testing.T) {
 		"tags": {"lab"}, "steps": {"100"}, "success_percent": {"100"}, "error_percent": {"10"}, "type": {"forced"}})
 	if !strings.Contains(body, "to the lab") || !strings.Contains(body, "ready") {
 		t.Fatalf("rollout page after create:\n%s", body)
+	}
+	// A start time is UTC as it stands. A browser that runs the script
+	// gives it in its own zone and says how far that is from UTC: here
+	// one hour ahead, so the same moment is an hour earlier in UTC.
+	if !strings.Contains(body, `Start time in <span data-zone>UTC</span>`) || !strings.Contains(body, `<input type="hidden" name="tz_offset">`) {
+		t.Fatalf("the start form of the rollout page:\n%s", body)
+	}
+	at := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Minute)
+	startAt := func() time.Time {
+		t.Helper()
+		r := e.want(200, "GET", "/api/v1/tenants/acme/rollouts/1", api, nil).json(t)
+		got, err := time.Parse(time.RFC3339, r["start_at"].(string))
+		if err != nil || r["status"] != "scheduled" {
+			t.Fatalf("rollout after scheduling: %v", r)
+		}
+		return got
+	}
+	_, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"},
+		"start_at": {at.Add(time.Hour).Format("2006-01-02T15:04")}, "tz_offset": {"-60"}})
+	if !strings.Contains(body, "Rollout scheduled: it starts in 3 hours.") || strings.Contains(body, "Rollout started") {
+		t.Fatalf("a rollout with a start time ahead:\n%s", body)
+	}
+	if got := startAt(); !got.Equal(at) {
+		t.Fatalf("start time entered an hour ahead of UTC: got %v, want %v", got, at)
+	}
+	_, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"},
+		"start_at": {at.Format("2006-01-02T15:04")}, "tz_offset": {""}})
+	if got := startAt(); !got.Equal(at) || !strings.Contains(body, "it starts in 3 hours") {
+		t.Fatalf("start time without a zone is UTC: got %v, want %v", got, at)
+	}
+	if _, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"},
+		"start_at": {at.Format("2006-01-02T15:04")}, "tz_offset": {"9000"}}); !strings.Contains(body, "time zone of the start time is not understood") {
+		t.Fatalf("a time zone that cannot be:\n%s", body)
 	}
 	_, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"}})
 	if !strings.Contains(body, "Rollout started") {

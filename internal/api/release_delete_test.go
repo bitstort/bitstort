@@ -165,7 +165,7 @@ func TestUIDeleteDeployedRelease(t *testing.T) {
 		t.Fatalf("after the forced delete:\n%s", body)
 	}
 	body := b.mustGet(page, `<span class="state error">deleted</span>`)
-	for _, gone := range []string{"Upload a file", "Delete release", "<script"} {
+	for _, gone := range []string{"Upload a file", "Delete release", "upload.js"} {
 		if strings.Contains(body, gone) {
 			t.Fatalf("the page of a deleted release still offers %q", gone)
 		}

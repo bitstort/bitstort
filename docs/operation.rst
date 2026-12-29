@@ -452,6 +452,17 @@ arrives after it restarted into the new software and SWUpdate confirmed
 it. What the server shows is what the device last reported at a poll, so
 it can be as old as the polling interval.
 
+Times
+-----
+
+The server keeps and writes every time in UTC. The web UI shows them in
+the time zone of the browser, with the UTC time as a tooltip, and takes
+the start time of a rollout in that zone; the label of the field says
+which one it is. A browser that runs no script sees and enters UTC, and
+the pages say so. The API and the command line are in UTC throughout,
+and the time axis of the charts is too. A maintenance window names its
+own time zone.
+
 Following a deployment
 ---------------------
 
