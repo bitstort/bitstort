@@ -12,11 +12,13 @@
 {{else}}<p class="muted">No file yet.</p>{{end}}
 {{if .CanEdit}}
 <h2>Upload a file</h2>
-<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row">
+<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row" data-upload>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label><span>A <code>.swu</code> or <code>.zck</code> file</span> <input type="file" name="file" required accept=".swu,.zck"></label>
   <button>Upload</button>
 </form>
+<p id="upload-progress" class="upload" role="status" hidden><progress max="100" value="0"></progress> <span></span> <button type="button" class="link">Cancel</button></p>
+<script src="/ui/static/upload.js" defer></script>
 <p class="hint">Files can be added until the release is first deployed; after that it is frozen.</p>
 <form method="post" action="/ui/t/{{$t}}/do/release-delete">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/ui/t/{{$t}}/releases">

@@ -24,7 +24,8 @@ import (
 	"bitstort/internal/version"
 )
 
-// The web UI. It is rendered on the server and has no script. Every page
+// The web UI. It is rendered on the server. Its one script, upload.js,
+// shows how far an upload is; every page works without it. Every page
 // and every form goes through the handlers of the management API (call),
 // so a person in the UI may do exactly what the API lets them do.
 
@@ -149,6 +150,14 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Header().Set("Cache-Control", "max-age=300")
 		w.Write(css)
+	})
+	// The only script: it shows how far the upload of a file is.
+	mux.HandleFunc("GET /ui/static/upload.js", func(w http.ResponseWriter, r *http.Request) {
+		js, _ := uiFS.ReadFile("ui/upload.js")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "max-age=300")
+		w.Write(js)
 	})
 	// The icon, and its variant with bright roots for a dark page.
 	for _, name := range []string{"logo.svg", "logo-dark.svg"} {
@@ -398,7 +407,7 @@ func uiHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		"default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")

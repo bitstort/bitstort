@@ -277,6 +277,48 @@ func TestLoginAndUI(t *testing.T) {
 	if _, body = b.send(req); !strings.Contains(body, "File uploaded") || !strings.Contains(body, "image.swu") {
 		t.Fatalf("upload:\n%s", body)
 	}
+
+	// The upload form says how far it is, with the one script the pages
+	// have: the page names it, the policy lets it run and send the file,
+	// and nothing else is let in.
+	_, body = b.get("/ui/t/acme/releases/1")
+	for _, want := range []string{`data-upload>`, `<p id="upload-progress" class="upload" role="status" hidden>`,
+		`<script src="/ui/static/upload.js" defer></script>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the release page lacks %s", want)
+		}
+	}
+	if strings.Count(body, "<script") != 1 {
+		t.Fatal("the release page has more than its one script")
+	}
+	res, err := http.Get(e.srv.URL + "/ui/static/upload.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") ||
+		res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(string(js), "form[data-upload]") {
+		t.Fatalf("upload.js: %d %v", res.StatusCode, res.Header)
+	}
+	res, err = b.client.Get(e.srv.URL + "/ui/t/acme/releases/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	policy := res.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'"} {
+		if !strings.Contains(policy, want) {
+			t.Fatalf("policy %q lacks %s", policy, want)
+		}
+	}
+	if strings.Contains(policy, "unsafe") {
+		t.Fatalf("policy %q", policy)
+	}
+	// No other page brings a script.
+	if _, page := b.get("/ui/t/acme/devices"); strings.Contains(page, "<script") {
+		t.Fatal("the devices page has a script")
+	}
 	_, body = b.post("/ui/t/acme/do/deploy", url.Values{"csrf": {csrf}, "controller_id": {"dev1"}, "release_id": {"1"},
 		"type": {"forced"}, "back": {"/ui/t/acme/devices/dev1"}})
 	if !strings.Contains(body, "Deployment created") || !strings.Contains(body, "pending") {

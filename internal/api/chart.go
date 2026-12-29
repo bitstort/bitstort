@@ -15,7 +15,7 @@ import (
 )
 
 // The charts of the user interface are drawn here, as SVG in the page:
-// the pages run no script. The colours come from the style sheet.
+// the pages draw nothing by script. The colours come from the style sheet.
 
 // uiChart is one metric of a device as the page shows it.
 type uiChart struct {
