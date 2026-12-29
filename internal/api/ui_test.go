@@ -318,9 +318,33 @@ func TestLoginAndUI(t *testing.T) {
 	}
 	// Other pages bring only the script for the times: a time is written
 	// in UTC and marked, so that it can be shown in the browser's zone.
-	if _, page := b.get("/ui/t/acme/devices"); strings.Count(page, "<script") != 1 ||
+	if _, page := b.get("/ui/t/acme/settings"); strings.Count(page, "<script") != 1 ||
 		!strings.Contains(page, `<script src="/ui/static/time.js" defer></script>`) {
-		t.Fatal("the devices page should have the script for the times and no other")
+		t.Fatal("the settings page should have the script for the times and no other")
+	}
+	// Pages whose state changes by itself mark the part that does, and
+	// bring the script that keeps it up to date: at once while something
+	// is under way, less often otherwise. Their forms are outside it.
+	live := `<script src="/ui/static/live.js" defer></script>`
+	for path, mark := range map[string]string{
+		"/ui/t/acme/":                             `<div id="live" data-live="idle">`,
+		"/ui/t/acme/devices":                      `<div id="live" data-live="idle">`,
+		"/ui/t/acme/devices/dev1":                 `<div id="live" data-live="idle">`,
+		"/ui/t/acme/devices/dev1?tab=deployments": `<div id="live" data-live="idle">`,
+		"/ui/t/acme/devices/dev1?tab=attributes":  `<div id="live" data-live="idle">`,
+		"/ui/t/acme/rollouts":                     `<div id="live" data-live="idle">`,
+	} {
+		page := b.mustGet(path, mark)
+		if strings.Count(page, live) != 1 || strings.Count(page, `id="live"`) != 1 {
+			t.Fatalf("%s: one part to keep up to date and one script for it:\n%s", path, page)
+		}
+		at, end := strings.Index(page, mark), strings.Index(page, live)
+		if strings.Contains(page[at:end], "<form") && path != "/ui/t/acme/" {
+			t.Fatalf("%s: a form is in the part that is replaced:\n%s", path, page[at:end])
+		}
+	}
+	if _, page := b.get("/ui/t/acme/devices/dev1?tab=settings"); strings.Contains(page, "live.js") || strings.Contains(page, "data-live") {
+		t.Fatal("the settings of a device are not replaced under the hands of who edits them")
 	}
 	if !regexp.MustCompile(`<time datetime="20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ">20\d\d-\d\d-\d\d \d\d:\d\d:\d\d UTC</time>`).MatchString(body) {
 		t.Fatalf("the times of the release page are not marked:\n%s", body)
@@ -358,6 +382,11 @@ func TestLoginAndUI(t *testing.T) {
 	}
 	_, body = b.post("/ui/t/acme/do/rollout-start", url.Values{"csrf": {csrf}, "rollout": {"1"}, "back": {"/ui/t/acme/rollouts/1"},
 		"start_at": {at.Add(time.Hour).Format("2006-01-02T15:04")}, "tz_offset": {"-60"}})
+	// A rollout that waits or runs keeps its page up to date.
+	if !strings.Contains(body, `<div id="live" data-live>`) || !strings.Contains(body, `/ui/static/live.js`) {
+		t.Fatalf("the page of a scheduled rollout is not kept up to date:\n%s", body)
+	}
+	b.mustGet("/ui/t/acme/rollouts", `<div id="live" data-live="busy">`)
 	if !strings.Contains(body, "Rollout scheduled: it starts in 3 hours.") || strings.Contains(body, "Rollout started") {
 		t.Fatalf("a rollout with a start time ahead:\n%s", body)
 	}

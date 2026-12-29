@@ -1,6 +1,8 @@
 {{define "content"}}
 {{$t := .Tenant}}
 <h1>Rollouts</h1>
+{{$busy := false}}{{range .Data.rollouts}}{{if active .status}}{{$busy = true}}{{end}}{{end}}
+<div id="live" data-live="{{if $busy}}busy{{else}}idle{{end}}">
 {{if .Data.rollouts}}
 <table>
 <thead><tr><th>Rollout</th><th>Release</th><th>State</th><th class="num">Devices</th><th>Installed</th><th class="num">Failed</th></tr></thead>
@@ -16,6 +18,8 @@
 </tbody>
 </table>
 {{else}}<p>No rollout yet.</p>{{end}}
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{if .CanEdit}}
 <h2>New rollout</h2>
 {{if .Data.releases}}

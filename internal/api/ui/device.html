@@ -38,6 +38,8 @@
 {{end}}
 
 {{if eq $tab "overview"}}
+{{$busy := false}}{{range .Data.deployments}}{{if open .status}}{{$busy = true}}{{end}}{{end}}
+<div id="live" data-live="{{if $busy}}busy{{else}}idle{{end}}">
 <div class="panels">
 <div>
 <section class="panel">
@@ -92,18 +94,25 @@
 </section>
 </div>
 </div>
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{end}}
 
 {{if eq $tab "attributes"}}
 <h2>Attributes sent by the device</h2>
+<div id="live" data-live="idle">
 {{if $d.attributes}}
 <table class="narrow"><tbody>{{range $k, $v := $d.attributes}}<tr><th>{{$k}}</th><td>{{$v}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="muted">None yet.</p>{{end}}
+</div>
+<script src="/ui/static/live.js" defer></script>
 <p class="hint">These are the name and value pairs set as <code>identify</code> in SWUpdate on the device. The overview shows some of them as system information: <code>hardware</code>, <code>board</code>, <code>hw_revision</code>, <code>serial</code>, <code>os</code>, <code>os_version</code>, <code>kernel</code>, <code>arch</code>, <code>bootloader</code>, <code>hostname</code>, <code>mac</code>, <code>ip</code>.</p>
 {{end}}
 
 {{if eq $tab "deployments"}}
 <h2>Deployments</h2>
+{{$busy := false}}{{range .Data.deployments}}{{if open .status}}{{$busy = true}}{{end}}{{end}}
+<div id="live" data-live="{{if $busy}}busy{{else}}idle{{end}}">
 {{if .Data.deployments}}
 <table>
 <thead><tr><th>Id</th><th>Release</th><th>State</th><th>Created</th><th>Last change</th></tr></thead>
@@ -117,6 +126,8 @@
 </tbody>
 </table>
 {{else}}<p class="muted">None yet.</p>{{end}}
+</div>
+<script src="/ui/static/live.js" defer></script>
 
 {{if .CanEdit}}
 <h2>Deploy a release</h2>

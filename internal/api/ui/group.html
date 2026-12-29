@@ -2,6 +2,7 @@
 {{$t := .Tenant}}{{$g := .Data.group}}
 <p class="crumb"><a href="/ui/t/{{$t}}/groups">Groups</a></p>
 <h1>{{$g.name}}</h1>
+<div id="live" data-live="idle">
 <div class="panels">
 <div>
 <section class="panel">
@@ -52,4 +53,6 @@
 </section>
 </div>
 </div>
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{end}}

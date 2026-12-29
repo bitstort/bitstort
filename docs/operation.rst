@@ -472,8 +472,12 @@ and what it installs. While the deployment is open the page brings
 itself up to date every few seconds. A device that speaks DDI, or runs a
 backend without this, shows the download only.
 
-The page of the channels does the same for the count of devices that are
-up to date, as long as devices of a channel are updating.
+The other pages whose state changes by itself do the same: a channel
+while its devices are updating, a rollout that waits or runs, and, a few
+times a minute, the overview, the lists of devices and rollouts, a
+device and a group. The forms of a page are left alone. The page of the
+device keys is not brought up to date, so that a key is not moved away
+under the button somebody is about to press.
 
 A device sends the log of its installer by itself when the installation
 fails. To get it for a good installation as well, tick "Send the log of

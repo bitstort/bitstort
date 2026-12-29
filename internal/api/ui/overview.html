@@ -1,6 +1,7 @@
 {{define "content"}}
 {{$t := .Tenant}}{{$m := .Data.metrics}}
 <h1>Overview</h1>
+<div id="live" data-live="{{if $m.active_rollouts}}busy{{else}}idle{{end}}">
 <div class="cards">
   <a class="card" href="/ui/t/{{$t}}/devices"><b>{{n $m.devices.total}}</b><span>devices</span></a>
   <div class="card"><b>{{n $m.devices.online}}</b><span>online</span></div>
@@ -80,4 +81,6 @@
 </section>
 </div>
 </div>
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{end}}

@@ -7,6 +7,7 @@
   <a href="/ui/t/{{$t}}/devices?overdue=true">Overdue devices</a>
 </form>
 {{if .Data.shown}}<p class="hint">Showing {{.Data.shown}}. <a href="/ui/t/{{$t}}/devices">Show all devices</a></p>{{end}}
+<div id="live" data-live="idle">
 {{if .Data.devices}}
 <table>
 <thead><tr><th>Device</th><th>Name</th><th>Hardware</th><th>Location</th><th>Installed</th><th>Channel</th><th>Tags</th><th>Last poll</th></tr></thead>
@@ -24,6 +25,8 @@
 </tbody>
 </table>
 {{else}}<p>{{if .Data.shown}}No device matches.{{else}}No device yet.{{end}}</p>{{end}}
+</div>
+<script src="/ui/static/live.js" defer></script>
 {{if .CanEdit}}
 <h2>New device</h2>
 <form method="post" action="/ui/t/{{$t}}/do/device-create" class="row">

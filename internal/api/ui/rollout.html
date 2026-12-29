@@ -1,6 +1,7 @@
 {{define "content"}}
 {{$t := .Tenant}}{{$r := .Data.rollout}}{{$back := printf "/ui/t/%s/rollouts/%s" .Tenant (n $r.id)}}{{$csrf := .CSRF}}
 <p class="crumb"><a href="/ui/t/{{$t}}/rollouts">Rollouts</a></p>
+<div id="live"{{if active $r.status}} data-live{{end}}>
 <h1>{{$r.name}} <span class="state {{$r.status}}">{{$r.status}}</span></h1>
 {{if $r.note}}<p class="banner{{if eq $r.status "paused"}} err{{end}}">{{$r.note}}</p>{{end}}
 <dl>
@@ -44,6 +45,10 @@
 </form>
 {{end}}
 </div>
+{{end}}
+</div>
+{{if .CanEdit}}
 <p class="hint">Stop ends the rollout and cancels its open deployments. Roll back also deploys, to each device that installed this release, the release it ran before.</p>
 {{end}}
+<script src="/ui/static/live.js" defer></script>
 {{end}}
