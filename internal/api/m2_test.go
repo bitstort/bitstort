@@ -249,6 +249,16 @@ func TestRoles(t *testing.T) {
 	// An operator works with devices, releases and deployments.
 	e.want(201, "POST", "/api/v1/tenants/acme/devices", operator, map[string]any{"controller_id": "d1"})
 	rel := e.want(201, "POST", "/api/v1/tenants/acme/releases", operator, map[string]any{"name": "image", "version": "1"}).json(t)["id"].(float64)
+	// Spaces around a name or a version are dropped: with them it is the
+	// release that exists, and spaces alone are no name.
+	e.want(409, "POST", "/api/v1/tenants/acme/releases", operator, map[string]any{"name": "  image ", "version": " 1\t"})
+	e.want(400, "POST", "/api/v1/tenants/acme/releases", operator, map[string]any{"name": "   ", "version": "1"})
+	e.want(400, "POST", "/api/v1/tenants/acme/releases", operator, map[string]any{"name": "image", "version": " "})
+	if r := e.want(201, "POST", "/api/v1/tenants/acme/releases", operator, map[string]any{"name": " spaced image ", "version": " 2.0 "}).json(t); r["name"] != "spaced image" || r["version"] != "2.0" {
+		t.Fatalf("release with spaces around: %v", r)
+	} else {
+		e.want(204, "DELETE", fmt.Sprintf("/api/v1/tenants/acme/releases/%d", int64(r["id"].(float64))), operator, nil)
+	}
 	e.want(403, "PUT", e.releasePath("acme", rel)+"/artifacts/image.swu", viewer, []byte("x"))
 	e.want(201, "PUT", e.releasePath("acme", rel)+"/artifacts/image.swu", operator, []byte("x"))
 

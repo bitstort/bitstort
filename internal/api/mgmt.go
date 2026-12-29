@@ -1001,6 +1001,9 @@ func (s *Server) createRelease(m *mgmtCtx) (int, any, error) {
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
 	}
+	// Spaces around them come from typing or pasting and are never
+	// meant: "image" and " image" would be two releases that look alike.
+	in.Name, in.Version = strings.TrimSpace(in.Name), strings.TrimSpace(in.Version)
 	if in.Name == "" || len(in.Name) > 128 || in.Version == "" || len(in.Version) > 64 {
 		return 0, nil, errf(http.StatusBadRequest, "name (1 to 128) and version (1 to 64 characters) are required")
 	}
