@@ -464,7 +464,7 @@ and the time axis of the charts is too. A maintenance window names its
 own time zone.
 
 Following a deployment
----------------------
+----------------------
 
 The page of a deployment shows how far it is with two bars, one for the
 download and one for the installation, and with the step SWUpdate is at
@@ -719,6 +719,75 @@ in a TPM or another secure element are not supported.
     bitstort enrolment list pending
     bitstort enrolment accept 12
     bitstort enrolment preauthorize dev42 dev42-public.pem
+
+Device keys in production
+-------------------------
+
+Nobody copies a key onto a device. SWUpdate creates it: at its first
+start with ``keyfile`` set and no such file, the backend makes an ECDSA
+P-256 key and writes it as PEM, readable by root only. The server only
+ever gets the public key, and a signature that proves the device holds
+the private one.
+
+Where the file is decides what the device is:
+
+- Put it on a partition that updates leave alone (a data partition, not
+  the root file system), in a directory that exists. An update then
+  keeps the identity of the device.
+- If the file is lost (the partition was wiped, the storage replaced),
+  SWUpdate creates a new key at its next start. The device waits as
+  pending again; accepting the new key rejects the old one.
+- Whoever has the file is the device. An image of the data partition
+  written to a second device gives two devices one key: create the keys
+  on the devices, not in the image.
+
+There are two ways to get the devices of a production run accepted.
+
+**Make the keys known beforehand.** In the end-of-line test, start
+SWUpdate once (the key is created even without a network), read the
+public key and keep it with the id of the device::
+
+    openssl pkey -in /data/swupdate/bitstort.key -pubout
+
+The list of ids and public keys then goes to the server, by the command
+line, the API (``POST .../enrolments``) or the page *Device keys*::
+
+    bitstort enrolment preauthorize tbox-88-a2-9e-33-18-a0 tbox-88-a2-9e-33-18-a0.pem
+
+A device whose key is known is accepted and registered at its first
+connection, with nobody watching. The id must be the one the device
+connects with (``id`` in ``swupdate.cfg``). Only the public key leaves
+the device, so the list is no secret; what matters is that nobody can
+add to it on the way to the server.
+
+A key can also be created on the production station and written to the
+device, in place of the one SWUpdate would make::
+
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out bitstort.key
+    openssl pkey -in bitstort.key -pubout -out public.pem
+
+The private key then passes through the station, which the first way
+avoids.
+
+**Accept by hand.** Without a list, each device waits as pending after
+its first connection. Compare the fingerprint the server shows with the
+one of the device before accepting. SWUpdate logs it at each start; it
+is the SHA-256 of the public key and can be computed from the file::
+
+    openssl pkey -in /data/swupdate/bitstort.key -pubout -outform DER | sha256sum
+
+This suits a handful of devices. For a series it is slow, and a
+fingerprint that nobody compares protects nothing.
+
+In service:
+
+- A board that was replaced comes with a new key under the old id:
+  accept it, and the key of the old board is rejected.
+- To change the key of a device, put a new private key into
+  ``<keyfile>.new``. The device announces it with its old key and then
+  uses the new one; the old one is listed as rejected.
+- A device that is taken out of service is disabled or deleted; its key
+  then opens nothing.
 
 What a device says about itself
 ===============================
