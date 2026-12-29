@@ -1,4 +1,4 @@
-From acd9e2c5ac03c68c04ef89f80a47bed6a91d0ece Mon Sep 17 00:00:00 2001
+From 7a2e90fad55e3557edd2cc99f823a8cb98875246 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Tue, 29 Dec 2026 13:10:32 +0100
 Subject: [PATCH] suricatta: bitstort: tell how far an installation is
@@ -22,9 +22,30 @@ not ask.
 
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
+ doc/source/suricatta.rst    |   9 +++
  suricatta/server_bitstort.c | 107 +++++++++++++++++++++++++++++++++++-
- 1 file changed, 104 insertions(+), 3 deletions(-)
+ 2 files changed, 113 insertions(+), 3 deletions(-)
 
+diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
+index 0363c341..55ab8b78 100644
+--- a/doc/source/suricatta.rst
++++ b/doc/source/suricatta.rst
+@@ -812,6 +812,15 @@ connection the server is told, and when it has answered, ``<file>.new``
+ replaces ``<file>``. The key is as safe as the file; a key in a TPM or
+ another secure element is not supported.
+ 
++While an update runs SWUpdate tells the server how far it is: the share of
++the download and of the installation in percent, the number of the step and
++the image that is installed. The values are those of SWUpdate's progress
++interface, as the progress tools get them, and they are sent for each new
++step and for every five points. If the installation fails, the log of the
++installer is sent with the result, up to 48 KiB of it. The log of an
++installation that went well is sent only when the server asks for it with
++the deployment, for somebody who follows the update of one device.
++
+ After an update SWUpdate reports that the SWU is installed and the
+ deployment stays open on the server. After the restart the update state
+ (from the bootloader's environment, or ``-c``) tells the result: with
 diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
 index 6d22f2e3..44a5c834 100644
 --- a/suricatta/server_bitstort.c

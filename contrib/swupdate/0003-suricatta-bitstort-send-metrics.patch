@@ -1,4 +1,4 @@
-From d54c454f26cfae7335a7eeb5e7c365a9833849a3 Mon Sep 17 00:00:00 2001
+From f43efa6a41fec9c41aeaec3ae1091f64bcfc45a6 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Mon, 28 Dec 2026 14:09:38 +0100
 Subject: [PATCH] suricatta: bitstort: send metrics from a namespace of
@@ -21,9 +21,10 @@ not send more than it was asked to.
 
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
- doc/source/suricatta.rst    |  39 +++++++++++++
- suricatta/server_bitstort.c | 106 ++++++++++++++++++++++++++++++++++++
- 2 files changed, 145 insertions(+)
+ doc/source/suricatta.rst            |  39 ++++++++++
+ examples/configuration/swupdate.cfg |   5 ++
+ suricatta/server_bitstort.c         | 106 ++++++++++++++++++++++++++++
+ 3 files changed, 150 insertions(+)
 
 diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
 index 10d5b4d2..0363c341 100644
@@ -75,6 +76,29 @@ index 10d5b4d2..0363c341 100644
  With ``-K`` (``CONFIG_SURICATTA_BITSTORT_KEY``, it needs OpenSSL) the device
  enrols with a key of its own and no token has to be put on it. The file
  holds an ECDSA P-256 private key in PEM; if it is missing, the key is
+diff --git a/examples/configuration/swupdate.cfg b/examples/configuration/swupdate.cfg
+index 0be2239f..93466032 100644
+--- a/examples/configuration/swupdate.cfg
++++ b/examples/configuration/swupdate.cfg
+@@ -374,6 +374,10 @@ suricatta :
+ #			  Only one of targettoken, gatewaytoken and keyfile
+ #			  can be set, also counting the tokens of the
+ #			  suricatta section.
++# metrics-namespace	: string
++#			  namespace of libubootenv whose variables are sent
++#			  to the server as metrics, when the server asks for
++#			  them; it needs fwenv-config-location in globals
+ # slot-variable		: string
+ #			  variable of the bootloader's environment with the
+ #			  running slot, reported to the server
+@@ -389,6 +393,7 @@ bitstort :
+ /*
+ 	targettoken 	= "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+ 	keyfile		= "/etc/swupdate/device.key";
++	metrics-namespace = "metrics";
+ 	slot-variable	= "rootfs_slot";
+ 	bootcount-variable = "bootcount";
+ */
 diff --git a/suricatta/server_bitstort.c b/suricatta/server_bitstort.c
 index 3673ea64..6d22f2e3 100644
 --- a/suricatta/server_bitstort.c

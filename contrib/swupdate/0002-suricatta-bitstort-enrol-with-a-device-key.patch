@@ -1,4 +1,4 @@
-From 055ce566eb03cab12f653ef19d8a8f0067e7fdf8 Mon Sep 17 00:00:00 2001
+From 74d3d144cd38816c8538ba102a0ebae627f51365 Mon Sep 17 00:00:00 2001
 From: Stefano Babic <stefano.babic@swupdate.org>
 Date: Sun, 27 Dec 2026 11:55:09 +0100
 Subject: [PATCH] suricatta: bitstort: enrol with a device key
@@ -25,10 +25,11 @@ It is optional (CONFIG_SURICATTA_BITSTORT_KEY) because it needs OpenSSL.
 
 Signed-off-by: Stefano Babic <stefano.babic@swupdate.org>
 ---
- doc/source/suricatta.rst    |  18 +-
- suricatta/Kconfig           |  11 ++
- suricatta/server_bitstort.c | 377 +++++++++++++++++++++++++++++++++++-
- 3 files changed, 396 insertions(+), 10 deletions(-)
+ doc/source/suricatta.rst            |  18 +-
+ examples/configuration/swupdate.cfg |  11 +-
+ suricatta/Kconfig                   |  11 +
+ suricatta/server_bitstort.c         | 377 +++++++++++++++++++++++++++-
+ 4 files changed, 405 insertions(+), 12 deletions(-)
 
 diff --git a/doc/source/suricatta.rst b/doc/source/suricatta.rst
 index ef65a207..10d5b4d2 100644
@@ -73,6 +74,35 @@ index ef65a207..10d5b4d2 100644
  After an update SWUpdate reports that the SWU is installed and the
  deployment stays open on the server. After the restart the update state
  (from the bootloader's environment, or ``-c``) tells the result: with
+diff --git a/examples/configuration/swupdate.cfg b/examples/configuration/swupdate.cfg
+index d37630e2..0be2239f 100644
+--- a/examples/configuration/swupdate.cfg
++++ b/examples/configuration/swupdate.cfg
+@@ -366,8 +366,14 @@ suricatta :
+ # gatewaytoken		: string
+ #			  token of the tenant: the device registers itself
+ #			  with its id at the first contact.
+-#			  Only one of the two tokens can be set, also
+-#			  counting those of the suricatta section.
++# keyfile		: string
++#			  file with the device's own key (ECDSA P-256 in
++#			  PEM), created if it is missing: the device enrols
++#			  with it and needs no token. It requires
++#			  CONFIG_SURICATTA_BITSTORT_KEY.
++#			  Only one of targettoken, gatewaytoken and keyfile
++#			  can be set, also counting the tokens of the
++#			  suricatta section.
+ # slot-variable		: string
+ #			  variable of the bootloader's environment with the
+ #			  running slot, reported to the server
+@@ -382,6 +388,7 @@ bitstort :
+ 	gatewaytoken 	= "5d1f0c6a7e2b4938a1c0d4e5f6a7b8c9";
+ /*
+ 	targettoken 	= "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
++	keyfile		= "/etc/swupdate/device.key";
+ 	slot-variable	= "rootfs_slot";
+ 	bootcount-variable = "bootcount";
+ */
 diff --git a/suricatta/Kconfig b/suricatta/Kconfig
 index 6c49c4a7..43d30d22 100644
 --- a/suricatta/Kconfig
