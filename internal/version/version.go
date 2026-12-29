@@ -8,7 +8,7 @@ import "runtime/debug"
 
 // next is the version being worked on. A build that was not given a
 // version of its own is a development build of it.
-const next = "0.1.0"
+const next = "0.2.0"
 
 // Version is set when a release is built:
 //
@@ -17,7 +17,7 @@ var Version string
 
 // String is the version to show: the one the build was given, or else
 // that of a development build with the commit it was made from, such as
-// 0.1.0-dev+9c7965061852.
+// 0.2.0-dev+9c7965061852.
 func String() string {
 	if Version != "" {
 		return Version

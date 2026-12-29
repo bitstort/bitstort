@@ -163,7 +163,8 @@ Versions
 ========
 
 Bitstort counts its versions as 0.1.0, 0.2.0 and so on until it is
-published, which will be 1.0.0. A version is a tag in the repository.
+published, which will be 1.0.0; fixes to one of them count the last
+number, as 0.1.1. A version is a tag in the repository.
 ``bitstortd version`` and ``bitstort version`` print it, the server
 logs it when it starts, and the web UI shows it under the menu.
 
@@ -174,7 +175,7 @@ A build is given its version from the tag::
 and the image with ``--build-arg VERSION=...``, or ``BITSTORT_VERSION``
 in ``deploy/.env``. A build that was given none is a development build
 and says so, with the commit it was made from where that is known:
-``0.1.0-dev+9c7965061852``.
+``0.2.0-dev+9c7965061852``.
 
 Updating
 ========
