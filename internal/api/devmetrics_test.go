@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -220,4 +221,76 @@ func (e *env) eventually(ok func() bool) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	e.t.Fatal("it did not happen")
+}
+
+// A connected device was told the interval of its metrics when it
+// connected: a change of it closes the tenant's connections, so that the
+// devices come again and hear the new one.
+func TestMetricsIntervalChangeReconnects(t *testing.T) {
+	e := newEnv(t)
+	e.hub()
+	api := e.tenant("acme")
+	other := e.tenant("other")
+	tok := e.device("acme", api, "gw1")
+	otherTok := e.device("other", other, "gw1")
+
+	d, welcome := e.connect("acme", "gw1", tok, nil)
+	if _, on := welcome["metrics"]; on {
+		t.Fatalf("metrics are off, the welcome says %v", welcome)
+	}
+	od, _ := e.connect("other", "gw1", otherTok, nil)
+
+	// How many devices of a tenant the server holds a connection of, a
+	// moment later: a signal needs that long to arrive.
+	connected := func(tenant string) int {
+		time.Sleep(300 * time.Millisecond)
+		e.api.hub.mu.Lock()
+		defer e.api.hub.mu.Unlock()
+		n := 0
+		for _, c := range e.api.hub.conns {
+			if c.tenant.Name == tenant {
+				n++
+			}
+		}
+		return n
+	}
+	// It keeps reading, as a device does: a close is answered at once.
+	go od.ws.Read(context.Background())
+
+	// A change of something else leaves the connections alone.
+	e.want(200, "PATCH", "/api/v1/tenants/acme", api, map[string]any{"display_name": "Acme"})
+	if connected("acme") != 1 {
+		t.Fatal("closed after a change of the name")
+	}
+
+	e.want(200, "PATCH", "/api/v1/tenants/acme", api, map[string]any{"metrics_seconds": 60})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := d.ws.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Fatalf("after the change the connection should be closed for a restart, got %v", err)
+	}
+	if connected("acme") != 0 || connected("other") != 1 {
+		t.Fatalf("connections after the change: acme %d, other %d, want 0 and 1", connected("acme"), connected("other"))
+	}
+
+	// The device comes again and hears the interval.
+	d, welcome = e.connect("acme", "gw1", tok, nil)
+	if welcome["metrics"] != float64(60) {
+		t.Fatalf("welcome after the change: %v", welcome)
+	}
+	// It keeps reading, as a device does: a close is answered at once.
+	go d.ws.Read(context.Background())
+
+	// The same value again is no change.
+	e.want(200, "PATCH", "/api/v1/tenants/acme", api, map[string]any{"metrics_seconds": 60})
+	if connected("acme") != 1 {
+		t.Fatal("closed though the interval did not change")
+	}
+
+	// Switching the metrics off reaches the devices as well.
+	e.want(200, "PATCH", "/api/v1/tenants/acme", api, map[string]any{"metrics_seconds": 0})
+	if connected("acme") != 0 {
+		t.Fatal("still connected after the metrics were switched off")
+	}
 }

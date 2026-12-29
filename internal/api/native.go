@@ -114,6 +114,22 @@ func (s *Server) RunDeviceHub(ctx context.Context) {
 	}
 }
 
+// tenantSignal comes before a tenant's id in a signal that is about all
+// of the tenant's connected devices and not about one device.
+const tenantSignal = "tenant:"
+
+// closeTenantDevices closes the connections of a tenant's devices. A
+// device connects again by itself and is then told the settings anew.
+func (s *Server) closeTenantDevices(tenant int64) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	for _, c := range s.hub.conns {
+		if c.tenant.ID == tenant {
+			go c.ws.Close(websocket.StatusServiceRestart, "settings changed")
+		}
+	}
+}
+
 func (s *Server) listenDevices(ctx context.Context) error {
 	pooled, err := s.Store.Pool.Acquire(ctx)
 	if err != nil {
@@ -135,6 +151,14 @@ func (s *Server) listenDevices(ctx context.Context) error {
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			return err
+		}
+		// A tenant's settings changed: its devices were told the old
+		// ones when they connected. Closing makes them come again.
+		if rest, ok := strings.CutPrefix(n.Payload, tenantSignal); ok {
+			if id, err := strconv.ParseInt(rest, 10, 64); err == nil {
+				s.closeTenantDevices(id)
+			}
+			continue
 		}
 		id, err := strconv.ParseInt(n.Payload, 10, 64)
 		if err != nil {

@@ -721,6 +721,9 @@ switches this on by saying how often a sample is wanted::
 
 - ``metrics_seconds`` is the time between two samples of a device, 10
   seconds to a day; 0, the default, switches metrics off.
+  A device connected over the native protocol hears it when it
+  connects: when the value changes, the server closes the connections
+  of the tenant's devices, and they come again within seconds.
 - A sample is a set of names with a number each, at most 32. A name is
   up to 40 characters of ``a-z``, ``0-9``, ``_`` and ``.`` and starts
   with a letter: ``load1``, ``mem_free_mb``, ``temp_c``. The server does

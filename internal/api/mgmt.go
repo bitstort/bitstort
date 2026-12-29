@@ -513,6 +513,14 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if err := m.audit("tenant.changed", nil); err != nil {
 		return 0, nil, err
 	}
+	// A connected device heard the interval of its metrics when it
+	// connected. The signal goes out when this is stored for good.
+	if t.MetricsSeconds != m.tenant.MetricsSeconds {
+		if _, err := m.tx.Exec(m.ctx(), `SELECT pg_notify('bitstort_device', $1)`,
+			tenantSignal+strconv.FormatInt(t.ID, 10)); err != nil {
+			return 0, nil, err
+		}
+	}
 	if t.OIDCAllowUnverifiedEmail != m.tenant.OIDCAllowUnverifiedEmail {
 		if err := m.audit("tenant.login.unverified_email", map[string]any{"allowed": t.OIDCAllowUnverifiedEmail}); err != nil {
 			return 0, nil, err
