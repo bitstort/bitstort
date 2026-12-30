@@ -160,7 +160,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
   <!-- Right-Side Typography & Tagline -->
   <g transform="translate(530, 270)">
     <text x="0" y="0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="112" font-weight="800" letter-spacing="-2.5" fill="#f8fafc">bitstort</text>
-    <text x="4" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="500" fill="#94a3b8">Persistent OTA fleet management server for SWUpdate</text>
+    <text x="4" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="500" fill="#94a3b8">Persistent OTA fleet management server for SWUpdate</text>
 
     <!-- Feature / Tech Pill Badges -->
     <g transform="translate(4, 96)">
