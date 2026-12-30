@@ -898,6 +898,59 @@ EOF
 		wait_for 10 "SWUpdate to forget the number of the closed deployment" sh -c "[ -z \"\$(fw_printenv -c '$WORK/fw_env.yaml' -m vars -n bitstort_action 2>/dev/null)\" ]"
 	fi
 	stop_swupdate
+
+	step "native protocol: after a failure the retry is installed, also when the device restarted"
+	# A release that cannot be installed as long as its directory is
+	# missing: the first try fails, the retry can work.
+	mkdir -p "$WORK/swu-6.9.5"
+	echo "installed by release 6.9.5" >"$WORK/swu-6.9.5/hello.txt"
+	cat >"$WORK/swu-6.9.5/sw-description" <<EOF
+software =
+{
+	version = "6.9.5";
+	files: (
+		{
+			filename = "hello.txt";
+			path = "$WORK/target/later/hello.txt";
+		}
+	);
+}
+EOF
+	(cd "$WORK/swu-6.9.5" && printf 'sw-description\nhello.txt\n' | cpio -o -H crc --quiet >"$WORK/image-6.9.5.swu")
+	RELEASE="$("$WORK/bitstort" release create image 6.9.5 | jq -r .id)"
+	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-6.9.5.swu" >/dev/null
+	SEEN="$(connections)"
+	start_native
+	wait_for 20 "the device to connect" more_connections "$SEEN"
+	FIRST="$("$WORK/bitstort" deploy -retries 1 -retry-wait 15s native1 "$RELEASE" | jq -r .id)"
+	ACTION="$FIRST"
+	wait_for 30 "the first try to fail" deployment_now error
+	if [ -f "$WORK/metrics.cfg" ]; then
+		wait_for 10 "SWUpdate to forget the number of the failed deployment" sh -c "[ -z \"\$(fw_printenv -c '$WORK/fw_env.yaml' -m vars -n bitstort_action 2>/dev/null)\" ]"
+	fi
+	RETRY="$("$WORK/bitstort" deployment list native1 | jq -r '.[0].id')"
+	[ "$RETRY" != "$FIRST" ] || fail "the server made no retry for the failed deployment"
+	[ "$("$WORK/bitstort" deployment show "$RETRY" | jq -r '"\(.retry_of) \(.attempt) \(.status)"')" = "$FIRST 2 pending" ] ||
+		fail "the retry is not the second try of deployment $FIRST: $("$WORK/bitstort" deployment show "$RETRY")"
+	# The device restarts before the retry is due. The failure is on
+	# the server and was acknowledged: the restart says nothing about
+	# the retry, which is a deployment of its own and has to be tried.
+	stop_swupdate
+	mkdir -p "$WORK/target/later"
+	SEEN="$(connections)"
+	start_native
+	wait_for 20 "the device to connect" more_connections "$SEEN"
+	ACTION="$RETRY"
+	wait_for 60 "the retry to install" grep -q "release 6.9.5" "$WORK/target/later/hello.txt"
+	wait_for 10 "the device to report the install" reported_installed
+	deployment_now running || fail "the retry is $("$WORK/bitstort" deployment show "$ACTION" | jq -r .status) before the device restarted"
+	stop_swupdate
+	start_native "-c 2"
+	wait_for 20 "the retry to finish" deployment_now finished
+	[ "$("$WORK/bitstort" deployment list native1 | jq -r '.[0].id')" = "$RETRY" ] || fail "a retry that succeeded was retried"
+	"$WORK/bitstort" device show native1 | jq -e '.installed.version == "6.9.5" and .ustate == "ok"' >/dev/null ||
+		fail "after the retry the device shows $("$WORK/bitstort" device show native1 | jq -c '{installed: .installed.version, ustate}')"
+	stop_swupdate
 	NATIVE_CFG="$KEEP_CFG"
 
 	if "$SWUPDATE" --help 2>&1 | grep -q -- "--keyfile"; then
