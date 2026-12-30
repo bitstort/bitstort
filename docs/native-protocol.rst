@@ -251,11 +251,15 @@ creates the key at its first start, and somebody of the tenant accepts
 it, or makes it known beforehand. The tenant must allow it (setting
 ``auth_device_key``, off by default).
 
-The key is an ECDSA key on the curve P-256. The public key is sent as
-DER (SubjectPublicKeyInfo) in base64; its fingerprint is the SHA-256 of
-that DER in hex, which is what ``openssl pkey -pubout -outform DER |
-sha256sum`` gives. Signatures are ECDSA with SHA-256, ASN.1 DER in
-base64.
+The key is an ECDSA key on the curve P-256 or P-384. The public key is
+sent as DER (SubjectPublicKeyInfo) in base64, which says which curve it
+is on; its fingerprint is the SHA-256 of that DER in hex, for either
+curve, which is what ``openssl pkey -pubout -outform DER | sha256sum``
+gives. Signatures are ECDSA, ASN.1 DER in base64, with the hash that
+goes with the curve: SHA-256 for P-256, SHA-384 for P-384.
+
+The messages do not depend on the kind of key, so that others can be
+added. The backend in SWUpdate creates a key on P-256.
 
 The exchange
 ------------

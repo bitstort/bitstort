@@ -1,1 +1,918 @@
-../internal/api/ui/openapi.yaml
+# SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+# SPDX-License-Identifier: AGPL-3.0-only
+openapi: 3.0.3
+info:
+  title: Bitstort management API
+  version: "1"
+  description: >
+    Management API of the Bitstort server. Devices use the hawkBit DDI API
+    instead (docs/ddi-contract.rst). Send an API token as
+    "Authorization: Bearer <token>". A logged-in browser session is
+    accepted too; for anything but GET it must send the session's CSRF
+    token in the X-CSRF-Token header. Each operation names the lowest role
+    that may call it: viewer, operator or admin. Errors are
+    {"error": "..."} with a 4xx or 5xx status. A tenant the caller may not
+    see is answered like one that does not exist, with 404.
+servers:
+  - url: /api/v1
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: {type: string}
+  responses:
+    Error:
+      description: The request was refused; the body says why
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+paths:
+  /tenants:
+    get:
+      summary: "List the tenants the caller may see"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a tenant (provider admin)"
+      description: "Role: provider admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                display_name: {type: string}
+                admin_email: {type: string, description: "The tenant's first admin"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "Settings of the tenant"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      summary: "Change settings. status, max_devices and max_storage_bytes: provider admin only"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: {type: string}
+                polling_seconds: {type: integer}
+                metrics_seconds: {type: integer, description: "Time between two metric samples of a device, 10 to 86400; 0 is off"}
+                metrics_keep_days: {type: integer, description: "How long the hourly figures of metrics are kept, 1 to 365"}
+                maintenance_window: {nullable: true, description: "The tenant's maintenance window, as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin; null takes it away. Rollouts and channels use it unless they say otherwise"}
+                auth_target_token: {type: boolean}
+                auth_gateway_token: {type: boolean}
+                auth_certificate: {type: boolean}
+                auth_device_key: {type: boolean}
+                oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
+                oidc_client_id: {type: string}
+                oidc_client_secret: {type: string, description: "Never returned"}
+                oidc_allow_unverified_email: {type: boolean, description: "Take addresses as the tenant's identity provider gives them, without email_verified; for Microsoft Entra ID. Provider admin only"}
+                status: {type: string}
+                max_devices: {type: integer}
+                max_storage_bytes: {type: integer}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/gateway-token:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Create or replace the gateway token; it is returned once"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/tokens:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Create an API token; it is returned once"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                role: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/users:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "People who may log in to the tenant"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Add a person by e-mail address, or change the role"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: {type: string}
+                role: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/users/{email}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: email, in: path, required: true, schema: {type: string}}
+    delete:
+      summary: "Remove a person; their sessions end"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/cas:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "Certificate authorities trusted for device certificates"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Trust an authority"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pem: {type: string}
+                name: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/cas/{ca}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: ca, in: path, required: true, schema: {type: string}}
+    delete:
+      summary: "Stop trusting an authority"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location=, ?group=, ?overdue=true and ?not_seen_days=N filter"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a device; its target token is returned once"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                controller_id: {type: string}
+                name: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices/{cid}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: cid, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One device"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      summary: "Change name, description, tags, disabled, channel, hardware type or location"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                tags: {type: array, items: {}}
+                disabled: {type: boolean}
+                channel: {type: string}
+                hardware: {type: string, description: "Empty: the hardware type is what the device reports as the attribute hardware"}
+                location: {type: string}
+                description: {type: string, description: "A free text about the device, at most 2000 characters"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a device and its history"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-rules:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The rules that raise alerts on metrics, each with the number of its open alerts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a rule: a device whose sample of the metric is above or below the threshold gets an alert"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metric, op, threshold]
+              properties:
+                metric: {type: string}
+                op: {type: string, enum: [above, below]}
+                threshold: {type: number}
+                group: {type: string, description: "Only for the devices of this group"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-rules/{rule}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rule, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: "Delete a rule and its alerts"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/logo:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The tenant's own logo, which the web UI shows in place of Bitstort's. 404 without one; logo_at of the tenant says whether there is one"
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/png: {}
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      summary: "Set the tenant's logo: the body is a PNG file of at most 256 KiB, 32 to 512 pixels wide and high"
+      description: "Role: admin."
+      requestBody:
+        required: true
+        content:
+          image/png: {}
+      responses:
+        "204":
+          description: Set
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Remove the tenant's logo; Bitstort's is shown again"
+      description: "Role: admin."
+      responses:
+        "204":
+          description: Removed, or there was none
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-webhook:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    put:
+      summary: "Set the address alerts are posted to, and the secret that signs the messages. An empty url switches it off; without secret the stored one is kept"
+      description: "Role: admin."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: {type: string}
+                secret: {type: string, description: "16 to 200 characters, or empty for no signature"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alert-webhook/test:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Send a message of the event test to the webhook"
+      description: "Role: admin."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alerts:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: state, in: query, schema: {type: string, enum: [open, all], default: open}}
+      - {name: device, in: query, description: "Only the alerts of this device", schema: {type: string}}
+    get:
+      summary: "The open alerts, newest first; with state=all also the cleared ones, at most 500"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/alerts/{alert}/clear:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: alert, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Clear an open alert by hand"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices/{cid}/metrics:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: cid, in: path, required: true, schema: {type: string}}
+      - {name: hours, in: query, schema: {type: integer, minimum: 1, maximum: 8760, default: 24}}
+      - {name: name, in: query, description: "Only this metric", schema: {type: string}}
+    get:
+      summary: "The metrics of a device over the last hours: the latest sample, and per name a series of points. resolution is sample (each point one sample) or hour (value is the mean of the hour, with min and max)"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices/{cid}/token:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: cid, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Replace the target token; it is returned once"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/devices/{cid}/rollback:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: cid, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Deploy again the release the device ran before its last deployment"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List releases"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a release"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                version: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One release with its files"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a release"
+      description: >-
+        Role: operator. A release that was never deployed is removed. One
+        that was deployed loses its files and is marked as deleted
+        (deleted_at); its deployments stay. Refused with 409 while a
+        channel publishes it, a deployment of it is open, a rollout of it
+        is under way, or a device runs it.
+      parameters:
+        - name: force
+          in: query
+          schema: {type: boolean}
+          description: Delete also when devices still run the release.
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/artifacts/{file}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+      - {name: file, in: path, required: true, schema: {type: string}}
+    put:
+      summary: "Upload a .swu or .zck file; the request body is the file"
+      description: "Role: operator."
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/deployments:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List deployments; ?device=ID filters by device"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Deploy a release to one device"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                controller_id: {type: string}
+                release_id: {type: integer}
+                type: {type: string}
+                retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
+                retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. The device is not offered the deployment while the window is closed. The text tenant takes the tenant's window. Left out: no window"}
+                log: {type: boolean, description: "Default false. Ask the device for the log of the installation also when it goes well; a failed installation sends its log anyway. Native protocol only. A deployment then shows log_wanted, and log once the device sent it. A deployment also shows progress: download and install in percent and, from a device that says so, step, steps and image"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/deployments/{action}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: action, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One deployment with its history"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/deployments/{action}/cancel:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: action, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Cancel a deployment"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List rollouts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a rollout; devices and steps are fixed now"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                release_id: {type: integer}
+                type: {type: string}
+                filter: {type: object, description: "tags, attributes, controller_ids, channel, hardware, location, group: a device must match all that are given"}
+                steps: {type: array, items: {}}
+                success_percent: {type: integer}
+                error_percent: {type: integer}
+                step_timeout_seconds: {type: integer, description: "60 to 31536000. After this time a step is judged by the devices that have answered; the others are left behind with their deployment open. Without it a step waits for all its devices"}
+                retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
+                retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. Left out or the text tenant: the tenant's window as it is now; null: none"}
+                metric_conditions:
+                  type: array
+                  maxItems: 8
+                  description: "The rollout's own conditions on metrics; they need metrics switched on for the tenant. When the devices of a step have installed, the step is not closed at once: it is watched for metric_wait_seconds, and then judged by the latest sample of each device that reported after its update. The rollout pauses when more than metric_fail_percent of those devices are beyond one of the limits, or when none reported. These conditions raise no alerts. The rollout shows the step being watched as watching_step, with watching_since"
+                  items:
+                    type: object
+                    required: [metric, op, threshold]
+                    properties:
+                      metric: {type: string}
+                      op: {type: string, enum: [above, below]}
+                      threshold: {type: number}
+                metric_fail_percent: {type: integer, description: "0 to 100, default 10; only with metric_conditions"}
+                metric_wait_seconds: {type: integer, description: "10 to 604800, default twice the tenant's metrics_seconds; only with metric_conditions"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One rollout with its steps"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a rollout that is not active"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/start:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Start now, or at start_at"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                start_at: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/pause:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Pause: no further group starts"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/resume:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Resume a paused rollout"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/stop:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Stop and cancel the open deployments"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/rollback:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Stop, and deploy the previous release to the devices that installed this one"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/metrics:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "Figures about the tenant: devices by state, installed releases, deployments by release, active rollouts, deployments failed in the last 24 hours (failed_24h), device keys waiting (keys_pending), storage"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/audit:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The last 1000 audit events, newest first; ?limit=N for the newest N"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/groups:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List groups with their conditions and device counts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a group: a name for the devices that match all conditions given"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                hardware: {type: string}
+                location: {type: string}
+                tags: {type: array, items: {type: string}}
+                attributes: {type: object, additionalProperties: {type: string}}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/groups/{group}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: group, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One group, with how its devices are doing (status: total, online, overdue, never_seen, disabled), the releases installed on them, and the rollouts made for it"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a group; devices and rollouts are not touched"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List channels with their release and device counts"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Create a channel"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels/{channel}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: channel, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "One channel"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Delete a channel; its devices follow no channel then"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/channels/{channel}/publish:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: channel, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Set the channel's release and deploy it to the channel's devices that do not run it; release_id null takes the release away"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                release_id: {type: integer, nullable: true}
+                type: {type: string}
+                retries: {type: integer, description: "0 to 10, left out: as the channel has it, 0 at first. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
+                retry_wait_seconds: {type: integer, description: "10 to 86400, left out: as the channel has it, 300 at first. The wait before the device is offered the first retry; doubled for each one after"}
+                maintenance_window: {description: "A window as an object (days, start, duration_minutes, timezone) or as text such as sat,sun 22:00 6h Europe/Berlin. The text tenant: the tenant's window as it is when the channel deploys, so it is at first; null: none. Left out: as the channel has it"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "List device keys; ?status=pending|preauthorized|accepted|rejected filters"
+      description: "Role: viewer."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      summary: "Make a device's public key known before the device connects"
+      description: "Role: operator."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                controller_id: {type: string}
+                public_key: {type: string, description: "ECDSA on P-256 or P-384, PEM or DER in base64"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: "Forget a device key"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}/accept:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Accept a device key; the device is registered if it is new, a key it had before is rejected"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/enrolments/{enrolment}/reject:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: enrolment, in: path, required: true, schema: {type: integer}}
+    post:
+      summary: "Reject a device key; a device connected with it is disconnected"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"

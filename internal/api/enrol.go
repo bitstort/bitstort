@@ -9,6 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -27,7 +28,7 @@ import (
 )
 
 // Enrolment with a device key, over the native protocol only. The device
-// holds an ECDSA P-256 key and proves it by signing a value the server
+// holds an ECDSA key, on P-256 or P-384, and proves it by signing a value the server
 // chose. A key the tenant does not know waits as pending until somebody
 // accepts or rejects it; a key can also be made known before the device
 // connects. docs/native-protocol.rst is the contract.
@@ -52,11 +53,11 @@ type deviceKey struct {
 	fingerprint string
 }
 
-// parseDeviceKey reads a public key: PEM, or DER in base64. Only ECDSA on
-// P-256 is taken.
+// parseDeviceKey reads a public key: PEM, or DER in base64. ECDSA on P-256
+// and on P-384 is taken; the key says itself which one it is.
 func parseDeviceKey(text string) (deviceKey, error) {
 	var k deviceKey
-	bad := errf(http.StatusBadRequest, "the key must be an ECDSA P-256 public key, PEM or DER in base64")
+	bad := errf(http.StatusBadRequest, "the key must be an ECDSA public key on P-256 or P-384, PEM or DER in base64")
 	text = strings.TrimSpace(text)
 	if strings.HasPrefix(text, "-----") {
 		block, _ := pem.Decode([]byte(text))
@@ -76,7 +77,7 @@ func parseDeviceKey(text string) (deviceKey, error) {
 		return k, bad
 	}
 	pub, ok := parsed.(*ecdsa.PublicKey)
-	if !ok || pub.Curve != elliptic.P256() {
+	if !ok || (pub.Curve != elliptic.P256() && pub.Curve != elliptic.P384()) {
 		return k, bad
 	}
 	// The stored form is the canonical one, whatever was sent.
@@ -89,12 +90,18 @@ func parseDeviceKey(text string) (deviceKey, error) {
 }
 
 // proves checks a signature, ASN.1 DER in base64, over the lines given.
+// The hash goes with the curve: SHA-256 for P-256, SHA-384 for P-384.
 func (k deviceKey) proves(signature string, lines ...string) bool {
 	sig, err := base64.StdEncoding.DecodeString(signature)
 	if err != nil {
 		return false
 	}
-	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	signed := []byte(strings.Join(lines, "\n"))
+	if k.pub.Curve == elliptic.P384() {
+		sum := sha512.Sum384(signed)
+		return ecdsa.VerifyASN1(k.pub, sum[:], sig)
+	}
+	sum := sha256.Sum256(signed)
 	return ecdsa.VerifyASN1(k.pub, sum[:], sig)
 }
 

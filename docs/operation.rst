@@ -834,7 +834,8 @@ Device keys in production
 
 Nobody copies a key onto a device. SWUpdate creates it: at its first
 start with ``keyfile`` set and no such file, the backend makes an ECDSA
-P-256 key and writes it as PEM, readable by root only. The server only
+P-256 key and writes it as PEM, readable by root only. The server also
+takes a key on P-384, for a device that brings one. The server only
 ever gets the public key, and a signature that proves the device holds
 the private one.
 

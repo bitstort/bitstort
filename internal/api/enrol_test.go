@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -24,7 +25,12 @@ type testKey struct {
 
 func newTestKey(t *testing.T) testKey {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return newTestKeyOn(t, elliptic.P256())
+}
+
+func newTestKeyOn(t *testing.T, curve elliptic.Curve) testKey {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +48,14 @@ func (k testKey) pem() string {
 
 func (k testKey) sign(t *testing.T, lines ...string) string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
-	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, sum[:])
+	signed := []byte(strings.Join(lines, "\n"))
+	sum := sha256.Sum256(signed)
+	digest := sum[:]
+	if k.priv.Curve == elliptic.P384() {
+		sum := sha512.Sum384(signed)
+		digest = sum[:]
+	}
+	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +174,7 @@ func TestEnrolment(t *testing.T) {
 
 	// Another key for the same device waits, and does not disturb the
 	// device that is connected.
-	other := newTestKey(t)
+	other := newTestKeyOn(t, elliptic.P384())
 	d2, _ := e.enrol("acme", "dev1", other)
 	if code := d2.closed(); code != closePending {
 		t.Fatalf("second key: closed with %d, want %d", code, closePending)
@@ -276,5 +288,39 @@ func TestEnrolment(t *testing.T) {
 	e.want(200, "PATCH", base, api, map[string]any{"auth_device_key": false})
 	if _, res, err := e.dial("acme", "dev1", "DeviceKey"); err == nil || res == nil || res.StatusCode != 401 {
 		t.Fatalf("device key after the tenant stopped accepting keys: %v %v", res, err)
+	}
+}
+
+// The curves a device key may be on, and the hash that goes with each.
+func TestDeviceKeyCurves(t *testing.T) {
+	for _, curve := range []elliptic.Curve{elliptic.P256(), elliptic.P384()} {
+		key := newTestKeyOn(t, curve)
+		for _, text := range []string{key.b64, key.pem()} {
+			parsed, err := parseDeviceKey(text)
+			if err != nil {
+				t.Fatalf("%s: %v", curve.Params().Name, err)
+			}
+			if !parsed.proves(key.sign(t, "a", "b"), "a", "b") || parsed.proves(key.sign(t, "a", "b"), "a", "c") {
+				t.Fatalf("%s: the signature is not checked as it should", curve.Params().Name)
+			}
+		}
+	}
+	// A P-384 key that signs with the hash of P-256 proves nothing.
+	key := newTestKeyOn(t, elliptic.P384())
+	parsed, err := parseDeviceKey(key.b64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("a"))
+	sig, err := ecdsa.SignASN1(rand.Reader, key.priv, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.proves(base64.StdEncoding.EncodeToString(sig), "a") {
+		t.Fatal("a P-384 key was taken with a SHA-256 signature")
+	}
+	// Other curves are refused.
+	if _, err := parseDeviceKey(newTestKeyOn(t, elliptic.P521()).b64); err == nil {
+		t.Fatal("a P-521 key was taken")
 	}
 }
