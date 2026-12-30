@@ -11,6 +11,7 @@
   <a class="card{{if $m.alerts_open}} bad{{end}}" href="/ui/t/{{$t}}/alerts"><b>{{n $m.alerts_open}}</b><span>open alerts</span></a>
   <a class="card{{if $m.keys_pending}} warn{{end}}" href="/ui/t/{{$t}}/enrolments"><b>{{n $m.keys_pending}}</b><span>keys waiting</span></a>
   <a class="card" href="/ui/t/{{$t}}/rollouts"><b>{{n $m.active_rollouts}}</b><span>active rollouts</span></a>
+  {{if $m.rollouts_waiting}}<a class="card warn" href="/ui/t/{{$t}}/rollouts"><b>{{n $m.rollouts_waiting}}</b><span>rollouts waiting for approval</span></a>{{end}}
   <div class="card"><b>{{bytes $m.storage_bytes}}</b><span>stored</span></div>
 </div>
 <p class="hint">Online: polled within twice the polling interval. Overdue: polled before, but not within that time. Failed: deployments that ended as an error in the last 24 hours. Open alerts: devices with a metric beyond its limit. Keys waiting: device keys nobody has accepted or rejected yet.</p>
@@ -51,12 +52,12 @@
 <div>
 <section class="panel">
 <h2>Rollouts in progress <a href="/ui/t/{{$t}}/rollouts">All rollouts</a></h2>
-{{if $m.active_rollouts}}
+{{if or $m.active_rollouts $m.rollouts_waiting}}
 <table><tbody>
 {{range .Data.rollouts}}{{if active .status}}<tr>
   <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
-  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td><span class="state {{.status}}">{{statename .status}}</span></td>
 </tr>{{end}}{{end}}
 </tbody></table>
 {{else}}<p class="muted">None.</p>{{end}}

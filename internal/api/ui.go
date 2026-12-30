@@ -36,19 +36,28 @@ var uiFS embed.FS
 
 var uiTemplates = func() map[string]*template.Template {
 	funcs := template.FuncMap{"version": version.String, "n": uiNumber, "ts": uiTime, "bytes": uiBytes, "join": uiJoin, "span": uiSpan,
-		"active":  func(status any) bool { return status == "scheduled" || status == "running" || status == "paused" },
+		"active": func(status any) bool {
+			return status == "scheduled" || status == "running" || status == "paused" || status == "waiting_approval"
+		},
+		// statename: a status as it is shown.
+		"statename": func(status any) string {
+			text, _ := status.(string)
+			return strings.ReplaceAll(text, "_", " ")
+		},
 		"sysinfo": uiSystemInfo,
 		// has: a value was given, even if it is 0.
 		"has":  func(v any) bool { return v != nil },
 		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
 			return map[string][]string{
-				"ready":     {"delete"},
-				"scheduled": {"pause", "stop"},
-				"running":   {"pause", "stop", "rollback"},
-				"paused":    {"resume", "stop", "rollback"},
-				"finished":  {"rollback", "delete"},
-				"stopped":   {"delete"},
+				"ready":            {"delete"},
+				"waiting_approval": {"delete"},
+				"denied":           {"delete"},
+				"scheduled":        {"pause", "stop"},
+				"running":          {"pause", "stop", "rollback"},
+				"paused":           {"resume", "stop", "rollback"},
+				"finished":         {"rollback", "delete"},
+				"stopped":          {"delete"},
 			}[status]
 		},
 		"opname": func(op string) string {
@@ -881,8 +890,20 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err == nil {
-			_, err = s.call(r, "", s.startRollout, body, "rollout", f("rollout"))
+			out, err = s.call(r, "", s.startRollout, body, "rollout", f("rollout"))
+			if field(out, "status") == "waiting_approval" {
+				msg = "The start is asked for: an admin has to approve it."
+			}
 		}
+	case "rollout-approve":
+		out, err = s.call(r, "admin", s.approveRollout, map[string]any{"remark": f("remark")}, "rollout", f("rollout"))
+		msg = "Rollout approved and started."
+		if field(out, "status") == "scheduled" {
+			msg = "Rollout approved: it starts at its time."
+		}
+	case "rollout-deny":
+		_, err = s.call(r, "admin", s.denyRollout, map[string]any{"remark": f("remark")}, "rollout", f("rollout"))
+		msg = "Rollout denied."
 	case "rollout-pause":
 		_, err = s.call(r, "", s.pauseRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout paused."
@@ -914,6 +935,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_gateway_token": f("auth_gateway_token") != "",
 			"auth_certificate":   f("auth_certificate") != "",
 			"auth_device_key":    f("auth_device_key") != "",
+			"rollout_approval":   f("rollout_approval") != "",
 			// An empty field takes the window away.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		_, err = s.call(r, "admin", s.patchTenant, edit)

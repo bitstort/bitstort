@@ -46,7 +46,7 @@
 {{range $g.rollouts}}<tr>
   <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
-  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td><span class="state {{.status}}">{{statename .status}}</span></td>
 </tr>{{end}}
 </tbody></table>
 {{else}}<p class="muted">None yet.</p>{{end}}

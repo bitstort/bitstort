@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,8 @@ func (s *Server) registerRollouts(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.mgmt(s.getRollout))
 	mux.HandleFunc("DELETE "+t+"/rollouts/{rollout}", s.mgmt(s.deleteRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/start", s.mgmt(s.startRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/approve", s.admin(s.approveRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/deny", s.admin(s.denyRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/pause", s.mgmt(s.pauseRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/resume", s.mgmt(s.resumeRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/stop", s.mgmt(s.stopRollout))
@@ -297,6 +300,8 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var failPercent, waitSeconds int
 	var watching *int
 	var watchFrom *time.Time
+	var requestedBy, decidedBy, decision, remark string
+	var requestedAt, decidedAt *time.Time
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
 		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
 		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window,
@@ -304,11 +309,13 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		(SELECT g.position FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
 			AND g.watch_from IS NOT NULL),
 		(SELECT g.watch_from FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
-			AND g.watch_from IS NOT NULL)
+			AND g.watch_from IS NOT NULL),
+		o.requested_by, o.requested_at, o.decided_by, o.decided_at, o.decision, o.decision_remark
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
 			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
-			&rawWindow, &conditions, &failPercent, &waitSeconds, &watching, &watchFrom)
+			&rawWindow, &conditions, &failPercent, &waitSeconds, &watching, &watchFrom,
+			&requestedBy, &requestedAt, &decidedBy, &decidedAt, &decision, &remark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -331,6 +338,18 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"watching_step":  watching,
 		"watching_since": watchFrom,
 		"release":        map[string]any{"id": relID, "name": relName, "version": relVersion}}
+	// The approval of the start: null for a rollout whose start was never
+	// asked for with the tenant's approval on.
+	out["approval"] = nil
+	if requestedAt != nil {
+		approval := map[string]any{"requested_by": requestedBy, "requested_at": requestedAt,
+			"decision": nil, "decided_by": nil, "decided_at": nil, "remark": ""}
+		if decision != "" {
+			approval["decision"], approval["decided_by"], approval["decided_at"] = decision, decidedBy, decidedAt
+			approval["remark"] = remark
+		}
+		out["approval"] = approval
+	}
 	groups, err := rolloutGroups(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -377,6 +396,10 @@ func (s *Server) getRollout(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	out, err := rolloutJSON(m.ctx(), m.tx, id, true)
+	if err == nil {
+		// Whether a start of this rollout would be asked for first.
+		out["approval_needed"] = m.tenant.RolloutApproval && out["status"] != "scheduled"
+	}
 	return http.StatusOK, out, err
 }
 
@@ -405,7 +428,9 @@ func (m *mgmtCtx) setRollout(id int64, status, note, event string) (int, any, er
 	return http.StatusOK, out, err
 }
 
-// startRollout starts a rollout now, or at the time given in start_at.
+// startRollout starts a rollout now, or at the time given in start_at. With
+// the tenant's approval on, it asks for the start instead: the rollout waits
+// until an admin approves or denies it.
 func (s *Server) startRollout(m *mgmtCtx) (int, any, error) {
 	var in struct {
 		StartAt *time.Time `json:"start_at"`
@@ -419,16 +444,101 @@ func (s *Server) startRollout(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	if status != "ready" && status != "scheduled" {
+	switch status {
+	case "ready", "scheduled":
+	case "denied":
+		// The start can be asked for again.
+	case "waiting_approval":
+		// Asked for while the approval was on, and it is off now.
+		if m.tenant.RolloutApproval {
+			return 0, nil, errf(http.StatusConflict, "the rollout waits for an admin's approval")
+		}
+	default:
 		return 0, nil, errf(http.StatusConflict, "the rollout is "+status)
 	}
+	var startAt *time.Time
 	if in.StartAt != nil && in.StartAt.After(time.Now()) {
-		if _, err := m.tx.Exec(m.ctx(), `UPDATE rollouts SET start_at = $2 WHERE id = $1`, id, in.StartAt); err != nil {
+		startAt = in.StartAt
+	}
+	// A rollout that is scheduled has its approval, if it needed one: a
+	// new time for it is not asked for again.
+	if m.tenant.RolloutApproval && status != "scheduled" {
+		if _, err := m.tx.Exec(m.ctx(), `UPDATE rollouts SET start_at = $2, requested_by = $3, requested_at = now(),
+			decided_by = '', decided_at = NULL, decision = '', decision_remark = '' WHERE id = $1`,
+			id, startAt, m.caller.actor()); err != nil {
+			return 0, nil, err
+		}
+		return m.setRollout(id, "waiting_approval", "Start asked for by "+m.caller.actor()+".", "rollout.approval_requested")
+	}
+	if startAt != nil {
+		if _, err := m.tx.Exec(m.ctx(), `UPDATE rollouts SET start_at = $2 WHERE id = $1`, id, startAt); err != nil {
 			return 0, nil, err
 		}
 		return m.setRollout(id, "scheduled", "", "rollout.scheduled")
 	}
 	return m.setRollout(id, "running", "", "rollout.started")
+}
+
+// decideRollout records an admin's decision about a rollout whose start
+// was asked for. An admin may decide about a start they asked for
+// themselves: the approval is then a second step with a record, which is
+// what a tenant with one admin needs.
+func (s *Server) decideRollout(m *mgmtCtx, decision string) (id int64, remark string, startAt *time.Time, err error) {
+	var in struct {
+		Remark string `json:"remark"`
+	}
+	if m.r.ContentLength != 0 {
+		if err = m.decode(&in); err != nil {
+			return
+		}
+	}
+	remark = cleanText(strings.TrimSpace(in.Remark), 1000)
+	var status string
+	if id, status, err = m.lockRollout(); err != nil {
+		return
+	}
+	if status != "waiting_approval" {
+		err = errf(http.StatusConflict, "the rollout is "+status+": no start is asked for")
+		return
+	}
+	if err = m.tx.QueryRow(m.ctx(), `UPDATE rollouts SET decided_by = $2, decided_at = now(), decision = $3,
+		decision_remark = $4 WHERE id = $1 RETURNING start_at`, id, m.caller.actor(), decision, remark).
+		Scan(&startAt); err != nil {
+		return
+	}
+	err = m.audit("rollout."+decision, map[string]any{"rollout": id, "remark": remark})
+	return
+}
+
+// approveRollout lets a rollout start: now, or at the time that was asked for.
+func (s *Server) approveRollout(m *mgmtCtx) (int, any, error) {
+	id, _, startAt, err := s.decideRollout(m, "approved")
+	if err != nil {
+		return 0, nil, err
+	}
+	if startAt != nil && startAt.After(time.Now()) {
+		return m.setRollout(id, "scheduled", "", "rollout.scheduled")
+	}
+	return m.setRollout(id, "running", "", "rollout.started")
+}
+
+// denyRollout refuses the start. The rollout stays; its start can be asked
+// for again, or it is deleted.
+func (s *Server) denyRollout(m *mgmtCtx) (int, any, error) {
+	id, remark, _, err := s.decideRollout(m, "denied")
+	if err != nil {
+		return 0, nil, err
+	}
+	note := "Denied by " + m.caller.actor() + "."
+	if remark != "" {
+		note = "Denied by " + m.caller.actor() + ": " + remark
+	}
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE rollouts SET status = 'denied', note = $2, updated_at = now()
+		WHERE id = $1`, id, note); err != nil {
+		return 0, nil, err
+	}
+	out, err := rolloutJSON(m.ctx(), m.tx, id, true)
+	return http.StatusOK, out, err
 }
 
 func (s *Server) pauseRollout(m *mgmtCtx) (int, any, error) {

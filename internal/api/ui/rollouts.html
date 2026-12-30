@@ -10,7 +10,7 @@
 {{range .Data.rollouts}}<tr>
   <td><a href="/ui/t/{{$t}}/rollouts/{{n .id}}">{{.name}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
-  <td><span class="state {{.status}}">{{.status}}</span></td>
+  <td><span class="state {{.status}}">{{statename .status}}</span></td>
   <td class="num">{{n .devices}}</td>
   <td><progress max="{{n .devices}}" value="{{n .installed}}">{{n .installed}}</progress> {{n .installed}}</td>
   <td class="num{{if .failed}} bad{{end}}">{{n .failed}}</td>

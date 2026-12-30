@@ -614,6 +614,41 @@ A rollout gives one release to many devices in steps.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.
 
+Approval
+--------
+
+A tenant can ask for an approval before a rollout starts ("Rollouts need
+an approval" in the tenant's settings, ``rollout_approval``; off by
+default)::
+
+    bitstort settings rollout_approval=true
+
+- Starting a rollout then asks for its start: the rollout waits
+  (``waiting_approval``) and nothing is deployed.
+- An admin of the tenant approves or denies it, with a remark if they
+  like: on the rollout's page, or with ``bitstort rollout approve
+  [-remark TEXT] ID`` and ``bitstort rollout deny [-remark TEXT] ID``.
+  An approved rollout starts, at once or at the time that was asked
+  for. The start of a denied rollout can be asked for again.
+- An operator cannot approve. An admin can, also a start they asked for
+  themselves: for a tenant with one admin the approval is a second step
+  with a record, not the check of a second person.
+- Only the start needs the approval. Pausing, resuming, stopping and
+  rolling back do not, so that a rollout can always be halted at once. A
+  rollout that is scheduled has its approval: a new time for it is not
+  asked for again.
+- Who asked, who decided and the remark stay with the rollout and are in
+  the audit log (``rollout.approval_requested``, ``rollout.approved``,
+  ``rollout.denied``).
+- Deployments to one device and releases published to a channel need no
+  approval.
+
+When the setting is switched off, a rollout that still waits is started
+by starting it again.
+
+The time limit of a step
+------------------------
+
 A step waits for its devices. A device that does not come, because it is
 switched off or has no network, neither installs nor fails, and without
 a time limit its step never ends: with ``success_percent`` at 100, one

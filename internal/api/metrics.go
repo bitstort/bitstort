@@ -109,25 +109,29 @@ func (s *Server) tenantMetrics(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	// What wants somebody's attention: deployments that failed in the
-	// last day, and device keys that wait to be accepted.
-	var failedDay, keysPending, alertsOpen int
+	// last day, device keys that wait to be accepted, and rollouts whose
+	// start waits for an approval.
+	var failedDay, keysPending, alertsOpen, rolloutsWaiting int
 	if err := m.tx.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM metric_alerts WHERE cleared_at IS NULL),
 		(SELECT count(*) FROM actions WHERE status = 'error' AND updated_at >= now() - interval '24 hours'),
-		(SELECT count(*) FROM enrolments WHERE status = 'pending')`).Scan(&alertsOpen, &failedDay, &keysPending); err != nil {
+		(SELECT count(*) FROM enrolments WHERE status = 'pending'),
+		(SELECT count(*) FROM rollouts WHERE status = 'waiting_approval')`).
+		Scan(&alertsOpen, &failedDay, &keysPending, &rolloutsWaiting); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusOK, map[string]any{
 		"devices": map[string]int{"total": total, "online": online, "overdue": overdue,
 			"never_seen": never, "disabled": disabled},
-		"failed_24h":      failedDay,
-		"alerts_open":     alertsOpen,
-		"keys_pending":    keysPending,
-		"installed":       installed,
-		"deployments":     deployments,
-		"releases":        releases,
-		"active_rollouts": activeRollouts,
-		"storage_bytes":   storage,
+		"failed_24h":       failedDay,
+		"alerts_open":      alertsOpen,
+		"keys_pending":     keysPending,
+		"rollouts_waiting": rolloutsWaiting,
+		"installed":        installed,
+		"deployments":      deployments,
+		"releases":         releases,
+		"active_rollouts":  activeRollouts,
+		"storage_bytes":    storage,
 	}, nil
 }
 

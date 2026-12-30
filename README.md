@@ -41,7 +41,8 @@ fleet with it.
   start time, pause, stop on failures, roll back, and a time limit so
   that devices that stay away do not hold a rollout; a rollout can
   watch the metrics of the devices after each step and pause when too
-  many are beyond a limit
+  many are beyond a limit; a tenant can ask for an admin's
+  approval before a rollout starts
 - automatic retry, if asked for: a deployment that fails is made again
   a number of times, after a wait that grows
 - maintenance windows: a tenant, a rollout or a channel says on which

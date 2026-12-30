@@ -169,6 +169,8 @@ type Tenant struct {
 	MaxStorageBytes  *int64
 	AuthCertificate  bool
 	AuthDeviceKey    bool
+	// RolloutApproval: the start of a rollout needs an admin's approval.
+	RolloutApproval bool
 	// The tenant's own identity provider; no issuer means the
 	// provider's one is used.
 	OIDCIssuer       string
@@ -196,7 +198,7 @@ const tenantColumns = `id, name, display_name, status, polling_seconds, auth_tar
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
 	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
-	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at`
+	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
@@ -204,7 +206,7 @@ func scanTenant(row pgx.Row) (Tenant, error) {
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
 		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays,
-		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt)
+		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}

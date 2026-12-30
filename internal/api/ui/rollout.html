@@ -2,8 +2,8 @@
 {{$t := .Tenant}}{{$r := .Data.rollout}}{{$back := printf "/ui/t/%s/rollouts/%s" .Tenant (n $r.id)}}{{$csrf := .CSRF}}
 <p class="crumb"><a href="/ui/t/{{$t}}/rollouts">Rollouts</a></p>
 <div id="live"{{if active $r.status}} data-live{{end}}>
-<h1>{{$r.name}} <span class="state {{$r.status}}">{{$r.status}}</span></h1>
-{{if $r.note}}<p class="banner{{if eq $r.status "paused"}} err{{end}}">{{$r.note}}</p>{{end}}
+<h1>{{$r.name}} <span class="state {{$r.status}}">{{statename $r.status}}</span></h1>
+{{if $r.note}}<p class="banner{{if or (eq $r.status "paused") (eq $r.status "denied")}} err{{end}}">{{$r.note}}</p>{{end}}
 <dl>
   <dt>Release</dt><dd><a href="/ui/t/{{$t}}/releases/{{n $r.release.id}}">{{$r.release.name}} {{$r.release.version}}</a> ({{$r.type}})</dd>
   <dt>Devices</dt><dd>{{n $r.devices}}: {{n $r.installed}} installed, {{n $r.failed}} failed, {{n $r.canceled}} cancelled, {{n $r.open}} open</dd>
@@ -14,6 +14,7 @@
   <dt>Retries</dt><dd>{{if $r.retries}}{{n $r.retries}} for a device whose update fails; the first after {{span $r.retry_wait_seconds}}{{else}}none{{end}}</dd>
   <dt>Maintenance window</dt><dd>{{if $r.maintenance_window}}{{$r.maintenance_window.text}}{{else}}none: devices get the release at any time{{end}}</dd>
   <dt>Start</dt><dd>{{if $r.start_at}}{{ts $r.start_at}}{{else}}by hand{{end}}</dd>
+  {{with $r.approval}}<dt>Approval</dt><dd>start asked for by {{.requested_by}}, {{ts .requested_at}}{{if .decision}}; {{.decision}} by {{.decided_by}}, {{ts .decided_at}}{{if .remark}}: {{.remark}}{{end}}{{else}}; no decision yet{{end}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $r.created_at}} by {{$r.created_by}}</dd>
 </dl>
 <h2>Steps</h2>
@@ -31,11 +32,19 @@
 {{if .CanEdit}}
 <h2>Actions</h2>
 <div class="row">
-{{if or (eq $r.status "ready") (eq $r.status "scheduled")}}
+{{if and .IsAdmin (eq $r.status "waiting_approval")}}
+<form method="post" action="/ui/t/{{$t}}/do/rollout-approve" class="row">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
+  <label><span>Remark (kept with the decision)</span> <input name="remark" maxlength="1000"></label>
+  <button>Approve</button>
+  <button class="danger" formaction="/ui/t/{{$t}}/do/rollout-deny">Deny</button>
+</form>
+{{end}}
+{{if or (eq $r.status "ready") (eq $r.status "scheduled") (eq $r.status "denied")}}
 <form method="post" action="/ui/t/{{$t}}/do/rollout-start" class="row">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
   <label><span>Start time in <span data-zone>UTC</span> (empty: now)</span> <input type="datetime-local" name="start_at"><input type="hidden" name="tz_offset"></label>
-  <button>Start</button>
+  <button>{{if $r.approval_needed}}Ask for the start{{else}}Start{{end}}</button>
 </form>
 {{end}}
 {{range $op := ops $r.status}}
@@ -48,6 +57,7 @@
 {{end}}
 </div>
 {{if .CanEdit}}
+{{if eq $r.status "waiting_approval"}}<p class="hint">The start of this rollout was asked for. An admin of the tenant approves or denies it{{if not .IsAdmin}}; you are not one{{end}}.</p>{{end}}
 <p class="hint">Stop ends the rollout and cancels its open deployments. Roll back also deploys, to each device that installed this release, the release it ran before.</p>
 {{end}}
 <script src="/ui/static/live.js" defer></script>

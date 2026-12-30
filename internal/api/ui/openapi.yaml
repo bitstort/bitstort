@@ -89,6 +89,7 @@ paths:
                 auth_gateway_token: {type: boolean}
                 auth_certificate: {type: boolean}
                 auth_device_key: {type: boolean}
+                rollout_approval: {type: boolean, description: "The start of a rollout is asked for, and an admin approves or denies it"}
                 oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
                 oidc_client_id: {type: string}
                 oidc_client_secret: {type: string, description: "Never returned"}
@@ -651,7 +652,7 @@ paths:
       - {name: rollout, in: path, required: true, schema: {type: string}}
     post:
       summary: "Start now, or at start_at"
-      description: "Role: operator."
+      description: "Role: operator. With the tenant's rollout_approval on, the start is asked for: the rollout gets the status waiting_approval until an admin approves or denies it. A rollout that is scheduled has its approval and is not asked for again."
       requestBody:
         content:
           application/json:
@@ -659,6 +660,44 @@ paths:
               type: object
               properties:
                 start_at: {type: string}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/approve:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Approve the start that was asked for: the rollout starts, now or at its start_at"
+      description: "Role: admin. The rollout must have the status waiting_approval. An admin may approve a start they asked for themselves."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: {type: string, description: "Kept with the decision; at most 1000 bytes"}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/deny:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Deny the start that was asked for: the rollout gets the status denied"
+      description: "Role: admin. The start of a denied rollout can be asked for again."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: {type: string, description: "Kept with the decision; at most 1000 bytes"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -716,7 +755,7 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "Figures about the tenant: devices by state, installed releases, deployments by release, active rollouts, deployments failed in the last 24 hours (failed_24h), device keys waiting (keys_pending), storage"
+      summary: "Figures about the tenant: devices by state, installed releases, deployments by release, active rollouts, deployments failed in the last 24 hours (failed_24h), device keys waiting (keys_pending), rollouts whose start waits for an approval (rollouts_waiting), storage"
       description: "Role: viewer."
       responses:
         "2XX":

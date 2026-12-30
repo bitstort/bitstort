@@ -68,6 +68,7 @@ const usage = `usage: bitstort <command>
   rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-window W]
                  [-metric "NAME above|below N"]... [-metric-percent 10] [-metric-wait 30m] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
+  rollout approve [-remark TEXT] ID | deny [-remark TEXT] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
 
   user list | set EMAIL ROLE | remove EMAIL
@@ -492,6 +493,12 @@ func main() {
 			body = map[string]any{"start_at": t}
 		}
 		request("POST", tenant()+"/rollouts/"+esc(fs.Arg(0))+"/start", body)
+	case "rollout approve", "rollout deny":
+		fs := flag.NewFlagSet("rollout "+sub, flag.ExitOnError)
+		remark := fs.String("remark", "", "a remark that is kept with the decision")
+		fs.Parse(rest)
+		need(fs.Args(), 1, "rollout "+sub+" [-remark TEXT] ID")
+		request("POST", tenant()+"/rollouts/"+esc(fs.Arg(0))+"/"+sub, map[string]any{"remark": *remark})
 	case "rollout pause", "rollout resume", "rollout stop", "rollout rollback":
 		need(rest, 1, "rollout "+sub+" ID")
 		request("POST", tenant()+"/rollouts/"+esc(rest[0])+"/"+sub, nil)

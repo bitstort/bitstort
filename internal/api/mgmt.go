@@ -280,6 +280,8 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"auth_gateway_token": t.AuthGatewayToken,
 		"auth_certificate":   t.AuthCertificate,
 		"auth_device_key":    t.AuthDeviceKey,
+		// The start of a rollout needs an admin's approval.
+		"rollout_approval": t.RolloutApproval,
 		// The tenant's own identity provider; the secret is never shown.
 		"oidc_issuer":            t.OIDCIssuer,
 		"oidc_client_id":         t.OIDCClientID,
@@ -372,6 +374,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		AuthGatewayToken *bool   `json:"auth_gateway_token"`
 		AuthCertificate  *bool   `json:"auth_certificate"`
 		AuthDeviceKey    *bool   `json:"auth_device_key"`
+		RolloutApproval  *bool   `json:"rollout_approval"`
 		// The provider's part.
 		OIDCIssuer       *string          `json:"oidc_issuer"`
 		OIDCClientID     *string          `json:"oidc_client_id"`
@@ -472,6 +475,9 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if in.AuthDeviceKey != nil {
 		t.AuthDeviceKey = *in.AuthDeviceKey
 	}
+	if in.RolloutApproval != nil {
+		t.RolloutApproval = *in.RolloutApproval
+	}
 	var login *string
 	if t.OIDCIssuer != "" {
 		raw, err := json.Marshal(map[string]any{"issuer": t.OIDCIssuer, "client_id": t.OIDCClientID,
@@ -498,11 +504,12 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	_, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET display_name = $2, polling_seconds = $3,
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
 		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb,
-		maintenance_window = $12::jsonb, metrics_seconds = $13, metrics_keep_days = $14
+		maintenance_window = $12::jsonb, metrics_seconds = $13, metrics_keep_days = $14,
+		rollout_approval = $15
 		WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
 		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login, windowParam(win),
-		t.MetricsSeconds, t.MetricsKeepDays)
+		t.MetricsSeconds, t.MetricsKeepDays, t.RolloutApproval)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")

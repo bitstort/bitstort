@@ -15,6 +15,7 @@
   <label class="check"><input type="checkbox" name="auth_gateway_token"{{if $s.auth_gateway_token}} checked{{end}}> Accept the gateway token; unknown devices register by their first poll</label>
   <label class="check"><input type="checkbox" name="auth_certificate"{{if $s.auth_certificate}} checked{{end}}> Accept device certificates of the authorities below; unknown devices register by their first poll</label>
   <label class="check"><input type="checkbox" name="auth_device_key"{{if $s.auth_device_key}} checked{{end}}> Accept device keys (native protocol); an unknown key waits under “Device keys” until it is accepted</label>
+  <label class="check"><input type="checkbox" name="rollout_approval"{{if $s.rollout_approval}} checked{{end}}> Rollouts need an approval: the start of a rollout is asked for, and an admin approves or denies it</label>
   <button>Save</button>
 </form>
 <form method="post" action="/ui/t/{{$t}}/do/gateway-token">

@@ -109,8 +109,8 @@ a.card:hover { text-decoration: none; border-color: var(--accent); }
 .state, .tag, .kv { display: inline-block; padding: 0 .45rem; border-radius: 4px; font-size: .85rem; background: var(--info-bg); }
 .tag, .kv { background: transparent; border: 1px solid var(--line); }
 .state.finished, .state.active { background: var(--ok-bg); color: var(--ok); }
-.state.error, .state.suspended { background: var(--bad-bg); color: var(--bad); }
-.state.paused, .state.canceling, .state.canceled, .state.stopped { background: var(--warn-bg); color: var(--warn); }
+.state.error, .state.suspended, .state.denied { background: var(--bad-bg); color: var(--bad); }
+.state.paused, .state.canceling, .state.canceled, .state.stopped, .state.waiting_approval { background: var(--warn-bg); color: var(--warn); }
 .banner { padding: .6rem .9rem; border-radius: 6px; background: var(--info-bg); }
 .banner.err { background: var(--bad-bg); color: var(--bad); }
 .banner.ok { background: var(--ok-bg); color: var(--ok); }
