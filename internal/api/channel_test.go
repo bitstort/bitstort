@@ -175,3 +175,51 @@ func TestChannels(t *testing.T) {
 		t.Fatalf("device after its channel was deleted: %v", d["channel"])
 	}
 }
+
+// A release is published while a device of the channel is installing another
+// one: the device still counts as running the published release, and must
+// get it all the same, or it ends on the other one with nothing open.
+func TestChannelPublishWhileUpdating(t *testing.T) {
+	e := newEnv(t)
+	api := e.tenant("acme")
+	const base = "/api/v1/tenants/acme"
+	token := e.device("acme", api, "dev1")
+	r1, _ := e.release("acme", api, "1.0")
+	r2, _ := e.release("acme", api, "2.0")
+	open := func() []string {
+		t.Helper()
+		var list []string
+		for _, d := range e.list(base+"/deployments?device=dev1", api) {
+			switch d["status"] {
+			case "pending", "retrieved", "running", "canceling":
+				list = append(list, d["status"].(string)+" "+d["release"].(map[string]any)["version"].(string))
+			}
+		}
+		return list
+	}
+	publish := func(release any) float64 {
+		t.Helper()
+		return e.want(200, "POST", base+"/channels/stable/publish", api,
+			map[string]any{"release_id": release}).json(t)["deployed_devices"].(float64)
+	}
+	e.want(201, "POST", base+"/channels", api, map[string]any{"name": "stable"})
+	e.want(200, "PATCH", base+"/devices/dev1", api, map[string]any{"channel": "stable"})
+	if n := publish(r1); n != 1 {
+		t.Fatalf("published 1.0 to %v devices, want 1", n)
+	}
+	e.complete("acme", "dev1", token, "success")
+	if n := publish(r2); n != 1 {
+		t.Fatalf("published 2.0 to %v devices, want 1", n)
+	}
+	// Back to 1.0 while 2.0 is open: the device runs 1.0, but not for long.
+	if n := publish(r1); n != 1 {
+		t.Fatalf("published 1.0 again to %v devices, want 1", n)
+	}
+	if got := open(); len(got) != 1 || got[0] != "pending 1.0" {
+		t.Fatalf("open deployments after going back: %v", got)
+	}
+	// Once more: nothing new for a device with the release open.
+	if n := publish(r1); n != 0 {
+		t.Fatalf("published 1.0 a third time to %v devices, want 0", n)
+	}
+}

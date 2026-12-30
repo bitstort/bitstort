@@ -226,7 +226,9 @@ func (s *Server) publishChannel(m *mgmtCtx) (int, any, error) {
 
 // channelSync deploys the release of a channel to the devices on it that
 // are due: not disabled, not running the release, and without an open
-// deployment of it. A device where the release failed or was cancelled
+// deployment of it. When a release is published, a device that runs it is
+// due all the same if a deployment of another release is open for it: it
+// is about to run that one. A device where the release failed or was cancelled
 // since it was published is not due either, unless retry is set: only
 // publishing tries again, a device is not retried behind the operator's
 // back. With channelID or deviceID it looks only at that channel or
@@ -237,7 +239,9 @@ func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, devi
 			WHEN 'tenant' THEN (SELECT t.maintenance_window FROM tenants t WHERE t.id = c.tenant_id) END
 		FROM devices d JOIN channels c ON c.id = d.channel_id
 		WHERE c.release_id IS NOT NULL AND NOT d.disabled
-		AND d.installed_release_id IS DISTINCT FROM c.release_id
+		AND (d.installed_release_id IS DISTINCT FROM c.release_id
+			OR ($3 AND EXISTS (SELECT 1 FROM actions o WHERE o.device_id = d.id AND o.release_id <> c.release_id
+				AND o.status IN `+store.ActiveStatuses+`)))
 		AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.device_id = d.id AND a.release_id = c.release_id
 			AND (a.status IN `+store.ActiveStatuses+` OR (NOT $3 AND a.created_at >= c.published_at)))
 		AND ($1::bigint IS NULL OR c.id = $1) AND ($2::bigint IS NULL OR d.id = $2)
