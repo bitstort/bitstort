@@ -165,6 +165,11 @@ Messages of the server
     install it; a device that cannot store it takes ``open``. This is
     what the hawkBit backend does with its action id.
 
+    The device says its ``ustate`` in ``hello`` only. The server follows
+    it from there: it is ``installed`` after the status ``installed``, and
+    ``ok`` after the end of a deployment, because the device resets its
+    update state when the end is acknowledged.
+
     The device does this once, at the first ``welcome`` after it
     started. A deployment that a later ``welcome`` names is a new one
     and is installed: the restart is not its result.

@@ -41,6 +41,10 @@ const (
 // with ack.
 var endStates = map[string]bool{"success": true, "failure": true, "canceled": true, "rejected": true}
 
+// ustateAfter is the update state a device has after a status message, for
+// the states that change it.
+var ustateAfter = map[string]string{"installed": "installed", "success": "ok", "failure": "ok", "canceled": "ok"}
+
 var ustates = map[string]bool{"ok": true, "installed": true, "testing": true, "failed": true,
 	"not_available": true, "error": true, "wait": true, "in_progress": true}
 
@@ -591,6 +595,15 @@ func (c *nativeConn) nativeAction(ctx context.Context, tx pgx.Tx, id int64) (ddi
 // status applies a status message. ended says that the state ends the
 // deployment and is to be acknowledged, also when it is a repeat.
 func (c *nativeConn) status(ctx context.Context, tx pgx.Tx, m msgIn) (ended bool, err error) {
+	// The update state is said in hello only, and the device changes it
+	// without a new hello: it is installed after an installation, and
+	// the device resets it when the end of a deployment is acknowledged.
+	if us := ustateAfter[m.State]; us != "" {
+		if _, err := tx.Exec(ctx, `UPDATE devices SET ustate = $2 WHERE id = $1 AND ustate <> ''`,
+			c.dev.ID, us); err != nil {
+			return false, err
+		}
+	}
 	act, err := c.nativeAction(ctx, tx, m.Deployment)
 	if err != nil {
 		// A device says after its restart how the deployment ended

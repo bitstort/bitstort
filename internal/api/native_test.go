@@ -165,6 +165,9 @@ func TestNativeUpdate(t *testing.T) {
 	if s := e.deploymentStatus("acme", api, id); s != "running" {
 		t.Fatalf("status before the restart: %s", s)
 	}
+	if dev = e.want(200, "GET", "/api/v1/tenants/acme/devices/dev1", api, nil).json(t); dev["ustate"] != "installed" {
+		t.Fatalf("update state after the installation: %v", dev["ustate"])
+	}
 
 	// After the restart the server names the open deployment and sends it
 	// again; the device reports the result and gets an ack.
@@ -181,7 +184,8 @@ func TestNativeUpdate(t *testing.T) {
 		t.Fatalf("status after success: %s", s)
 	}
 	dev = e.want(200, "GET", "/api/v1/tenants/acme/devices/dev1", api, nil).json(t)
-	if dev["installed"].(map[string]any)["version"] != "1.0" || dev["slot"] != "B" {
+	// The device resets its update state when it gets the ack.
+	if dev["installed"].(map[string]any)["version"] != "1.0" || dev["slot"] != "B" || dev["ustate"] != "ok" {
 		t.Fatalf("device after the update: %v", dev)
 	}
 	// A repeat of the end, as after a lost ack, is acknowledged again.
