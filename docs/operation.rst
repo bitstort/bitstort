@@ -324,6 +324,106 @@ Each setting is for its identity provider alone. Trusting one means: who
 administers it decides which address a person has. For a tenant's own
 one that is the customer, and it reaches only the customer's tenant.
 
+Keycloak
+~~~~~~~~
+
+Tested with Keycloak 26. This is one way to run it beside the server,
+on the same host and under the same name; a Keycloak that is already
+there needs only the realm and the client below.
+
+Keycloak runs in its own compose project with its own database, bound
+to the loopback interface, under a path of its own::
+
+    services:
+      db:
+        image: postgres:17-alpine
+        restart: always
+        environment:
+          POSTGRES_USER: keycloak
+          POSTGRES_DB: keycloak
+          POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+        volumes:
+          - db:/var/lib/postgresql/data
+      keycloak:
+        image: quay.io/keycloak/keycloak:26.8.4
+        restart: always
+        command: start
+        depends_on: [db]
+        environment:
+          KC_DB: postgres
+          KC_DB_URL: jdbc:postgresql://db/keycloak
+          KC_DB_USERNAME: keycloak
+          KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+          KC_HTTP_ENABLED: "true"
+          KC_HTTP_RELATIVE_PATH: /keycloak
+          KC_HOSTNAME_STRICT: "false"
+          KC_PROXY_HEADERS: xforwarded
+          KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?}
+          KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
+        ports:
+          - "127.0.0.1:8082:8080"
+    volumes:
+      db:
+
+The passwords are in a file ``.env`` beside it, readable by root only.
+The administrator named there is Keycloak's own, not one of Bitstort.
+
+The proxy passes on only what a login needs, and not the realm of
+Keycloak's administrators. For nginx, in the ``server`` block of the
+name, before ``location /``::
+
+    location ~ ^/keycloak/(realms|resources)/ {
+        proxy_pass http://127.0.0.1:8082;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+    }
+    location ^~ /keycloak/realms/master/ { return 404; }
+    location /keycloak/ { return 404; }
+
+Keycloak takes its own address from the request. Its administration is
+therefore reached through ssh, and with exactly the address of the
+forwarded port, or the console stops with a timeout
+("3rd party check iframe")::
+
+    ssh -L 8082:127.0.0.1:8082 root@fleet.example.com
+    http://127.0.0.1:8082/keycloak/admin/
+
+In the administration:
+
+1. Create a realm, for example ``bitstort``. Leave ``master`` to
+   Keycloak's administrators.
+2. In the realm, create a client: OpenID Connect, a client ID such as
+   ``bitstort``, *Client authentication* on, *Standard flow* only.
+
+   - Valid redirect URIs: ``<public URL>/auth/callback``
+   - Valid post logout redirect URIs: ``<public URL>/auth/logged-out``
+
+   The client's secret is on its page *Credentials*.
+3. Create the people as users of the realm, each with an e-mail address
+   and *Email verified* on; without the mark the server refuses the
+   login, see above. With a mail server set in the realm, Keycloak can
+   verify the addresses itself.
+
+The server gets, in its ``.env``::
+
+    BITSTORT_OIDC_ISSUER=https://fleet.example.com/keycloak/realms/bitstort
+    BITSTORT_OIDC_CLIENT_ID=bitstort
+    BITSTORT_OIDC_CLIENT_SECRET=...
+
+The issuer is the public address, as Keycloak says it through the
+proxy: ``<issuer>/.well-known/openid-configuration`` must answer from
+outside and name the same issuer. The server runs in a container and
+reaches Keycloak through that public address as well.
+
+``deploy/backup.sh`` dumps this Keycloak's database with the server's,
+see `Backups`_.
+
 Microsoft Entra ID
 ~~~~~~~~~~~~~~~~~~
 
