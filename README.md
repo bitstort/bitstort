@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Stefano Babic <stefano.babic@swupdate.org>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
 <p align="center"><img src="logos/bitstort-logo.svg" alt="Bitstort" width="220"></p>
 
 # Bitstort
@@ -170,7 +175,10 @@ test/build-swupdate.sh /tmp/swupdate    # then SWUPDATE=/tmp/swupdate/swupdate
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off under the
+See [CONTRIBUTING.md](CONTRIBUTING.md). Patches, bug reports and
+questions go by mail to SWUpdate's mailing list,
+swupdate@googlegroups.com, with `[bitstort]` in the subject; the
+repository on GitHub is a mirror. Commits are signed off under the
 [Developer Certificate of Origin](DCO); there is no contributor licence
 agreement.
 

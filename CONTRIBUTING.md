@@ -7,6 +7,30 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Contributions are welcome: fixes, features, tests, documentation.
 
+## How to send a change
+
+Changes come as patches by mail, as for SWUpdate, to SWUpdate's mailing
+list:
+
+    swupdate@googlegroups.com
+
+Put `bitstort` in the subject prefix, so that the patches are told apart
+from SWUpdate's:
+
+    git config format.subjectPrefix "bitstort][PATCH"
+    git send-email --to=swupdate@googlegroups.com origin/main
+
+The subject then reads `[bitstort][PATCH] ...`. A series of several
+patches gets a cover letter (`--cover-letter`) that says what it is for.
+A new version of a patch is sent as `[bitstort][PATCH v2]`, with what
+changed since the version before below the `---` line.
+
+Bug reports and questions go to the same list, with `[bitstort]` in the
+subject.
+
+The repository on GitHub is a mirror: pull requests and issues there are
+not looked at.
+
 ## Licence of contributions
 
 Bitstort is under AGPL-3.0-only. A contribution is accepted under the
@@ -45,7 +69,7 @@ made after it was introduced. What was contributed under the DCO alone
 stays under AGPL-3.0-only and cannot be offered under other terms without
 its author's consent.
 
-## Before you send a change
+## Before you send a patch
 
 - `gofmt` and `go vet ./...` are clean.
 - `go test -race ./...` passes; it needs a PostgreSQL database and an
@@ -68,5 +92,6 @@ characters and a body that explains the reason when it is not obvious.
 
 ## Security problems
 
-Please do not open a public issue for a security problem. Write to the
-maintainer directly, at the address in the copyright lines.
+Please do not write to the mailing list about a security problem: it is
+public. Write to the maintainer directly, at the address in the
+copyright lines.
