@@ -874,7 +874,7 @@ paths:
               type: object
               properties:
                 controller_id: {type: string}
-                public_key: {type: string, description: "ECDSA P-256, PEM or DER in base64"}
+                public_key: {type: string, description: "ECDSA on P-256 or P-384, PEM or DER in base64"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
