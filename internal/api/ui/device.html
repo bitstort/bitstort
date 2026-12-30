@@ -72,6 +72,7 @@
   <td>{{$x.release.name}} {{$x.release.version}}</td>
   <td><span class="state {{$x.status}}">{{$x.status}}</span></td>
   <td>{{ts $x.updated_at}}</td>
+  <td>{{if and $.CanEdit (open $x.status) (ne $x.status "canceling")}}<form method="post" action="/ui/t/{{$t}}/do/deployment-cancel"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="{{$here}}"><input type="hidden" name="action" value="{{n $x.id}}"><button class="link danger">Cancel</button></form>{{end}}</td>
 </tr>{{end}}{{end}}
 </tbody></table>
 {{else}}<p class="muted">None yet.</p>{{end}}
@@ -115,13 +116,14 @@
 <div id="live" data-live="{{if $busy}}busy{{else}}idle{{end}}">
 {{if .Data.deployments}}
 <table>
-<thead><tr><th>Id</th><th>Release</th><th>State</th><th>Created</th><th>Last change</th></tr></thead>
+<thead><tr><th>Id</th><th>Release</th><th>State</th><th>Created</th><th>Last change</th><th></th></tr></thead>
 <tbody>
 {{range .Data.deployments}}<tr>
   <td><a href="/ui/t/{{$t}}/deployments/{{n .id}}">{{n .id}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
   <td><span class="state {{.status}}">{{.status}}</span>{{if .retry_of}} try {{n .attempt}}{{end}}{{if .not_before}}, waits until {{ts .not_before}}{{end}}{{if .waits_for_window}}, waits for its window until {{ts .window_opens_at}}{{end}}</td>
   <td>{{ts .created_at}}</td><td>{{ts .updated_at}}</td>
+  <td>{{if and $.CanEdit (open .status) (ne .status "canceling")}}<form method="post" action="/ui/t/{{$t}}/do/deployment-cancel"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="{{$here}}?tab=deployments"><input type="hidden" name="action" value="{{n .id}}"><button class="link danger">Cancel</button></form>{{end}}</td>
 </tr>{{end}}
 </tbody>
 </table>

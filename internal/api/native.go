@@ -677,8 +677,9 @@ func (c *nativeConn) status(ctx context.Context, tx pgx.Tx, m msgIn) (ended bool
 		return false, err
 	}
 	// The last steps of the progress can be lost between the installer
-	// and this message: installed is all of it.
-	if m.State == "installed" {
+	// and this message: installed is all of it. So is success, which a
+	// device that restarted at once sends without having said installed.
+	if m.State == "installed" || m.State == "success" {
 		if _, err := tx.Exec(ctx, `UPDATE actions SET progress = progress || '{"download": 100, "install": 100}'
 			WHERE id = $1 AND progress IS NOT NULL`, act.ID); err != nil {
 			return false, err

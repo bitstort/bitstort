@@ -144,7 +144,35 @@ func TestDeploymentProgressAndLog(t *testing.T) {
 	b.post("/ui/t/acme/do/deploy", map[string][]string{"csrf": {csrf}, "controller_id": {"dev1"},
 		"release_id": {jsonNumber(rel)}, "type": {"forced"}, "retries": {"0"}, "log": {"true"},
 		"back": {"/ui/t/acme/devices/dev1"}})
-	if msg := d.recv("deploy"); msg["log"] != true {
+	msg := d.recv("deploy")
+	if msg["log"] != true {
 		t.Fatalf("a deployment from the form with the box ticked: %v", msg)
 	}
+
+	// An open deployment can be cancelled from the tables of the device
+	// page; one that is being cancelled or has ended has no button.
+	last := jsonNumber(msg["deployment"].(float64))
+	button := `<input type="hidden" name="action" value="` + last + `"><button class="link danger">Cancel</button>`
+	for _, path := range []string{"/ui/t/acme/devices/dev1", "/ui/t/acme/devices/dev1?tab=deployments"} {
+		page := b.mustGet(path, button)
+		if strings.Count(page, `<button class="link danger">Cancel</button>`) != 1 {
+			t.Fatalf("%s should offer to cancel the open deployment only:\n%s", path, page)
+		}
+	}
+	d.status(msg["deployment"], "received")
+	b.post("/ui/t/acme/do/deployment-cancel", map[string][]string{"csrf": {csrf}, "action": {last},
+		"back": {"/ui/t/acme/devices/dev1?tab=deployments"}})
+	d.recv("cancel")
+	if page := b.mustGet("/ui/t/acme/devices/dev1?tab=deployments", `<span class="state canceling">`); strings.Contains(page, `class="link danger">Cancel<`) {
+		t.Fatalf("a deployment that is being cancelled still has the button:\n%s", page)
+	}
+
+	// A device that restarts at once says success without having said
+	// installed: the bars are complete all the same.
+	plainNumber := get(plain)["id"]
+	other.send(map[string]any{"type": "progress", "deployment": plainNumber, "download": 100, "install": 99, "step": 1, "steps": 1})
+	progress(plain, map[string]any{"download": float64(100), "install": float64(99), "step": float64(1), "steps": float64(1)})
+	other.status(plainNumber, "success")
+	other.recv("ack")
+	progress(plain, map[string]any{"download": float64(100), "install": float64(100), "step": float64(1), "steps": float64(1)})
 }
