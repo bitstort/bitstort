@@ -14,8 +14,9 @@ same licence, and you keep the copyright of what you write. A new file
 starts with the two SPDX lines the other files have, with your name in
 the copyright line.
 
-The patches in `contrib/swupdate` are for SWUpdate and under SWUpdate's
-licence, GPL-2.0-only. Changes to them go the way of SWUpdate's patches.
+The suricatta backend for the native protocol is part of SWUpdate, not
+of this repository: changes to it go the way of SWUpdate's patches, to
+SWUpdate's mailing list.
 
 ## Sign your work: Developer Certificate of Origin
 

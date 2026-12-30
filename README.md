@@ -59,7 +59,7 @@ fleet with it.
 - audit log, figures per tenant, Prometheus metrics at `/metrics`
 - a native protocol over WebSocket, where deployments and cancels reach a
   device at once (`docs/native-protocol.rst`); the suricatta backend for
-  it is a patch for SWUpdate in `contrib/swupdate`
+  it is part of SWUpdate (`-S bitstort`)
 
 Tested against a real SWUpdate (`test/acceptance.sh`): install and
 confirmation, a failing update, cancel, a rollout, a channel, HTTPS with a device
@@ -155,7 +155,7 @@ BITSTORT_TEST_DATABASE_URL=postgres://bitstort:PASSWORD@localhost/bitstort_test 
 SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
 # also HTTPS with a device certificate, and delta update
 SWUPDATE_TLS=1 SWUPDATE_DELTA=1 SWUPDATE=... BITSTORT_DATABASE_URL=... test/acceptance.sh
-# build the SWUpdate these tests need, with the patches of contrib/swupdate
+# build the SWUpdate these tests need, from SWUpdate's master
 test/build-swupdate.sh /tmp/swupdate    # then SWUPDATE=/tmp/swupdate/swupdate
 ```
 
