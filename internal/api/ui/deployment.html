@@ -15,6 +15,7 @@
   <dt>Type</dt><dd>{{$d.type}}</dd>
   {{if $d.retry_of}}<dt>Try</dt><dd>{{n $d.attempt}}, after <a href="/ui/t/{{$t}}/deployments/{{n $d.retry_of}}">deployment {{n $d.retry_of}}</a> failed</dd>{{end}}
   {{if $d.not_before}}<dt>Waits</dt><dd>the device gets it from {{ts $d.not_before}}</dd>{{end}}
+  {{if $d.waits_for_place}}<dt>Waits</dt><dd>for a free place since {{ts $d.waiting_since}}: as many updates as the limit allows are under way, and the device gets this one when another ends</dd>{{end}}
   {{if $d.maintenance_window}}<dt>Maintenance window</dt><dd>{{$d.maintenance_window.text}}{{if $d.waits_for_window}}; closed now, the device gets the deployment from {{ts $d.window_opens_at}}{{end}}</dd>{{end}}
   {{if $d.retries_left}}<dt>Retries left</dt><dd>{{n $d.retries_left}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $d.created_at}}</dd>

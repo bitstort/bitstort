@@ -59,6 +59,19 @@ func TestTenantUpdateLimit(t *testing.T) {
 		t.Fatal("a second device was offered its deployment beyond the limit")
 	}
 	e.want(404, "GET", "/acme/controller/v1/dev2/deploymentBase/"+ids["dev2"], tokens["dev2"], nil)
+	// The deployment says why it does not start; one whose device has
+	// the place, or has not asked, does not.
+	waits := func(cid string) (bool, any) {
+		t.Helper()
+		d := e.want(200, "GET", base+"/deployments/"+ids[cid], admin, nil).json(t)
+		return d["waits_for_place"] == true, d["waiting_since"]
+	}
+	if w, since := waits("dev2"); !w || since == nil {
+		t.Fatalf("a deployment that is held back: waits_for_place %v, waiting_since %v", w, since)
+	}
+	if w, since := waits("dev1"); w || since != nil {
+		t.Fatalf("the deployment with the place: waits_for_place %v, waiting_since %v", w, since)
+	}
 	if offered("dev1") != first {
 		t.Fatal("the device with the place lost its deployment")
 	}
@@ -73,6 +86,9 @@ func TestTenantUpdateLimit(t *testing.T) {
 	second := offered("dev2")
 	if second == "" {
 		t.Fatal("the place was not passed on")
+	}
+	if w, since := waits("dev2"); w || since != nil {
+		t.Fatalf("after it got the place: waits_for_place %v, waiting_since %v", w, since)
 	}
 	if offered("dev3") != "" {
 		t.Fatal("two devices have the one place")
@@ -182,8 +198,8 @@ func TestRolloutUpdateLimit(t *testing.T) {
 	if offered("dev2") != "" {
 		t.Fatal("a second device of the rollout was offered its deployment beyond the limit")
 	}
-	if n := e.rollout(admin, id)["under_way"]; n != float64(1) {
-		t.Fatalf("under_way = %v, want 1", n)
+	if r := e.rollout(admin, id); r["under_way"] != float64(1) || r["waiting"] != float64(1) {
+		t.Fatalf("under_way = %v, want 1; waiting = %v, want 1 (dev3 has not asked)", r["under_way"], r["waiting"])
 	}
 	// A deployment outside the rollout is not held back by it.
 	e.deploy("acme", admin, "other", rel)

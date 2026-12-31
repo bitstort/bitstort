@@ -311,7 +311,7 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var requestedBy, decidedBy, decision, remark string
 	var requestedAt, decidedAt *time.Time
 	var maxConcurrent *int
-	var underWayNow int
+	var underWayNow, waitingNow int
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
 		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
 		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window,
@@ -321,13 +321,14 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		(SELECT g.watch_from FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
 			AND g.watch_from IS NOT NULL),
 		o.requested_by, o.requested_at, o.decided_by, o.decided_at, o.decision, o.decision_remark,
-		o.max_concurrent, (SELECT count(*) FROM actions a WHERE a.rollout_id = o.id AND `+underWay+`)
+		o.max_concurrent, (SELECT count(*) FROM actions a WHERE a.rollout_id = o.id AND `+underWay+`),
+		(SELECT count(*) FROM actions a WHERE a.rollout_id = o.id AND `+waitsForPlace+`)
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
 			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
 			&rawWindow, &conditions, &failPercent, &waitSeconds, &watching, &watchFrom,
 			&requestedBy, &requestedAt, &decidedBy, &decidedAt, &decision, &remark,
-			&maxConcurrent, &underWayNow)
+			&maxConcurrent, &underWayNow, &waitingNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -340,7 +341,9 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"step_timeout_seconds": stepTimeout,
 		// How many of the rollout's devices may update at the same
 		// time (null: no limit of its own), and how many do now.
-		"max_concurrent": maxConcurrent, "under_way": underWayNow,
+		// waiting: how many asked and were held back by a limit, the
+		// rollout's own, the tenant's or the server's.
+		"max_concurrent": maxConcurrent, "under_way": underWayNow, "waiting": waitingNow,
 		"retries": retry.Retries, "retry_wait_seconds": retry.WaitSeconds,
 		"maintenance_window": windowJSON(storedWindow(rawWindow)),
 		// The rollout's conditions on metrics; the two numbers mean

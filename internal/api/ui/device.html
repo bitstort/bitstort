@@ -121,7 +121,7 @@
 {{range .Data.deployments}}<tr>
   <td><a href="/ui/t/{{$t}}/deployments/{{n .id}}">{{n .id}}</a></td>
   <td>{{.release.name}} {{.release.version}}</td>
-  <td><span class="state {{.status}}">{{.status}}</span>{{if .retry_of}} try {{n .attempt}}{{end}}{{if .not_before}}, waits until {{ts .not_before}}{{end}}{{if .waits_for_window}}, waits for its window until {{ts .window_opens_at}}{{end}}</td>
+  <td><span class="state {{.status}}">{{.status}}</span>{{if .retry_of}} try {{n .attempt}}{{end}}{{if .not_before}}, waits until {{ts .not_before}}{{end}}{{if .waits_for_place}}, waits for a free place{{end}}{{if .waits_for_window}}, waits for its window until {{ts .window_opens_at}}{{end}}</td>
   <td>{{ts .created_at}}</td><td>{{ts .updated_at}}</td>
   <td>{{if and $.CanEdit (open .status) (ne .status "canceling")}}<form method="post" action="/ui/t/{{$t}}/do/deployment-cancel"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="{{$here}}?tab=deployments"><input type="hidden" name="action" value="{{n .id}}"><button class="link danger">Cancel</button></form>{{end}}</td>
 </tr>{{end}}

@@ -1298,7 +1298,8 @@ func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, 
 
 const deploymentSelect = `SELECT a.id, a.kind, a.status, a.created_at, a.updated_at,
 	d.controller_id, r.id, r.name, r.version, a.attempt, a.retries_left, a.retry_of, a.not_before,
-	a.maintenance_window
+	a.maintenance_window, a.status = 'pending' AND a.admitted_at IS NULL AND a.waiting_since IS NOT NULL,
+	a.waiting_since
 	FROM actions a JOIN devices d ON d.id = a.device_id JOIN releases r ON r.id = a.release_id`
 
 func scanDeployment(row pgx.Row) (map[string]any, error) {
@@ -1309,8 +1310,10 @@ func scanDeployment(row pgx.Row) (map[string]any, error) {
 	var retryOf *int64
 	var notBefore *time.Time
 	var rawWindow []byte
+	var waitsForPlace bool
+	var waitingSince *time.Time
 	if err := row.Scan(&id, &kind, &status, &created, &updated, &cid, &relID, &relName, &relVersion,
-		&attempt, &retriesLeft, &retryOf, &notBefore, &rawWindow); err != nil {
+		&attempt, &retriesLeft, &retryOf, &notBefore, &rawWindow, &waitsForPlace, &waitingSince); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -1329,7 +1332,14 @@ func scanDeployment(row pgx.Row) (map[string]any, error) {
 		next := win.Next(now)
 		opens = &next
 	}
+	// waits_for_place: the device asked for the deployment and was not
+	// given it, because as many updates as a limit allows were under
+	// way; waiting_since says when it first asked.
+	if !waitsForPlace {
+		waitingSince = nil
+	}
 	return map[string]any{"id": id, "type": kind, "status": status, "created_at": created,
+		"waits_for_place": waitsForPlace, "waiting_since": waitingSince,
 		"updated_at": updated, "controller_id": cid,
 		"maintenance_window": windowJSON(win), "waits_for_window": waits, "window_opens_at": opens,
 		"attempt": attempt, "retries_left": retriesLeft, "retry_of": retryOf, "not_before": notBefore,

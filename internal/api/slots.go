@@ -95,8 +95,10 @@ func (s *Server) admit(ctx context.Context, tx pgx.Tx, tenantID, actionID int64)
 	if !l.none() {
 		// Most devices that ask while all places are taken are turned
 		// away here, without waiting for one another.
-		if full, err := l.full(ctx, tx); err != nil || full {
+		if full, err := l.full(ctx, tx); err != nil {
 			return false, err
+		} else if full {
+			return false, waiting(ctx, tx, actionID)
 		}
 		// Two devices must not take the last place: one at a time, the
 		// server's lock first.
@@ -108,13 +110,25 @@ func (s *Server) admit(ctx context.Context, tx pgx.Tx, tenantID, actionID int64)
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, lockSlotsTenant, int32(tenantID)); err != nil {
 			return false, err
 		}
-		if full, err := l.full(ctx, tx); err != nil || full {
+		if full, err := l.full(ctx, tx); err != nil {
 			return false, err
+		} else if full {
+			return false, waiting(ctx, tx, actionID)
 		}
 	}
 	_, err := tx.Exec(ctx, `UPDATE actions SET admitted_at = now() WHERE id = $1`, actionID)
 	return err == nil, err
 }
+
+// waiting notes when a deployment was first held back, for people to
+// see why it does not start.
+func waiting(ctx context.Context, tx pgx.Tx, actionID int64) error {
+	_, err := tx.Exec(ctx, `UPDATE actions SET waiting_since = now() WHERE id = $1 AND waiting_since IS NULL`, actionID)
+	return err
+}
+
+// waitsForPlace selects the deployments that are held back by a limit.
+const waitsForPlace = `status = 'pending' AND admitted_at IS NULL AND waiting_since IS NOT NULL`
 
 // releaseSlots tells connected devices whose deployment waits for a place
 // to ask again. A device that polls asks by itself.

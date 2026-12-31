@@ -680,7 +680,13 @@ How it works:
   place came free.
 - The limits count every deployment: of rollouts, of channels and those
   made by hand. A deployment made by hand may therefore wait behind a
-  rollout; it shows as pending.
+  rollout.
+- A deployment that is held back stays ``pending``, and says why: the
+  pages of the deployment and of its device show "waits for a free
+  place", the API ``waits_for_place`` and since when
+  (``waiting_since``). A rollout's page counts its devices that wait. A
+  pending deployment without that note has not been asked for by its
+  device yet.
 - A deployment whose device has not been heard of for an hour no longer
   counts, so that devices which vanish in the middle of an update do
   not hold the places for ever. Such a device still goes on when it
