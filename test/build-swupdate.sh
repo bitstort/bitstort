@@ -10,10 +10,6 @@
 # from the master of its repository; SWUPDATE_REPO names another place to
 # clone it from, SWUPDATE_REF another branch, tag or commit.
 #
-# The patches of contrib/swupdate, changes that SWUpdate does not have
-# yet, are applied on top. A patch that SWUpdate has in the meantime is
-# left out; one that neither applies nor is there ends the build.
-#
 # The suricatta backend for the native protocol (-S bitstort) is part of
 # SWUpdate. A SWUpdate that does not have it is built all the same: the
 # acceptance test then leaves out the scenarios of the native protocol,
@@ -33,18 +29,6 @@ git clone -q "$REPO" "$DIR"
 cd "$DIR"
 git checkout -q "$REF"
 echo "SWUpdate $(git describe --always --tags) from $REPO"
-for patch in "$ROOT"/contrib/swupdate/0*.patch; do
-	[ -e "$patch" ] || continue
-	if git apply --check "$patch" 2>/dev/null; then
-		git -c user.name=build -c user.email=build@invalid am -q "$patch"
-		echo "applied $(basename "$patch")"
-	elif git apply --check --reverse "$patch" 2>/dev/null; then
-		echo "NOTE: SWUpdate has $(basename "$patch") already: it can leave contrib/swupdate" >&2
-	else
-		echo "$(basename "$patch") does not apply to this SWUpdate" >&2
-		exit 1
-	fi
-done
 cp "$ROOT/test/swupdate_defconfig" configs/bitstorttest_defconfig
 make bitstorttest_defconfig >/dev/null
 make -j"$(nproc)"

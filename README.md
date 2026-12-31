@@ -177,7 +177,7 @@ BITSTORT_TEST_DATABASE_URL=postgres://bitstort:PASSWORD@localhost/bitstort_test 
 SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
 # also HTTPS with a device certificate, and delta update
 SWUPDATE_TLS=1 SWUPDATE_DELTA=1 SWUPDATE=... BITSTORT_DATABASE_URL=... test/acceptance.sh
-# build the SWUpdate these tests need: SWUpdate's master with the patches of contrib/swupdate
+# build the SWUpdate these tests need, from SWUpdate's master
 test/build-swupdate.sh /tmp/swupdate    # then SWUPDATE=/tmp/swupdate/swupdate
 ```
 

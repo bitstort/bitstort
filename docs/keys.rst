@@ -191,10 +191,10 @@ The value is the SHA-256 of the key::
     openssl x509 -in server.crt -pubkey -noout | openssl pkey -pubin -outform DER |
         openssl dgst -sha256 -binary | openssl base64
 
-This needs a SWUpdate that knows the setting ``pinnedpubkey``. Until
-SWUpdate has it, it is the two patches in ``contrib/swupdate``. A
-SWUpdate without it ignores the line and gives no protection, so check
-with a wrong value that the device refuses to connect. The pin is
+This needs a SWUpdate that knows the setting ``pinnedpubkey``; the
+patches that add it were sent to SWUpdate's mailing list in December
+2026. A SWUpdate without it ignores the line and gives no protection,
+so check with a wrong value that the device refuses to connect. The pin is
 checked for the connection to the server and for the download.
 
 A pin outlives certificates only if the key stays. certbot makes a new
