@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -42,6 +43,7 @@ func (s *Server) registerSBOM(mux *http.ServeMux, t string) {
 	mux.HandleFunc("DELETE "+t+"/releases/{release}/sbom", s.mgmt(s.deleteSBOM))
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/file", s.downloadSBOM)
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/packages", s.mgmt(s.listSBOMPackages))
+	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/vulnerabilities", s.mgmt(s.listSBOMVulnerabilities))
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/compare", s.mgmt(s.compareSBOM))
 	mux.HandleFunc("GET "+t+"/software", s.mgmt(s.findSoftware))
 }
@@ -65,7 +67,10 @@ func sbomFilename(name string, doc *sbom.Document) string {
 		return c
 	}, name)
 	if name == "" || name == "." || name == "/" || len(name) > 255 {
-		if doc.Format == "cyclonedx" {
+		switch {
+		case doc.Archive:
+			return "sbom.spdx.tar"
+		case doc.Format == "cyclonedx":
 			return "sbom.cdx.json"
 		}
 		return "sbom.spdx.json"
@@ -127,7 +132,7 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 		return nil, errf(http.StatusBadRequest, "empty file")
 	case errors.Is(perr, sbom.ErrFormat):
 		return nil, errf(http.StatusBadRequest, strings.TrimPrefix(perr.Error(), sbom.ErrFormat.Error()+": ")+
-			"; an SBOM is an SPDX or a CycloneDX document in JSON")
+			"; an SBOM is an SPDX or a CycloneDX document in JSON, or the .spdx.tar.zst archive of a Yocto build")
 	case perr != nil:
 		return nil, perr
 	}
@@ -140,6 +145,13 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 	for i, p := range doc.Packages {
 		names[i], versions[i], comps[i], licenses[i], purls[i], cpes[i] = p.Name, p.Version, p.Component, p.License, p.PURL, p.CPE
 		components[p.Component] = true
+	}
+
+	nv := len(doc.Vulnerabilities)
+	vIDs, vComps, vVersions := make([]string, nv), make([]string, nv), make([]string, nv)
+	vStatus, vDetail := make([]string, nv), make([]string, nv)
+	for i, v := range doc.Vulnerabilities {
+		vIDs[i], vComps[i], vVersions[i], vStatus[i], vDetail[i] = v.ID, v.Component, v.Version, v.Status, v.Detail
 	}
 
 	var out map[string]any
@@ -155,9 +167,15 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO sboms (release_id, tenant_id, filename, format, spec_version, name,
-			size, sha256, packages, components, content, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			size, sha256, packages, components, content, created_by, vulnerabilities)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			releaseID, tenant.ID, filename, doc.Format, doc.SpecVersion, doc.Name, size.n, sum, n, len(components),
-			packed.Bytes(), c.actor()); err != nil {
+			packed.Bytes(), c.actor(), nv); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO sbom_vulnerabilities (tenant_id, release_id, id, component, version, status, detail)
+			SELECT $1, $2, * FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[])`,
+			tenant.ID, releaseID, vIDs, vComps, vVersions, vStatus, vDetail); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO sbom_packages (tenant_id, release_id, name, version, component, license, purl, cpe)
@@ -166,7 +184,7 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 			return err
 		}
 		if err := m.audit("release.sbom", map[string]any{"release_id": releaseID, "filename": filename,
-			"format": doc.Format, "sha256": sum, "packages": n, "replaced": replaced}); err != nil {
+			"format": doc.Format, "sha256": sum, "packages": n, "vulnerabilities": nv, "replaced": replaced}); err != nil {
 			return err
 		}
 		out, err = m.sbomJSON(releaseID)
@@ -179,11 +197,15 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 func (m *mgmtCtx) sbomJSON(releaseID int64) (map[string]any, error) {
 	var filename, format, spec, name, sum, by string
 	var size int64
-	var packages, components int
+	var packages, components, vulnerabilities, fixed, notAffected int
 	var created time.Time
 	err := m.tx.QueryRow(m.ctx(), `SELECT filename, format, spec_version, name, size, sha256, packages, components,
-		created_at, created_by FROM sboms WHERE release_id = $1`, releaseID).
-		Scan(&filename, &format, &spec, &name, &size, &sum, &packages, &components, &created, &by)
+		created_at, created_by, vulnerabilities,
+		(SELECT count(*) FROM sbom_vulnerabilities v WHERE v.release_id = s.release_id AND v.status = 'fixed'),
+		(SELECT count(*) FROM sbom_vulnerabilities v WHERE v.release_id = s.release_id AND v.status = 'not_affected')
+		FROM sboms s WHERE release_id = $1`, releaseID).
+		Scan(&filename, &format, &spec, &name, &size, &sum, &packages, &components, &created, &by,
+			&vulnerabilities, &fixed, &notAffected)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -192,6 +214,8 @@ func (m *mgmtCtx) sbomJSON(releaseID int64) (map[string]any, error) {
 	}
 	return map[string]any{"filename": filename, "format": format, "spec_version": spec, "name": name,
 		"size": size, "sha256": sum, "packages": packages, "components": components,
+		// What the document itself records about known vulnerabilities.
+		"vulnerabilities": vulnerabilities, "vulnerabilities_fixed": fixed, "vulnerabilities_not_affected": notAffected,
 		"created_at": created, "created_by": by}, nil
 }
 
@@ -249,7 +273,11 @@ func (s *Server) downloadSBOM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", "application/json")
+	if strings.HasSuffix(filename, ".json") {
+		h.Set("Content-Type", "application/json")
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+	}
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "private, no-store")
@@ -300,6 +328,50 @@ func (s *Server) listSBOMPackages(m *mgmtCtx) (int, any, error) {
 		}
 		out = append(out, map[string]any{"name": name, "version": version, "component": component,
 			"license": license, "purl": purl, "cpe": cpe})
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+// listSBOMVulnerabilities lists what the SBOM of a release records about
+// known vulnerabilities: ?q= searches in the identifier and the name of
+// the software, ?status= leaves one status, and ?limit= and ?offset=
+// page.
+func (s *Server) listSBOMVulnerabilities(m *mgmtCtx) (int, any, error) {
+	id, _, err := m.releaseSBOM()
+	if err != nil {
+		return 0, nil, err
+	}
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
+	}
+	where, args := `release_id = $1`, []any{id}
+	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
+		args = append(args, likePattern(text))
+		where += fmt.Sprintf(` AND (id ILIKE $%[1]d OR component ILIKE $%[1]d)`, len(args))
+	}
+	if status := m.r.URL.Query().Get("status"); status != "" {
+		args = append(args, status)
+		where += fmt.Sprintf(` AND status = $%d`, len(args))
+	}
+	if err := m.count(`SELECT 1 FROM sbom_vulnerabilities WHERE `+where, args...); err != nil {
+		return 0, nil, err
+	}
+	args = append(args, limit, offset)
+	rows, err := m.tx.Query(m.ctx(), `SELECT id, component, version, status, detail FROM sbom_vulnerabilities
+		WHERE `+where+fmt.Sprintf(` ORDER BY component, id LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var vid, component, version, status, detail string
+		if err := rows.Scan(&vid, &component, &version, &status, &detail); err != nil {
+			return 0, nil, err
+		}
+		out = append(out, map[string]any{"id": vid, "component": component, "version": version,
+			"status": status, "detail": detail})
 	}
 	return http.StatusOK, out, rows.Err()
 }
@@ -484,5 +556,35 @@ func (s *Server) findSoftware(m *mgmtCtx) (int, any, error) {
 	if err := rows.Err(); err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, map[string]any{"q": text, "matches": matches, "releases": releases, "devices": devices}, nil
+	// The text may be the identifier of a vulnerability: then, what the
+	// SBOMs record about it.
+	vrows, err := m.tx.Query(m.ctx(), `SELECT v.id, v.component, v.version, v.status, v.detail, r.id, r.name, r.version,
+		r.deleted_at IS NOT NULL, (SELECT count(*) FROM devices d WHERE d.installed_release_id = r.id)
+		FROM sbom_vulnerabilities v JOIN releases r ON r.id = v.release_id
+		WHERE v.id ILIKE $1 ORDER BY v.id, v.component, r.id DESC LIMIT 500`, likePattern(text))
+	if err != nil {
+		return 0, nil, err
+	}
+	defer vrows.Close()
+	recorded := []map[string]any{}
+	for vrows.Next() {
+		var vid, component, version, status, detail, relName, relVersion string
+		var relID int64
+		var deleted bool
+		var onDevices int
+		if err := vrows.Scan(&vid, &component, &version, &status, &detail, &relID, &relName, &relVersion, &deleted, &onDevices); err != nil {
+			return 0, nil, err
+		}
+		rel := map[string]any{"id": relID, "name": relName, "version": relVersion}
+		if deleted {
+			rel["deleted"] = true
+		}
+		recorded = append(recorded, map[string]any{"id": vid, "component": component, "version": version,
+			"status": status, "detail": detail, "release": rel, "devices": onDevices})
+	}
+	if err := vrows.Err(); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, map[string]any{"q": text, "matches": matches, "releases": releases, "devices": devices,
+		"vulnerabilities": recorded}, nil
 }

@@ -4,12 +4,15 @@
 package api
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // spdxDoc writes an SPDX 3 document as a build writes it. Each package
@@ -238,6 +241,137 @@ func TestSBOM(t *testing.T) {
 	}
 }
 
+// An archive as older Yocto releases write it, and what an SPDX 3
+// document records about vulnerabilities.
+func TestSBOMArchiveAndVulnerabilities(t *testing.T) {
+	e := newEnv(t)
+	api := e.tenant("acme")
+	other := e.tenant("other")
+	rel1, _ := e.release("acme", api, "1.0")
+	rel2, _ := e.release("acme", api, "2.0")
+	p1, p2 := e.releasePath("acme", rel1), e.releasePath("acme", rel2)
+
+	// The archive: the document of the image and those of its packages.
+	var plain bytes.Buffer
+	tw := tar.NewWriter(&plain)
+	for name, body := range map[string]string{
+		"image.spdx.json": `{"spdxVersion": "SPDX-2.2", "name": "image", "packages": [{"SPDXID": "SPDXRef-Image-image", "name": "image"}],
+			"relationships": [{"spdxElementId": "SPDXRef-Image-image", "relationshipType": "CONTAINS", "relatedSpdxElement": "DocumentRef-libz1:SPDXRef-Package-libz1"}]}`,
+		"libz1.spdx.json": `{"spdxVersion": "SPDX-2.2", "name": "libz1", "packages": [{"SPDXID": "SPDXRef-Package-libz1", "name": "libz1",
+			"versionInfo": "1.3", "licenseDeclared": "Zlib"}], "relationships": [{"spdxElementId": "SPDXRef-Package-libz1",
+			"relationshipType": "GENERATED_FROM", "relatedSpdxElement": "DocumentRef-recipe-zlib:SPDXRef-Recipe-zlib"}]}`,
+		"recipe-zlib.spdx.json": `{"spdxVersion": "SPDX-2.2", "name": "recipe-zlib", "packages": [{"SPDXID": "SPDXRef-Recipe-zlib",
+			"name": "zlib", "versionInfo": "1.3"}]}`,
+		"recipe-tool-native.spdx.json": `{"spdxVersion": "SPDX-2.2", "name": "recipe-tool-native", "packages": [{"SPDXID": "SPDXRef-Recipe-tool-native",
+			"name": "tool-native", "versionInfo": "9"}]}`,
+	} {
+		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		tw.Write([]byte(body))
+	}
+	tw.Close()
+	var packed bytes.Buffer
+	zw, _ := zstd.NewWriter(&packed)
+	zw.Write(plain.Bytes())
+	zw.Close()
+	archive := packed.Bytes()
+
+	e.want(400, "PUT", p1+"/sbom", api, archive[:len(archive)/2])
+	sb := e.want(201, "PUT", p1+"/sbom?filename=image.spdx.tar.zst", api, archive).json(t)
+	if sb["format"] != "spdx" || sb["spec_version"] != "2.2" || sb["packages"] != float64(1) || sb["name"] != "image" ||
+		sb["filename"] != "image.spdx.tar.zst" || sb["size"] != float64(len(archive)) || sb["vulnerabilities"] != float64(0) {
+		t.Fatalf("SBOM from an archive: %v", sb)
+	}
+	var pkgs []any
+	json.Unmarshal(e.want(200, "GET", p1+"/sbom/packages", api, nil).body, &pkgs)
+	if len(pkgs) != 1 || pkgs[0].(map[string]any)["name"] != "libz1" || pkgs[0].(map[string]any)["component"] != "zlib" {
+		t.Fatalf("packages of the archive: %v", pkgs)
+	}
+	// It comes back as it was sent, and not as JSON.
+	file := e.want(200, "GET", p1+"/sbom/file", api, nil)
+	if !bytes.Equal(file.body, archive) || file.header.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("download of the archive: %d bytes, %q", len(file.body), file.header.Get("Content-Type"))
+	}
+	// Without a name it gets one that fits.
+	if sb := e.want(201, "PUT", p1+"/sbom", api, plain.Bytes()).json(t); sb["filename"] != "sbom.spdx.tar" {
+		t.Fatalf("name of an archive without one: %v", sb["filename"])
+	}
+
+	// An SPDX 3 document with what the build knows about vulnerabilities.
+	var doc map[string]any
+	json.Unmarshal(spdxDoc("image-2.0", [3]string{"libssl3", "3.2.2", "openssl"}, [3]string{"busybox", "1.36.1", "busybox"}), &doc)
+	graph := doc["@graph"].([]any)
+	recipe := func(name, version string) string {
+		id := "http://x/recipe/" + name
+		graph = append(graph, map[string]any{"type": "software_Package", "spdxId": id, "name": name,
+			"software_packageVersion": version, "software_primaryPurpose": "specification", "creationInfo": "_:c"})
+		return id
+	}
+	vex := func(kind, cve, to string, more map[string]any) {
+		v := "http://x/v/" + cve + "/" + to[len("http://x/recipe/"):]
+		graph = append(graph, map[string]any{"type": "security_Vulnerability", "spdxId": v, "creationInfo": "_:c",
+			"externalIdentifier": []any{map[string]any{"type": "ExternalIdentifier", "externalIdentifierType": "cve", "identifier": cve}}})
+		rel := map[string]any{"type": "security_Vex" + kind + "VulnAssessmentRelationship", "spdxId": v + "/vex", "from": v,
+			"to": []string{to}, "creationInfo": "_:c"}
+		for k, x := range more {
+			rel[k] = x
+		}
+		graph = append(graph, rel)
+	}
+	openssl, busybox, tool := recipe("openssl", "3.2.2"), recipe("busybox", "1.36.1"), recipe("tool-native", "9")
+	vex("Fixed", "CVE-2024-0001", openssl, map[string]any{"security_statusNotes": "fix-file-included"})
+	vex("NotAffected", "CVE-2024-0002", openssl, map[string]any{"security_impactStatement": "Only on another system"})
+	vex("Fixed", "CVE-2023-0009", busybox, nil)
+	vex("Fixed", "CVE-2024-0001", tool, nil)
+	doc["@graph"] = graph
+	withVex, _ := json.Marshal(doc)
+
+	sb = e.want(201, "PUT", p2+"/sbom", api, withVex).json(t)
+	if sb["packages"] != float64(2) || sb["vulnerabilities"] != float64(3) || sb["vulnerabilities_fixed"] != float64(2) ||
+		sb["vulnerabilities_not_affected"] != float64(1) {
+		t.Fatalf("SBOM with vulnerabilities: %v", sb)
+	}
+	r := e.want(200, "GET", p2+"/sbom/vulnerabilities", api, nil)
+	var vulns []any
+	json.Unmarshal(r.body, &vulns)
+	if r.header.Get(headerTotal) != "3" || names(vulns, "id") != "CVE-2023-0009 CVE-2024-0001 CVE-2024-0002" {
+		t.Fatalf("vulnerabilities: %s", r.body)
+	}
+	if v := vulns[2].(map[string]any); v["component"] != "openssl" || v["version"] != "3.2.2" || v["status"] != "not_affected" ||
+		v["detail"] != "Only on another system" {
+		t.Fatalf("CVE-2024-0002: %v", v)
+	}
+	json.Unmarshal(e.want(200, "GET", p2+"/sbom/vulnerabilities?q=cve-2024&status=fixed", api, nil).body, &vulns)
+	if names(vulns, "id") != "CVE-2024-0001" {
+		t.Fatalf("search in the vulnerabilities: %v", vulns)
+	}
+	json.Unmarshal(e.want(200, "GET", p2+"/sbom/vulnerabilities?q=busybox", api, nil).body, &vulns)
+	if names(vulns, "id") != "CVE-2023-0009" {
+		t.Fatalf("vulnerabilities of busybox: %v", vulns)
+	}
+	e.want(404, "GET", p2+"/sbom/vulnerabilities", other, nil)
+
+	// The search over the releases knows a CVE.
+	found := e.want(200, "GET", "/api/v1/tenants/acme/software?q=cve-2024-0001", api, nil).json(t)
+	rec := found["vulnerabilities"].([]any)
+	if len(rec) != 1 || len(found["matches"].([]any)) != 0 {
+		t.Fatalf("search for a CVE: %v", found)
+	}
+	if v := rec[0].(map[string]any); v["id"] != "CVE-2024-0001" || v["status"] != "fixed" || v["component"] != "openssl" ||
+		v["release"].(map[string]any)["id"] != rel2 || v["devices"] != float64(0) {
+		t.Fatalf("CVE-2024-0001: %v", v)
+	}
+	if f := e.want(200, "GET", "/api/v1/tenants/other/software?q=cve-2024-0001", other, nil).json(t); len(f["vulnerabilities"].([]any)) != 0 {
+		t.Fatalf("the other tenant finds: %v", f)
+	}
+
+	// Replaced by a document without them, they are gone.
+	e.want(201, "PUT", p2+"/sbom", api, spdxDoc("image-2.0", [3]string{"libssl3", "3.2.3", "openssl"}))
+	e.want(200, "GET", p2+"/sbom/vulnerabilities", api, nil)
+	if f := e.want(200, "GET", "/api/v1/tenants/acme/software?q=cve-2024-0001", api, nil).json(t); len(f["vulnerabilities"].([]any)) != 0 {
+		t.Fatalf("after the SBOM was replaced: %v", f)
+	}
+}
+
 func TestSBOMUI(t *testing.T) {
 	idp := newFakeIDP(t)
 	e := newEnv(t)
@@ -295,6 +429,40 @@ func TestSBOMUI(t *testing.T) {
 	}
 	b.mustGet("/ui/t/acme/software?q=nothing-like-this", "No release holds software with")
 	b.mustGet("/ui/t/acme/devices?release="+jsonNumber(rel1), "devices that run release "+jsonNumber(rel1))
+
+	// What a build recorded about vulnerabilities.
+	if page := b.mustGet(page1, "<td>libssl3</td>"); strings.Contains(page, "known vulnerabilities") {
+		t.Fatal("an SBOM without vulnerabilities says it has some")
+	}
+	var doc map[string]any
+	json.Unmarshal(spdxDoc("image-2.0", [3]string{"libssl3", "3.2.2", "openssl"}), &doc)
+	doc["@graph"] = append(doc["@graph"].([]any),
+		map[string]any{"type": "software_Package", "spdxId": "http://x/recipe/openssl", "name": "openssl",
+			"software_packageVersion": "3.2.2", "software_primaryPurpose": "specification", "creationInfo": "_:c"},
+		map[string]any{"type": "security_Vulnerability", "spdxId": "http://x/v/CVE-2024-0001", "creationInfo": "_:c"},
+		map[string]any{"type": "security_VexFixedVulnAssessmentRelationship", "spdxId": "http://x/vex/1",
+			"from": "http://x/v/CVE-2024-0001", "to": []string{"http://x/recipe/openssl"},
+			"security_statusNotes": "fix-file-included", "creationInfo": "_:c"})
+	withVex, _ := json.Marshal(doc)
+	_, body = b.postFile(page2+"/sbom", map[string]string{"csrf": csrf}, "file", "image-2.0.spdx.json", withVex)
+	if !strings.Contains(body, "The build recorded 1 known vulnerabilities in this software: 1 fixed, 0 that do not affect it.") ||
+		!strings.Contains(body, "<td>libssl3</td>") {
+		t.Fatalf("a release with recorded vulnerabilities:\n%s", body)
+	}
+	vp := b.mustGet(page2+"?show=vulnerabilities", "<td>CVE-2024-0001</td><td>openssl</td><td>3.2.2</td>")
+	if !strings.Contains(vp, `<span class="state finished">fixed</span></td><td>fix-file-included</td>`) || strings.Contains(vp, "<td>libssl3</td>") ||
+		!strings.Contains(vp, "Show the packages") {
+		t.Fatalf("the list of vulnerabilities:\n%s", vp)
+	}
+	b.mustGet(page2+"?show=vulnerabilities&q=nothing", "None with that text.")
+	b.mustGet("/ui/t/acme/software?q=CVE-2024-0001", "What the SBOMs record about it")
+
+	// The page asks the script for a progress line of each upload.
+	for _, want := range []string{`data-upload="upload-progress"`, `data-upload="sbom-progress"`, `id="upload-progress"`, `id="sbom-progress"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the release's page lacks %q", want)
+		}
+	}
 
 	// Removed again.
 	if _, body := b.post("/ui/t/acme/do/sbom-delete", map[string][]string{"csrf": {csrf}, "release": {jsonNumber(rel2)}}); !strings.Contains(body, "SBOM removed.") ||

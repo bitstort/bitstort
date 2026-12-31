@@ -35,9 +35,10 @@ fleet with it.
   (the server checks certificates; it does not issue them)
 - releases of one `.swu` plus `.zck` files for delta update, served with
   Range requests
-- an SBOM beside a release, as SPDX (from a Yocto build) or CycloneDX:
-  the software in a release, what changes from one release to the next,
-  and which devices run a given piece of software
+- an SBOM beside a release, as SPDX (from a Yocto build, old or new) or
+  CycloneDX: the software in a release, what changes from one release
+  to the next, which devices run a given piece of software, and the
+  vulnerabilities the build recorded as fixed or not applying
 - groups of devices by hardware type, location and tags, and rollouts
   for a group
 - deployments to one device, and rollouts to many: in steps by percent,

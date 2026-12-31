@@ -3,21 +3,31 @@
 
 // Package sbom reads the list of packages out of a software bill of
 // materials: SPDX 3 as JSON-LD (what a Yocto build writes for an image),
-// SPDX 2 as JSON, or CycloneDX as JSON.
+// SPDX 2 as JSON, or CycloneDX as JSON. The file may be compressed with
+// zstd or gzip, and it may be a tar archive of SPDX 2 documents, as
+// older Yocto releases write one for an image (IMAGE.spdx.tar.zst).
 //
 // Such a file can have tens of megabytes, most of it about single files.
-// It is read as a stream and only the packages are kept.
+// It is read as a stream and only the packages are kept, and with them
+// what the document says about known vulnerabilities.
 package sbom
 
 import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Package is one piece of software named by the document.
@@ -61,6 +71,22 @@ func component(purl string) string {
 	return name
 }
 
+// Vulnerability is what the document says about one known vulnerability
+// of one piece of software: a build records the ones it has patched and
+// the ones that do not apply.
+type Vulnerability struct {
+	// ID is the identifier, such as CVE-2024-1234.
+	ID string
+	// Component and Version name the software.
+	Component, Version string
+	// Status is "fixed", "not_affected", "affected" or
+	// "under_investigation".
+	Status string
+	// Detail is what the document says to it, such as why the software
+	// is not affected.
+	Detail string
+}
+
 // Document is what was read.
 type Document struct {
 	// Format is "spdx" or "cyclonedx".
@@ -69,10 +95,22 @@ type Document struct {
 	// Name is the name the document gives itself or its subject.
 	Name     string
 	Packages []Package
+	// Vulnerabilities the document itself records; SPDX 3 only.
+	Vulnerabilities []Vulnerability
+	// Archive: the file was a tar archive of documents, not one JSON
+	// document.
+	Archive bool
 }
 
 // MaxPackages is how many packages a document may name.
 const MaxPackages = 200000
+
+const (
+	// maxUnpacked is how large a compressed file may be once unpacked.
+	maxUnpacked = 4 << 30
+	// maxMembers is how many documents an archive may hold.
+	maxMembers = 200000
+)
 
 // ErrFormat wraps what is wrong with a document.
 var ErrFormat = errors.New("not a usable SBOM")
@@ -138,9 +176,23 @@ type spdx3 struct {
 	Relationship string          `json:"relationshipType"`
 	Expression   string          `json:"simplelicensing_licenseExpression"`
 	CreationInfo json.RawMessage `json:"creationInfo"`
+	// Of a statement on a vulnerability.
+	StatusNotes   string `json:"security_statusNotes"`
+	Impact        string `json:"security_impactStatement"`
+	Justification string `json:"security_justificationType"`
+	Action        string `json:"security_actionStatement"`
+}
+
+// vex is a statement of an SPDX 3 document on a vulnerability: from the
+// vulnerability to the software it is about.
+type vex struct {
+	from           string
+	to             []string
+	status, detail string
 }
 
 type spdx2 struct {
+	ID       string `json:"SPDXID"`
 	Name     string `json:"name"`
 	Version  string `json:"versionInfo"`
 	Declared string `json:"licenseDeclared"`
@@ -176,6 +228,16 @@ type reader struct {
 	context, bomFormat, spdxVersion string
 	sawGraph                        bool
 
+	// SPDX 2: the packages, and the relationships that lead from this
+	// document into another one.
+	p2   []spdx2
+	rel2 []relation2
+
+	// SPDX 3: the vulnerabilities by their identifier in the document,
+	// and what is said about them.
+	vulns map[string]string
+	vex   []vex
+
 	// SPDX 3: the packages with their identifier and purpose, the
 	// licence expressions, and which package declares which.
 	p3       []spdx3
@@ -185,12 +247,22 @@ type reader struct {
 	packages []Package
 }
 
+// relation2 is a relationship of an SPDX 2 document.
+type relation2 struct {
+	Element string `json:"spdxElementId"`
+	Related string `json:"relatedSpdxElement"`
+	Type    string `json:"relationshipType"`
+}
+
 func (r *reader) add(p Package) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
 		return nil
 	}
-	if p.Component = component(p.PURL); p.Component == "" {
+	if p.Component == "" {
+		p.Component = component(p.PURL)
+	}
+	if p.Component == "" {
 		p.Component = p.Name
 	}
 	if len(r.packages) >= MaxPackages {
@@ -259,7 +331,142 @@ var versionInAddress = regexp.MustCompile(`/(\d+\.\d+(?:\.\d+)?)/`)
 // Parse reads a document. An error that wraps ErrFormat says what in the
 // document is not as it should be; any other error is one of reading.
 func Parse(in io.Reader) (*Document, error) {
-	r := &reader{dec: json.NewDecoder(in), licenses: map[string]string{}, declared: map[string][]string{}}
+	buf := bufio.NewReaderSize(in, 64<<10)
+	// Compressed, perhaps: unpack it, as often as it is packed, which
+	// is once.
+	var plain io.Reader = buf
+	for range 2 {
+		head, _ := buf.Peek(4)
+		switch {
+		// zstd data, or one of the frames a compressor that works in
+		// parallel puts before it, which a reader skips.
+		case bytes.HasPrefix(head, []byte{0x28, 0xb5, 0x2f, 0xfd}),
+			len(head) == 4 && head[0]&0xf0 == 0x50 && bytes.Equal(head[1:], []byte{0x2a, 0x4d, 0x18}):
+			z, err := zstd.NewReader(buf, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(1<<30))
+			if err != nil {
+				return nil, bad("the file is not complete zstd data")
+			}
+			defer z.Close()
+			plain = z
+		case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
+			z, err := gzip.NewReader(buf)
+			if err != nil {
+				return nil, bad("the file is not complete gzip data")
+			}
+			defer z.Close()
+			plain = z
+		default:
+			plain = nil
+		}
+		if plain == nil {
+			break
+		}
+		buf = bufio.NewReaderSize(&unpacked{in: plain, left: maxUnpacked}, 64<<10)
+	}
+	head, err := buf.Peek(512)
+	if err != nil && err != io.EOF {
+		return nil, damaged(err)
+	}
+	var docs []*reader
+	archive := len(head) >= 262 && string(head[257:262]) == "ustar"
+	if archive {
+		if docs, err = parseArchive(buf); err != nil {
+			return nil, err
+		}
+	} else {
+		r, err := parseOne(buf)
+		if err != nil {
+			return nil, err
+		}
+		if r.doc.Format == "" {
+			return nil, bad("the file is neither an SPDX nor a CycloneDX document")
+		}
+		docs = []*reader{r}
+	}
+	doc, err := combine(docs)
+	if err != nil {
+		return nil, err
+	}
+	doc.Archive = archive
+	return doc, nil
+}
+
+// unpacked limits what comes out of a compressed file.
+type unpacked struct {
+	in   io.Reader
+	left int64
+}
+
+func (u *unpacked) Read(p []byte) (int, error) {
+	if u.left <= 0 {
+		return 0, bad("unpacked, the file is larger than %d GiB", maxUnpacked>>30)
+	}
+	if int64(len(p)) > u.left {
+		p = p[:u.left]
+	}
+	n, err := u.in.Read(p)
+	u.left -= int64(n)
+	if err != nil && err != io.EOF && !errors.Is(err, ErrFormat) {
+		return n, damaged(err)
+	}
+	return n, err
+}
+
+// damaged tells an error in packed data, which is one of the file, from
+// one of reading it.
+func damaged(err error) error {
+	if errors.Is(err, tar.ErrHeader) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, gzip.ErrChecksum) ||
+		errors.Is(err, gzip.ErrHeader) || errors.Is(err, zstd.ErrMagicMismatch) || errors.Is(err, zstd.ErrCRCMismatch) ||
+		errors.Is(err, zstd.ErrUnexpectedBlockSize) || errors.Is(err, zstd.ErrBlockTooSmall) ||
+		errors.Is(err, zstd.ErrCompressedSizeTooBig) || errors.Is(err, zstd.ErrReservedBlockType) ||
+		errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded) ||
+		errors.Is(err, zstd.ErrFrameSizeMismatch) || errors.Is(err, zstd.ErrFrameSizeExceeded) {
+		return bad("the file is damaged or cut off")
+	}
+	return err
+}
+
+// parseArchive reads the documents of a tar archive. What is no SPDX or
+// CycloneDX document in it is passed over.
+func parseArchive(in io.Reader) ([]*reader, error) {
+	var docs []*reader
+	tr := tar.NewReader(in)
+	for members := 0; ; members++ {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, damaged(err)
+		}
+		if members >= maxMembers {
+			return nil, bad("more than %d files in the archive", maxMembers)
+		}
+		if h.Typeflag != tar.TypeReg || !strings.HasSuffix(h.Name, ".json") || path.Base(h.Name) == "index.json" {
+			continue
+		}
+		r, err := parseOne(tr)
+		if err != nil {
+			if errors.Is(err, ErrFormat) {
+				return nil, bad("%s in the archive: %s", path.Base(h.Name), strings.TrimPrefix(err.Error(), ErrFormat.Error()+": "))
+			}
+			return nil, err
+		}
+		if r.doc.Format != "" {
+			docs = append(docs, r)
+		}
+	}
+	if len(docs) == 0 {
+		return nil, bad("the archive holds no SPDX or CycloneDX document")
+	}
+	return docs, nil
+}
+
+// parseOne reads one JSON document. Format stays empty if it is neither
+// SPDX nor CycloneDX.
+func parseOne(in io.Reader) (*reader, error) {
+	r := &reader{dec: json.NewDecoder(in), licenses: map[string]string{}, declared: map[string][]string{},
+		vulns: map[string]string{}}
 	if t, err := r.dec.Token(); err != nil || t != json.Delim('{') {
 		if err != nil && !isSyntax(err) && err != io.EOF {
 			return nil, err
@@ -291,9 +498,117 @@ func Parse(in io.Reader) (*Document, error) {
 		r.doc.Format, r.doc.SpecVersion = "spdx", strings.TrimPrefix(r.spdxVersion, "SPDX-")
 	case strings.EqualFold(r.bomFormat, "CycloneDX"):
 		r.doc.Format = "cyclonedx"
-	default:
-		return nil, bad("the file is neither an SPDX nor a CycloneDX document")
 	}
+	return r, nil
+}
+
+// package2 makes a package of an SPDX 2 one.
+func package2(p spdx2) Package {
+	out := Package{Name: p.Name, Version: p.Version, License: license2(p.Declared)}
+	if out.License == "" {
+		out.License = license2(p.Conclude)
+	}
+	out.PURL, out.CPE = refs2(p)
+	return out
+}
+
+// refs2 is the package URL and the CPE of an SPDX 2 package. The type
+// of such a reference is a word, or the address that stands for it.
+func refs2(p spdx2) (purl, cpe string) {
+	for _, ref := range p.Refs {
+		typ := ref.Type[strings.LastIndexAny(ref.Type, "/#")+1:]
+		switch {
+		case typ == "purl" && purl == "":
+			purl = ref.Locator
+		case strings.HasPrefix(typ, "cpe") && cpe == "":
+			cpe = ref.Locator
+		}
+	}
+	return purl, cpe
+}
+
+// external splits a reference into another document of an archive,
+// "DocumentRef-NAME:SPDXRef-ID", into the name of that document and the
+// identifier in it.
+func external(ref string) (doc, id string, ok bool) {
+	rest, found := strings.CutPrefix(ref, "DocumentRef-")
+	if !found {
+		return "", "", false
+	}
+	i := strings.LastIndex(rest, ":")
+	if i < 0 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
+// combine makes one document of what was read. Of an archive of SPDX 2
+// documents as a Yocto build writes it, one document is that of the
+// image and says which packages of the other documents the image
+// contains; those are its software, and not the recipes and the tools of
+// the build, which the archive describes too.
+func combine(docs []*reader) (*Document, error) {
+	out := docs[0]
+	contained := map[[2]string]bool{}
+	for _, d := range docs {
+		holds := false
+		for _, rel := range d.rel2 {
+			if doc, id, ok := external(rel.Related); ok && rel.Type == "CONTAINS" {
+				contained[[2]string{doc, id}] = true
+				holds = true
+			}
+		}
+		if holds {
+			out = d
+		}
+	}
+	// The packages of each SPDX 2 document, by the document's name.
+	type key = [2]string
+	byID := map[key]spdx2{}
+	if len(contained) > 0 {
+		for _, d := range docs {
+			for _, p := range d.p2 {
+				byID[key{d.doc.Name, p.ID}] = p
+			}
+		}
+	}
+	for _, d := range docs {
+		// A package says in a relationship which recipe it was made
+		// from; the recipe has the CPE.
+		from := map[string]key{}
+		if len(contained) > 0 {
+			for _, rel := range d.rel2 {
+				if doc, id, ok := external(rel.Related); ok && rel.Type == "GENERATED_FROM" {
+					from[rel.Element] = key{doc, id}
+				}
+			}
+		}
+		for _, p := range d.p2 {
+			if len(contained) > 0 && !contained[key{d.doc.Name, p.ID}] {
+				continue
+			}
+			pkg := package2(p)
+			if recipe, ok := byID[from[p.ID]]; ok {
+				pkg.Component = recipe.Name
+				if _, cpe := refs2(recipe); pkg.CPE == "" {
+					pkg.CPE = cpe
+				}
+			}
+			if err := out.add(pkg); err != nil {
+				return nil, err
+			}
+		}
+		if d != out {
+			// Packages of a CycloneDX or SPDX 3 document.
+			for _, p := range d.packages {
+				if err := out.add(p); err != nil {
+					return nil, err
+				}
+			}
+			out.doc.Vulnerabilities = append(out.doc.Vulnerabilities, d.doc.Vulnerabilities...)
+		}
+	}
+	r := out
 	if len(r.packages) == 0 {
 		return nil, bad("the document names no package")
 	}
@@ -315,6 +630,20 @@ func Parse(in io.Reader) (*Document, error) {
 			continue
 		}
 		r.doc.Packages = append(r.doc.Packages, p)
+	}
+	v := r.doc.Vulnerabilities
+	sort.SliceStable(v, func(i, j int) bool {
+		if v[i].ID != v[j].ID {
+			return v[i].ID < v[j].ID
+		}
+		return v[i].Component < v[j].Component
+	})
+	r.doc.Vulnerabilities = nil
+	for i, x := range v {
+		if i > 0 && x.ID == v[i-1].ID && x.Component == v[i-1].Component {
+			continue
+		}
+		r.doc.Vulnerabilities = append(r.doc.Vulnerabilities, x)
 	}
 	return &r.doc, nil
 }
@@ -390,19 +719,23 @@ func (r *reader) member(key string) error {
 			if err := r.dec.Decode(&p); err != nil {
 				return err
 			}
-			out := Package{Name: p.Name, Version: p.Version, License: license2(p.Declared)}
-			if out.License == "" {
-				out.License = license2(p.Conclude)
+			if len(r.p2) >= MaxPackages {
+				return bad("more than %d packages", MaxPackages)
 			}
-			for _, ref := range p.Refs {
-				switch {
-				case ref.Type == "purl" && out.PURL == "":
-					out.PURL = ref.Locator
-				case strings.HasPrefix(ref.Type, "cpe") && out.CPE == "":
-					out.CPE = ref.Locator
-				}
+			r.p2 = append(r.p2, p)
+			return nil
+		})
+	case "relationships":
+		return r.each(func() error {
+			var rel relation2
+			if err := r.dec.Decode(&rel); err != nil {
+				return err
 			}
-			return r.add(out)
+			// Only those that lead into another document are needed.
+			if strings.HasPrefix(rel.Related, "DocumentRef-") && (rel.Type == "CONTAINS" || rel.Type == "GENERATED_FROM") {
+				r.rel2 = append(r.rel2, rel)
+			}
+			return nil
 		})
 	case "components":
 		return r.each(func() error {
@@ -482,6 +815,43 @@ func (r *reader) element3() error {
 		r.p3 = append(r.p3, e)
 	case strings.HasSuffix(typ, "LicenseExpression"):
 		r.licenses[id] = e.Expression
+	case strings.HasSuffix(typ, "security_Vulnerability"):
+		// Its name is among its identifiers, or the end of its address.
+		name := e.Name
+		for _, x := range e.IDs {
+			if x.Type == "cve" && x.Identifier != "" {
+				name = x.Identifier
+			}
+		}
+		if name == "" {
+			name = id[strings.LastIndex(id, "/")+1:]
+		}
+		r.vulns[id] = name
+	case strings.Contains(typ, "security_Vex") && strings.HasSuffix(typ, "VulnAssessmentRelationship"):
+		v := vex{from: string(e.From)}
+		switch {
+		case strings.Contains(typ, "VexFixed"):
+			v.status = "fixed"
+		case strings.Contains(typ, "VexNotAffected"):
+			v.status = "not_affected"
+		case strings.Contains(typ, "VexAffected"):
+			v.status = "affected"
+		default:
+			v.status = "under_investigation"
+		}
+		var say []string
+		for _, text := range []string{e.Impact, e.Action, e.Justification, e.StatusNotes} {
+			if text != "" {
+				say = append(say, text)
+			}
+		}
+		v.detail = strings.Join(say, "; ")
+		for _, to := range e.To {
+			v.to = append(v.to, string(to))
+		}
+		if len(r.vex) < 4*MaxPackages {
+			r.vex = append(r.vex, v)
+		}
 	case e.Relationship == "hasDeclaredLicense":
 		for _, to := range e.To {
 			r.declared[string(e.From)] = append(r.declared[string(e.From)], string(to))
@@ -529,6 +899,32 @@ func (r *reader) finish3() error {
 		p.License = strings.Join(lic, " AND ")
 		if err := r.add(p); err != nil {
 			return err
+		}
+	}
+	// What the document says about vulnerabilities is said of the
+	// recipes, those of the build's own tools included. Kept is what is
+	// about software of the image: a recipe that an installed package
+	// names as the software it is a part of.
+	software := map[string]bool{}
+	for _, p := range r.packages {
+		software[p.Component] = true
+	}
+	byID := map[string]int{}
+	for i, e := range r.p3 {
+		byID[e.ID] = i
+	}
+	for _, v := range r.vex {
+		name := r.vulns[v.from]
+		if name == "" {
+			name = v.from[strings.LastIndex(v.from, "/")+1:]
+		}
+		for _, to := range v.to {
+			i, ok := byID[to]
+			if !ok || (installed && !software[r.p3[i].Name]) {
+				continue
+			}
+			r.doc.Vulnerabilities = append(r.doc.Vulnerabilities, Vulnerability{ID: name, Component: r.p3[i].Name,
+				Version: r.p3[i].Version, Status: v.status, Detail: v.detail})
 		}
 	}
 	return nil

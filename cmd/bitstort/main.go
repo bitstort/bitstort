@@ -61,10 +61,12 @@ const usage = `usage: bitstort <command>
 
   release list | show ID | create NAME VERSION | delete [-force] ID
   release upload ID FILE                a .swu or .zck file
-  release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, in JSON
+  release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, or a Yocto .spdx.tar.zst
   release packages ID [TEXT]            the packages its SBOM names
+  release vulnerabilities ID [TEXT]     the vulnerabilities its SBOM records as fixed or not affecting it
   release compare OLD NEW               what changes in the software from one release to another
-  software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them
+  software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them;
+                                        TEXT may be a CVE
 
   deploy [-retries N] [-retry-wait TIME] [-window W] [-log] DEVICE RELEASE-ID [soft]
   deployment list [DEVICE] | show ID | cancel ID
@@ -439,6 +441,13 @@ func main() {
 			q = "?q=" + url.QueryEscape(rest[1])
 		}
 		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/packages"+q, nil)
+	case "release vulnerabilities":
+		need(rest, 1, "release vulnerabilities ID [TEXT]")
+		q := ""
+		if len(rest) > 1 {
+			q = "?q=" + url.QueryEscape(rest[1])
+		}
+		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/vulnerabilities"+q, nil)
 	case "release compare":
 		need(rest, 2, "release compare OLD NEW")
 		request("GET", tenant()+"/releases/"+esc(rest[1])+"/sbom/compare?with="+url.QueryEscape(rest[0]), nil)

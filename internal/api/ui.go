@@ -339,6 +339,12 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 				l.data["compare_error"] = strings.ToUpper(he.msg[:1]) + he.msg[1:] + "."
 			}
 		}
+		// One long list at a time: the packages, or what the SBOM
+		// records about vulnerabilities.
+		if q.Get("show") == "vulnerabilities" {
+			l.data["show"] = "vulnerabilities"
+			return "Release", l.paged("vulnerabilities", s.listSBOMVulnerabilities)
+		}
 		return "Release", l.paged("packages", s.listSBOMPackages)
 	}))
 	mux.HandleFunc("GET "+t+"/software", s.uiTenantPage("software", "releases", func(l *uiLoader) (string, error) {

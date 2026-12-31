@@ -13,7 +13,7 @@
 {{else}}<p class="muted">No file yet.</p>{{end}}
 {{if and .CanEdit (not $r.deleted_at)}}
 <h2>Upload a file</h2>
-<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row" data-upload>
+<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row" data-upload="upload-progress">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label><span>A <code>.swu</code> or <code>.zck</code> file</span> <input type="file" name="file" required accept=".swu,.zck"></label>
   <button>Upload</button>
@@ -26,6 +26,7 @@
 {{with $r.sbom}}
 <p><a href="/api/v1/tenants/{{$t}}/releases/{{n $r.id}}/sbom/file">{{.filename}}</a>, {{if eq .format "cyclonedx"}}CycloneDX{{else}}SPDX{{end}} {{.spec_version}}, {{bytes .size}}: {{n .packages}} packages of {{n .components}} pieces of software. Uploaded {{ts .created_at}}.</p>
 <p class="muted">SHA-256 <code>{{.sha256}}</code></p>
+{{if .vulnerabilities}}<p>The build recorded {{n .vulnerabilities}} known vulnerabilities in this software: {{n .vulnerabilities_fixed}} fixed, {{n .vulnerabilities_not_affected}} that do not affect it. {{if eq $.Data.show "vulnerabilities"}}<a href="{{$back}}">Show the packages</a>{{else}}<a href="{{$back}}?show=vulnerabilities">Show them</a>{{end}}</p>{{end}}
 {{else}}<p class="muted">No SBOM. With one, this page lists the software of the release, compares it with another release, and the search under Releases finds the devices that run a piece of software.</p>{{end}}
 {{if $r.sbom}}
 {{if .Data.compare_error}}<p class="banner err" role="alert">{{.Data.compare_error}}</p>{{end}}
@@ -59,6 +60,21 @@
 <p><a href="{{$back}}">Close the comparison</a></p>
 </section>
 {{end}}
+{{if eq .Data.show "vulnerabilities"}}
+<form method="get" action="{{$back}}" class="row">
+  <input type="hidden" name="show" value="vulnerabilities">
+  <label>Search the vulnerabilities <input name="q" value="{{.Data.q}}" placeholder="CVE-2024-1234, or the name of the software"></label>
+  <button>Search</button>{{if .Data.q}} <a href="{{$back}}?show=vulnerabilities">All of them</a>{{end}}
+</form>
+{{if .Data.vulnerabilities}}
+<table>
+<thead><tr><th>Vulnerability</th><th>Software</th><th>Version</th><th>In this release</th><th>What the build says</th></tr></thead>
+<tbody>{{range .Data.vulnerabilities}}<tr><td>{{.id}}</td><td>{{.component}}</td><td>{{.version}}</td><td><span class="state {{if eq .status "fixed"}}finished{{else if eq .status "not_affected"}}finished{{else if eq .status "affected"}}error{{else}}pending{{end}}">{{if eq .status "fixed"}}fixed{{else if eq .status "not_affected"}}not affected{{else if eq .status "affected"}}affected{{else}}under investigation{{end}}</span></td><td>{{.detail}}</td></tr>{{end}}</tbody>
+</table>
+{{else}}<p class="muted">None with that text.</p>{{end}}
+{{template "pager" .Data.pager}}
+<p class="hint">This is what the build knew when it made the image: the vulnerabilities it patched, and those it holds not to apply. A vulnerability published since, or one the build left open, is not in the list: the server looks nothing up.</p>
+{{else}}
 <form method="get" action="{{$back}}" class="row">
   <label>Search the packages <input name="q" value="{{.Data.q}}" placeholder="name, or the software it is part of"></label>
   <button>Search</button>{{if .Data.q}} <a href="{{$back}}">All packages</a>{{end}}
@@ -71,14 +87,16 @@
 {{else}}<p class="muted">No package with that text.</p>{{end}}
 {{template "pager" .Data.pager}}
 {{end}}
+{{end}}
 {{if and .CanEdit (not $r.deleted_at)}}
 <h3>{{if $r.sbom}}Replace the SBOM{{else}}Upload an SBOM{{end}}</h3>
-<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/sbom" enctype="multipart/form-data" class="row">
+<form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/sbom" enctype="multipart/form-data" class="row" data-upload="sbom-progress">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label><span>An SPDX or CycloneDX file, in JSON</span> <input type="file" name="file" required accept=".json,application/json"></label>
+  <label><span>An SPDX or CycloneDX file</span> <input type="file" name="file" required accept=".json,.zst,.gz,.tar,application/json"></label>
   <button>Upload SBOM</button>
 </form>
-<p class="hint">From a Yocto build this is the <code>.spdx.json</code> file beside the image. The SBOM is kept on the server and never sent to a device. It can be added or replaced at any time, also after the release was deployed.</p>
+<p id="sbom-progress" class="upload" role="status" hidden><progress max="100" value="0"></progress> <span></span> <button type="button" class="link">Cancel</button></p>
+<p class="hint">From a Yocto build this is the <code>.spdx.json</code> file beside the image, or with older releases the <code>.spdx.tar.zst</code> archive. Other tools write SPDX or CycloneDX in JSON, which may be compressed with zstd or gzip. The SBOM is kept on the server and never sent to a device. It can be added or replaced at any time, also after the release was deployed.</p>
 {{if $r.sbom}}<form method="post" action="/ui/t/{{$t}}/do/sbom-delete">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{n $r.id}}">
   <button class="danger">Remove the SBOM</button>

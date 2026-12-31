@@ -3,7 +3,7 @@
 <p class="crumb"><a href="/ui/t/{{$t}}/releases">Releases</a></p>
 <h1>Find software</h1>
 <form method="get" action="/ui/t/{{$t}}/software" class="row">
-  <label>Name of a package or of a piece of software <input name="q" required minlength="2" value="{{.Data.q}}" placeholder="openssl"></label>
+  <label>Name of a package or of a piece of software, or a CVE <input name="q" required minlength="2" value="{{.Data.q}}" placeholder="openssl"></label>
   <label>Version begins with <input name="version" value="{{.Data.version}}" placeholder="optional"></label>
   <button>Find</button>
 </form>
@@ -19,6 +19,19 @@
   <td class="num">{{if .devices}}<a href="/ui/t/{{$t}}/devices?release={{n .release.id}}">{{n .devices}}</a>{{else}}0{{end}}</td>
 </tr>{{end}}</tbody>
 </table>
-{{else}}<p>No release holds software with “{{.q}}” in its name.</p>{{end}}
+{{else}}{{if not .vulnerabilities}}<p>No release holds software with “{{.q}}” in its name.</p>{{end}}{{end}}
+{{if .vulnerabilities}}
+<h2>What the SBOMs record about it</h2>
+<table>
+<thead><tr><th>Vulnerability</th><th>Software</th><th>Version</th><th>Release</th><th>In that release</th><th class="num">Devices that run it</th></tr></thead>
+<tbody>{{range .vulnerabilities}}<tr>
+  <td>{{.id}}</td><td>{{.component}}</td><td>{{.version}}</td>
+  <td><a href="/ui/t/{{$t}}/releases/{{n .release.id}}?show=vulnerabilities&amp;q={{.id}}">{{.release.name}} {{.release.version}}</a>{{if .release.deleted}} <span class="state error">deleted</span>{{end}}</td>
+  <td>{{if eq .status "fixed"}}fixed{{else if eq .status "not_affected"}}not affected{{else if eq .status "affected"}}affected{{else}}under investigation{{end}}{{if .detail}} <span class="muted">({{.detail}})</span>{{end}}</td>
+  <td class="num">{{if .devices}}<a href="/ui/t/{{$t}}/devices?release={{n .release.id}}">{{n .devices}}</a>{{else}}0{{end}}</td>
+</tr>{{end}}</tbody>
+</table>
+<p class="hint">Only releases whose build recorded this vulnerability are listed. A release that is not here may still hold the software: search for its name.</p>
+{{end}}
 {{end}}
 {{end}}

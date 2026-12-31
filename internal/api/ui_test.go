@@ -282,7 +282,7 @@ func TestLoginAndUI(t *testing.T) {
 	// have: the page names it, the policy lets it run and send the file,
 	// and nothing else is let in.
 	_, body = b.get("/ui/t/acme/releases/1")
-	for _, want := range []string{`data-upload>`, `<p id="upload-progress" class="upload" role="status" hidden>`,
+	for _, want := range []string{`data-upload="upload-progress">`, `<p id="upload-progress" class="upload" role="status" hidden>`,
 		`<script src="/ui/static/upload.js" defer></script>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("the release page lacks %s", want)

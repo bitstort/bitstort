@@ -791,12 +791,13 @@ With it the server answers three questions:
   This is the question when a vulnerability in a library is published.
 
 The server does not look vulnerabilities up itself. The file it gives
-back is the input for the tools that do.
+back is the input for the tools that do. What the SBOM itself records
+about them, the server shows: see "Vulnerabilities the build recorded".
 
 Formats
 -------
 
-The file is JSON, in one of:
+The file is one of:
 
 - SPDX 3, as a Yocto build with ``create-spdx`` writes it since release
   5.1 (styhead): the file ``IMAGE-MACHINE.rootfs.spdx.json`` beside the
@@ -804,11 +805,15 @@ The file is JSON, in one of:
   packages installed in the image, their sources, recipes and every
   single file. The server takes the installed packages; the rest stays
   in the file.
+- The archive ``IMAGE-MACHINE.rootfs.spdx.tar.zst`` that Yocto releases
+  up to 5.0 (scarthgap) write: SPDX 2.2 in one document for the image,
+  one for each package and one for each recipe, the tools of the build
+  among them. The server takes the packages the document of the image
+  says it contains, and for each the recipe it was built from.
 - SPDX 2.2 or 2.3 as one JSON document.
 - CycloneDX, any version in JSON.
 
-The archive ``IMAGE.spdx.tar.zst`` that older Yocto releases write, with
-SPDX 2.2 in one document per recipe, is not read.
+A JSON document may be compressed with zstd or gzip.
 
 A file may have up to 256 MiB; the SPDX file of a large image has some
 tens. The server keeps it compressed in its database, so it is in the
@@ -820,11 +825,40 @@ Software and packages
 A build splits one piece of software into many packages: OpenSSL comes
 as ``libssl3``, ``libcrypto3``, ``openssl-bin`` and more. Each of them
 names the software it is a part of in its package URL
-(``pkg:yocto/core/openssl@3.5.0``), and the server reads it from there.
+(``pkg:yocto/core/openssl@3.5.0``), and the server reads it from there;
+in an archive of SPDX 2.2 it is the recipe the package was built from.
 The search finds a text in either name, so "openssl" finds ``libssl3``;
 the comparison is by software, so that a new kernel is one line and not
 one for each of its modules. A package that came or went while its
 software stayed the same is listed by itself.
+
+Vulnerabilities the build recorded
+----------------------------------
+
+A Yocto build knows which published vulnerabilities of its software it
+has patched, and which do not apply to it, and writes that into its
+SPDX 3 file. The server reads it with the packages. The page of the
+release says how many there are and lists them, with a search: the
+vulnerability, the software and its version, whether it is fixed or
+does not affect the release, and what the build says to it, such as
+"fix-file-included" or why it does not apply. "Find software" takes the
+identifier of a vulnerability too, and names the releases that record
+it and the devices on them.
+
+This is the knowledge of the build on the day it made the image, and
+only what it recorded:
+
+- a vulnerability published afterwards is not in it;
+- one the build left open is as a rule not in it either: the files
+  seen so far have entries for "fixed" and "not affected" and none for
+  "affected";
+- a release that does not record a vulnerability may still have it.
+
+So the list answers "was this one handled in this release", not "is
+this release safe". For that, give the file to a tool that follows the
+databases of vulnerabilities. Statements about the build's own tools,
+which are not in the image, are left out. The archives of SPDX 2.2 and
+CycloneDX files are not read for vulnerabilities.
 
 Sending it
 ----------
@@ -836,8 +870,10 @@ after a build::
     bitstort release sbom 12 image.rootfs.spdx.json
 
     bitstort release packages 12 openssl
+    bitstort release vulnerabilities 12 CVE-2024
     bitstort release compare 11 12
     bitstort software find openssl 3.5
+    bitstort software find CVE-2024-52616
 
 An operator sends it. Unlike the files of a release, the SBOM can be
 sent or replaced after the release was deployed, and removed again
