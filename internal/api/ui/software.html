@@ -1,0 +1,24 @@
+{{define "content"}}
+{{$t := .Tenant}}
+<p class="crumb"><a href="/ui/t/{{$t}}/releases">Releases</a></p>
+<h1>Find software</h1>
+<form method="get" action="/ui/t/{{$t}}/software" class="row">
+  <label>Name of a package or of a piece of software <input name="q" required minlength="2" value="{{.Data.q}}" placeholder="openssl"></label>
+  <label>Version begins with <input name="version" value="{{.Data.version}}" placeholder="optional"></label>
+  <button>Find</button>
+</form>
+<p class="hint">Looks in the SBOMs of the releases. A release without an SBOM is not looked into, and a device counts for the release it last installed through this server.</p>
+{{with .Data.found}}
+{{if .matches}}
+<p><b>{{n .devices}}</b> devices run a release that holds it; <b>{{n .releases}}</b> releases hold it.</p>
+<table>
+<thead><tr><th>Software</th><th>Version</th><th>Licence</th><th>Release</th><th class="num">Devices that run it</th></tr></thead>
+<tbody>{{range .matches}}<tr>
+  <td>{{.component}}{{if gt .packages 1.0}} <span class="muted">({{n .packages}} packages)</span>{{end}}</td><td>{{.version}}</td><td>{{.license}}</td>
+  <td><a href="/ui/t/{{$t}}/releases/{{n .release.id}}?q={{.component}}">{{.release.name}} {{.release.version}}</a>{{if .release.deleted}} <span class="state error">deleted</span>{{end}}</td>
+  <td class="num">{{if .devices}}<a href="/ui/t/{{$t}}/devices?release={{n .release.id}}">{{n .devices}}</a>{{else}}0{{end}}</td>
+</tr>{{end}}</tbody>
+</table>
+{{else}}<p>No release holds software with “{{.q}}” in its name.</p>{{end}}
+{{end}}
+{{end}}

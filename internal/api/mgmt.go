@@ -52,6 +52,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+t+"/releases/{release}", s.mgmt(s.getRelease))
 	mux.HandleFunc("DELETE "+t+"/releases/{release}", s.mgmt(s.deleteRelease))
 	mux.HandleFunc("PUT "+t+"/releases/{release}/artifacts/{file}", s.uploadArtifact)
+	s.registerSBOM(mux, t)
 
 	mux.HandleFunc("GET "+t+"/deployments", s.mgmt(s.listDeployments))
 	mux.HandleFunc("POST "+t+"/deployments", s.mgmt(s.createDeployment))
@@ -722,6 +723,15 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 		args = append(args, channel)
 		query += fmt.Sprintf(` AND ch.name = $%d`, len(args))
 	}
+	// The devices that run a release, by its id.
+	if v := m.r.URL.Query().Get("release"); v != "" {
+		release, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, nil, errf(http.StatusBadRequest, "release is the id of a release")
+		}
+		args = append(args, release)
+		query += fmt.Sprintf(` AND d.installed_release_id = $%d`, len(args))
+	}
 	if hardware := m.r.URL.Query().Get("hardware"); hardware != "" {
 		args = append(args, hardware)
 		query += fmt.Sprintf(` AND `+hardwareD+` = $%d`, len(args))
@@ -1007,7 +1017,18 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 	if deleted != nil {
 		out["deleted_at"] = *deleted
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	sb, err := m.sbomJSON(id)
+	if err != nil {
+		return nil, err
+	}
+	if sb != nil {
+		out["sbom"] = sb
+	}
+	return out, nil
 }
 
 func (m *mgmtCtx) releaseID() (int64, error) {

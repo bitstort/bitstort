@@ -225,7 +225,7 @@ paths:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
       summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location=, ?group=, ?overdue=true and ?not_seen_days=N filter, ?q=TEXT searches"
-      description: "Role: viewer. ?q= leaves the devices with the text in their id, name, hardware type, location, description or in one of their attributes; upper and lower case are the same. In the order of the ids. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
+      description: "Role: viewer. ?release=ID leaves the devices that run that release. ?q= leaves the devices with the text in their id, name, hardware type, location, description or in one of their attributes; upper and lower case are the same. In the order of the ids. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -508,6 +508,89 @@ paths:
           in: query
           schema: {type: boolean}
           description: Delete also when devices still run the release.
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/sbom:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    put:
+      summary: "Send the SBOM of the release, in place of the one it had; the request body is the file"
+      description: "Role: operator. The file is JSON: SPDX 3 (as a Yocto build writes it), SPDX 2.2 or 2.3, or CycloneDX; at most 256 MiB. ?filename= is the name it is given back under. Allowed after the release was deployed too. Answers as GET does."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: string, format: binary}
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    get:
+      summary: "The SBOM of the release: filename, format (spdx or cyclonedx), spec_version, name, size, sha256, packages, components, created_at, created_by"
+      description: "Role: viewer. 404 without an SBOM. The same is in the release as sbom."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: "Remove the SBOM of the release"
+      description: "Role: operator."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/sbom/file:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The SBOM as it was uploaded"
+      description: "Role: viewer."
+      responses:
+        "200":
+          description: The file
+          content:
+            application/json:
+              schema: {type: string, format: binary}
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/sbom/packages:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The packages the SBOM names: name, version, component (the software the package is a part of), license, purl, cpe"
+      description: "Role: viewer. ?q= leaves the packages with the text in their name, their component or their CPE. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/sbom/compare:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "What changes in the software from the release ?with=ID to this one"
+      description: "Role: viewer. Both releases need an SBOM. from and to name the releases. By software: added and removed (component, version), changed (component, from, to), unchanged (a number). packages_added and packages_removed (name, component) are packages that came or went while their software stayed in the same version."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/software:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "Find a piece of software in the SBOMs of all releases: ?q=TEXT, at least two characters"
+      description: "Role: viewer. The text is looked for in the names of packages, of the software they are part of, and in their CPE; ?version=V leaves the versions that begin so. matches: component, version, license, packages (how many matched), release (id, name, version, deleted) and devices, the number of devices that run that release. releases and devices count over all matches. The matches come in pages: ?limit=N, ?offset=M, header X-Total-Count. The devices themselves: GET devices?release=ID."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

@@ -762,6 +762,91 @@ steps (``step_timeout_seconds``; web UI: hours; ``bitstort rollout create
 Choose the limit by how the devices are used: longer than the time a
 device is normally away, such as a weekend or a holiday shutdown.
 
+The software in a release (SBOM)
+================================
+
+A software bill of materials says which software is in an image: the
+packages, their versions and their licences. A release can have one. It
+is uploaded beside the ``.swu`` and is not a part of it: the server
+keeps it, and no device ever downloads it.
+
+With it the server answers three questions:
+
+- What is in this release? The page of the release lists the packages,
+  with a search, and gives the file back as it was uploaded.
+- What changes with this update? "Compare with the earlier release"
+  shows the software in another version, new, or gone.
+- Which devices run this software? "Find software" on the page
+  "Releases" looks through the SBOMs of all releases for a name, and
+  says which releases hold it, in which version, and how many devices
+  run each of them, with the list of those devices one step further.
+  This is the question when a vulnerability in a library is published.
+
+The server does not look vulnerabilities up itself. The file it gives
+back is the input for the tools that do.
+
+Formats
+-------
+
+The file is JSON, in one of:
+
+- SPDX 3, as a Yocto build with ``create-spdx`` writes it since release
+  5.1 (styhead): the file ``IMAGE-MACHINE.rootfs.spdx.json`` beside the
+  image in ``tmp/deploy/images/MACHINE``. Such a file names, beside the
+  packages installed in the image, their sources, recipes and every
+  single file. The server takes the installed packages; the rest stays
+  in the file.
+- SPDX 2.2 or 2.3 as one JSON document.
+- CycloneDX, any version in JSON.
+
+The archive ``IMAGE.spdx.tar.zst`` that older Yocto releases write, with
+SPDX 2.2 in one document per recipe, is not read.
+
+A file may have up to 256 MiB; the SPDX file of a large image has some
+tens. The server keeps it compressed in its database, so it is in the
+backup, and it does not count against the tenant's quota of storage.
+
+Software and packages
+---------------------
+
+A build splits one piece of software into many packages: OpenSSL comes
+as ``libssl3``, ``libcrypto3``, ``openssl-bin`` and more. Each of them
+names the software it is a part of in its package URL
+(``pkg:yocto/core/openssl@3.5.0``), and the server reads it from there.
+The search finds a text in either name, so "openssl" finds ``libssl3``;
+the comparison is by software, so that a new kernel is one line and not
+one for each of its modules. A package that came or went while its
+software stayed the same is listed by itself.
+
+Sending it
+----------
+
+On the page of the release under "Software in the release (SBOM)", or
+after a build::
+
+    bitstort release upload 12 image.swu
+    bitstort release sbom 12 image.rootfs.spdx.json
+
+    bitstort release packages 12 openssl
+    bitstort release compare 11 12
+    bitstort software find openssl 3.5
+
+An operator sends it. Unlike the files of a release, the SBOM can be
+sent or replaced after the release was deployed, and removed again
+(``bitstort release sbom 12 off``): it describes the release and changes
+nothing of what devices get. The audit log has who sent which file, with
+its SHA-256, which is also on the page of the release. That is the tie
+between the SBOM and the image: the server does not check that the two
+belong together.
+
+When a deployed release is deleted its SBOM stays, as the record of what
+the devices ran; the search still finds it and marks the release as
+deleted.
+
+A device counts for the release it last installed through this server.
+A device that was never updated by it, or runs software installed some
+other way, is not found by the search.
+
 Large fleets: pages and search
 ==============================
 

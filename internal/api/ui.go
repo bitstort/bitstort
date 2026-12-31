@@ -67,7 +67,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "server", "overview", "devices", "device", "releases", "channels", "groups", "group", "alerts", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "server", "overview", "devices", "device", "releases", "software", "channels", "groups", "group", "alerts", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -246,6 +246,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 				shown = append(shown, key+" "+v)
 			}
 		}
+		if v := l.r.URL.Query().Get("release"); v != "" {
+			shown = append(shown, "devices that run release "+v)
+		}
 		if l.r.URL.Query().Get("overdue") == "true" {
 			shown = append(shown, "overdue devices")
 		}
@@ -313,9 +316,43 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		return "Releases", l.get("releases", s.listReleases)
 	}))
 	mux.HandleFunc("GET "+t+"/releases/{release}", s.uiTenantPage("release", "releases", func(l *uiLoader) (string, error) {
-		return "Release", l.get("release", s.getRelease)
+		if err := l.get("release", s.getRelease); err != nil {
+			return "", err
+		}
+		rel, _ := l.data["release"].(map[string]any)
+		if rel["sbom"] == nil {
+			return "Release", nil
+		}
+		// With an SBOM: its packages, the other releases it can be
+		// compared with, and the comparison that was asked for.
+		q := l.r.URL.Query()
+		l.data["q"], l.data["with"] = q.Get("q"), q.Get("with")
+		if err := l.get("releases", s.listReleases); err != nil {
+			return "", err
+		}
+		if q.Get("with") != "" {
+			if err := l.get("compare", s.compareSBOM); err != nil {
+				var he *httpError
+				if !errors.As(err, &he) {
+					return "", err
+				}
+				l.data["compare_error"] = strings.ToUpper(he.msg[:1]) + he.msg[1:] + "."
+			}
+		}
+		return "Release", l.paged("packages", s.listSBOMPackages)
+	}))
+	mux.HandleFunc("GET "+t+"/software", s.uiTenantPage("software", "releases", func(l *uiLoader) (string, error) {
+		l.data["q"], l.data["version"] = l.r.URL.Query().Get("q"), l.r.URL.Query().Get("version")
+		if len(strings.TrimSpace(l.r.URL.Query().Get("q"))) < 2 {
+			return "Software", nil
+		}
+		q := l.r.URL.Query()
+		q.Set("limit", "500")
+		l.r.URL.RawQuery = q.Encode()
+		return "Software", l.get("found", s.findSoftware)
 	}))
 	mux.HandleFunc("POST "+t+"/releases/{release}/upload", s.uiUpload)
+	mux.HandleFunc("POST "+t+"/releases/{release}/sbom", s.uiUploadSBOM)
 	mux.HandleFunc("POST "+t+"/logo", s.uiSetLogo)
 	mux.HandleFunc("GET "+t+"/logo.png", s.serveLogo)
 	mux.HandleFunc("GET "+t+"/deployments/{action}", s.uiTenantPage("deployment", "devices", func(l *uiLoader) (string, error) {
@@ -921,6 +958,10 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			back = uiBack(r, "onerror", back)
 		}
+	case "sbom-delete":
+		back = home + "/releases/" + url.PathEscape(f("release"))
+		_, err = s.call(r, "", s.deleteSBOM, nil, "release", f("release"))
+		msg = "SBOM removed."
 	case "rollout-create":
 		steps := []int{}
 		for _, part := range splitList(f("steps")) {
@@ -1129,10 +1170,11 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 	uiRedirect(w, r, back, msg, err)
 }
 
-// uiUpload takes a file from the release page's form. The form sends the
-// CSRF token first and the file after it, so the file is streamed to the
-// store and never held in memory.
-func (s *Server) uiUpload(w http.ResponseWriter, r *http.Request) {
+// uiUploadTo takes a file from a form of the release page and gives it
+// to store. The form sends the CSRF token first and the file after it,
+// so the file is streamed and never held in memory.
+func (s *Server) uiUploadTo(w http.ResponseWriter, r *http.Request,
+	store func(r *http.Request, filename string, body io.Reader) (string, error)) {
 	back := "/ui/t/" + url.PathEscape(r.PathValue("tenant")) + "/releases/" + url.PathEscape(r.PathValue("release"))
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -1153,11 +1195,29 @@ func (s *Server) uiUpload(w http.ResponseWriter, r *http.Request) {
 		case "file":
 			r2 := r.Clone(r.Context())
 			r2.Header.Set("X-CSRF-Token", token)
-			_, err := s.upload(r2, part.FileName(), part)
-			uiRedirect(w, r, back, "File uploaded.", err)
+			msg, err := store(r2, part.FileName(), part)
+			uiRedirect(w, r, back, msg, err)
 			return
 		}
 	}
+}
+
+func (s *Server) uiUpload(w http.ResponseWriter, r *http.Request) {
+	s.uiUploadTo(w, r, func(r *http.Request, filename string, body io.Reader) (string, error) {
+		_, err := s.upload(r, filename, body)
+		return "File uploaded.", err
+	})
+}
+
+// uiUploadSBOM takes the SBOM of a release from the release page's form.
+func (s *Server) uiUploadSBOM(w http.ResponseWriter, r *http.Request) {
+	s.uiUploadTo(w, r, func(r *http.Request, filename string, body io.Reader) (string, error) {
+		out, err := s.storeSBOM(r, filename, body)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("SBOM read: %v packages.", out["packages"]), nil
+	})
 }
 
 // uiSpan shows a number of seconds as a time span: "36 hours", "3 days".

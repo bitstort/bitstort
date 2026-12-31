@@ -7,13 +7,20 @@
 <tbody>
 {{range .Data.releases}}<tr>
   <td><a href="/ui/t/{{$t}}/releases/{{n .id}}">{{.name}} {{.version}}</a></td>
-  <td>{{range .artifacts}}<span class="tag">{{.filename}}</span> {{end}}</td>
+  <td>{{range .artifacts}}<span class="tag">{{.filename}}</span> {{end}}{{if .sbom}}<span class="tag">SBOM</span>{{end}}</td>
   <td>{{ts .created_at}}</td>
   <td>{{if not .deployable}}<span class="state pending">no .swu yet</span>{{end}}</td>
 </tr>{{end}}
 </tbody>
 </table>
 {{else}}<p>No release yet.</p>{{end}}
+<h2>Find software</h2>
+<form method="get" action="/ui/t/{{$t}}/software" class="row">
+  <label>Name of a package or of a piece of software <input name="q" required minlength="2" placeholder="openssl"></label>
+  <label>Version begins with <input name="version" placeholder="optional"></label>
+  <button>Find</button>
+</form>
+<p class="hint">Looks in the SBOMs of the releases and says which releases hold the software, in which version, and how many devices run them.</p>
 {{if .CanEdit}}
 <h2>New release</h2>
 <form method="post" action="/ui/t/{{$t}}/do/release-create" class="row">

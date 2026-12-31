@@ -61,6 +61,10 @@ const usage = `usage: bitstort <command>
 
   release list | show ID | create NAME VERSION | delete [-force] ID
   release upload ID FILE                a .swu or .zck file
+  release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, in JSON
+  release packages ID [TEXT]            the packages its SBOM names
+  release compare OLD NEW               what changes in the software from one release to another
+  software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them
 
   deploy [-retries N] [-retry-wait TIME] [-window W] [-log] DEVICE RELEASE-ID [soft]
   deployment list [DEVICE] | show ID | cancel ID
@@ -415,6 +419,36 @@ func main() {
 		defer f.Close()
 		name := rest[1][strings.LastIndexAny(rest[1], `/\`)+1:]
 		request("PUT", tenant()+"/releases/"+esc(rest[0])+"/artifacts/"+esc(name), f)
+	case "release sbom":
+		need(rest, 2, "release sbom ID FILE | off")
+		if rest[1] == "off" {
+			request("DELETE", tenant()+"/releases/"+esc(rest[0])+"/sbom", nil)
+			return
+		}
+		f, err := os.Open(rest[1])
+		if err != nil {
+			die("%v", err)
+		}
+		defer f.Close()
+		name := rest[1][strings.LastIndexAny(rest[1], `/\`)+1:]
+		request("PUT", tenant()+"/releases/"+esc(rest[0])+"/sbom?filename="+url.QueryEscape(name), f)
+	case "release packages":
+		need(rest, 1, "release packages ID [TEXT]")
+		q := ""
+		if len(rest) > 1 {
+			q = "?q=" + url.QueryEscape(rest[1])
+		}
+		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/packages"+q, nil)
+	case "release compare":
+		need(rest, 2, "release compare OLD NEW")
+		request("GET", tenant()+"/releases/"+esc(rest[1])+"/sbom/compare?with="+url.QueryEscape(rest[0]), nil)
+	case "software find":
+		need(rest, 1, "software find TEXT [VERSION]")
+		q := url.Values{"q": {rest[0]}}
+		if len(rest) > 1 {
+			q.Set("version", rest[1])
+		}
+		request("GET", tenant()+"/software?"+q.Encode(), nil)
 
 	case "deployment list":
 		q := ""
