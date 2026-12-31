@@ -728,6 +728,33 @@ steps (``step_timeout_seconds``; web UI: hours; ``bitstort rollout create
 Choose the limit by how the devices are used: longer than the time a
 device is normally away, such as a weekend or a holiday shutdown.
 
+Large fleets: pages and search
+==============================
+
+The lists that grow with a fleet come in pages: devices, deployments,
+device keys and the audit log. The web UI shows a hundred entries at a
+time, says how many there are, and leads to the others. The list of
+devices, the device keys and the audit log have a search:
+
+- devices: the text is looked for in the device's id, its name,
+  hardware type, location and description, and in what the device
+  reports about itself, so a serial number or a MAC address finds its
+  device;
+- device keys: in the device's id and in the fingerprint;
+- the audit log: in who did it, in the event and in its details, so the
+  id of a device finds what happened to it.
+
+Upper and lower case are the same. A search and a filter (a group, a
+tag, overdue devices) work together.
+
+Over the API, ``?limit=`` (1 to 1000) and ``?offset=`` choose the page,
+``?q=`` searches, and the header ``X-Total-Count`` of the answer says
+how many entries there are in all. Without ``limit`` a list gives its
+first 1000 entries::
+
+    bitstort device list -search SN-4711
+    bitstort device list -limit 100 -offset 200
+
 Devices that stay away
 ======================
 

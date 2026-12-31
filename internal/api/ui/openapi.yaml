@@ -215,8 +215,8 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location=, ?group=, ?overdue=true and ?not_seen_days=N filter"
-      description: "Role: viewer."
+      summary: "List devices; ?tag=, ?channel=, ?hardware=, ?location=, ?group=, ?overdue=true and ?not_seen_days=N filter, ?q=TEXT searches"
+      description: "Role: viewer. ?q= leaves the devices with the text in their id, name, hardware type, location, description or in one of their attributes; upper and lower case are the same. In the order of the ids. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -526,8 +526,8 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List deployments; ?device=ID filters by device"
-      description: "Role: viewer."
+      summary: "List deployments, newest first; ?device=ID and ?status=STATE filter"
+      description: "Role: viewer. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -768,8 +768,8 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "The last 1000 audit events, newest first; ?limit=N for the newest N"
-      description: "Role: viewer."
+      summary: "Audit events, newest first; ?q=TEXT searches"
+      description: "Role: viewer. ?q= leaves the events with the text in who did it, in the event's name or in its details. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -898,8 +898,8 @@ paths:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
-      summary: "List device keys; ?status=pending|preauthorized|accepted|rejected filters"
-      description: "Role: viewer."
+      summary: "List device keys; ?status=pending|preauthorized|accepted|rejected filters, ?q=TEXT searches"
+      description: "Role: viewer. ?q= leaves the keys with the text in the device's id or in the fingerprint. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

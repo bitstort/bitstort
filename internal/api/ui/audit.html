@@ -1,10 +1,18 @@
 {{define "content"}}
 <h1>Audit log</h1>
-<p class="hint">The last 1000 events, newest first.</p>
+<form method="get" class="row">
+  <label>Search <input name="q" type="search" value="{{.Data.q}}" placeholder="who, event, device, …" required></label>
+  <button class="secondary">Search</button>
+  {{if .Data.q}}<a href="?">Show all events</a>{{end}}
+</form>
+<p class="hint">Newest first.{{if .Data.q}} Showing the events with “{{.Data.q}}”.{{end}}</p>
+{{if .Data.audit}}
 <table>
 <thead><tr><th>Time</th><th>Who</th><th>Event</th><th>Details</th></tr></thead>
 <tbody>
 {{range .Data.audit}}<tr><td>{{ts .at}}</td><td>{{.actor}}</td><td>{{.event}}</td><td>{{range $k, $v := .detail}}<span class="kv">{{$k}}: {{$v}}</span> {{end}}</td></tr>{{end}}
 </tbody>
 </table>
+{{template "pager" .Data.pager}}
+{{else}}<p>No event{{if .Data.q}} matches{{else}} yet{{end}}.</p>{{end}}
 {{end}}

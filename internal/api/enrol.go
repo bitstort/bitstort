@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -352,13 +353,26 @@ func scanEnrolment(row pgx.Row) (map[string]any, error) {
 
 // listEnrolments lists the keys, all or those with the status in ?status=.
 func (s *Server) listEnrolments(m *mgmtCtx) (int, any, error) {
-	query, args := enrolmentSelect, []any{}
-	if status := m.r.URL.Query().Get("status"); status != "" {
-		query += ` WHERE e.status = $1`
-		args = append(args, status)
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
 	}
-	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY (e.status = 'pending') DESC, e.controller_id, e.id
-		LIMIT 2000`, args...)
+	query, args := enrolmentSelect+` WHERE true`, []any{}
+	if status := m.r.URL.Query().Get("status"); status != "" {
+		args = append(args, status)
+		query += fmt.Sprintf(` AND e.status = $%d`, len(args))
+	}
+	// ?q= leaves the keys with that text in the device's id or in the
+	// fingerprint.
+	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
+		args = append(args, likePattern(text))
+		query += fmt.Sprintf(` AND (e.controller_id ILIKE $%[1]d OR e.fingerprint ILIKE $%[1]d)`, len(args))
+	}
+	if err := m.count(query, args...); err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), query+fmt.Sprintf(` ORDER BY (e.status = 'pending') DESC, e.controller_id, e.id
+		LIMIT %d OFFSET %d`, limit, offset), args...)
 	if err != nil {
 		return 0, nil, err
 	}

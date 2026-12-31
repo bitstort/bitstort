@@ -52,3 +52,7 @@
 </main>
 </body>
 </html>{{end}}
+
+{{define "pager"}}{{with .}}<p class="pager">{{if .total}}{{n .from}} to {{n .to}} of {{n .total}}{{end}}{{if .more}}
+  {{if .previous}}<a href="{{.first}}">First</a> <a href="{{.previous}}">Previous</a>{{else}}<span class="muted">First</span> <span class="muted">Previous</span>{{end}}
+  {{if .next}}<a href="{{.next}}">Next</a> <a href="{{.last}}">Last</a>{{else}}<span class="muted">Next</span> <span class="muted">Last</span>{{end}}{{end}}</p>{{end}}{{end}}

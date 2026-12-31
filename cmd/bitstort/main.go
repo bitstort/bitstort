@@ -30,7 +30,7 @@ const usage = `usage: bitstort <command>
                                         256 KiB, 32 to 512 pixels wide and high; off: Bitstort's
   metrics | audit
 
-  device list [-overdue] [-not-seen DAYS] [-group NAME] [TAG]
+  device list [-overdue] [-not-seen DAYS] [-group NAME] [-search TEXT] [-limit N] [-offset N] [TAG]
   device show ID | create ID [NAME] | delete ID
   device tag ID [TAG ...]               set the device's tags (none: clear)
   device disable ID | enable ID
@@ -207,8 +207,20 @@ func main() {
 		overdue := fs.Bool("overdue", false, "devices that did not poll within twice the polling interval")
 		notSeen := fs.Int("not-seen", 0, "devices not seen for this number of days")
 		group := fs.String("group", "", "devices of this group")
+		search := fs.String("search", "", "devices with this text in their id, name, hardware type, location, description or attributes")
+		limit := fs.Int("limit", 0, "at most this many devices, up to 1000")
+		offset := fs.Int("offset", 0, "leave out this many devices at the start")
 		fs.Parse(rest)
 		q := url.Values{}
+		if *search != "" {
+			q.Set("q", *search)
+		}
+		if *limit > 0 {
+			q.Set("limit", strconv.Itoa(*limit))
+		}
+		if *offset > 0 {
+			q.Set("offset", strconv.Itoa(*offset))
+		}
 		if fs.NArg() > 0 {
 			q.Set("tag", fs.Arg(0))
 		}

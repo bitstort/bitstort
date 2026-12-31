@@ -2,6 +2,11 @@
 {{$t := .Tenant}}
 <h1>Devices</h1>
 <form method="get" action="/ui/t/{{$t}}/devices" class="row">
+  <label>Search <input name="q" type="search" value="{{.Data.q}}" placeholder="id, name, serial number, …" required></label>
+  <button class="secondary">Search</button>
+</form>
+<p class="hint">The search looks for the text in a device's id, name, hardware type, location and description, and in what the device reports about itself.</p>
+<form method="get" action="/ui/t/{{$t}}/devices" class="row">
   <label>Not seen for <input name="not_seen_days" type="number" min="1" max="3650" value="{{.Data.not_seen_days}}" placeholder="30" required> days</label>
   <button class="secondary">Show</button>
   <a href="/ui/t/{{$t}}/devices?overdue=true">Overdue devices</a>
@@ -24,6 +29,7 @@
 </tr>{{end}}
 </tbody>
 </table>
+{{template "pager" .Data.pager}}
 {{else}}<p>{{if .Data.shown}}No device matches.{{else}}No device yet.{{end}}</p>{{end}}
 </div>
 <script src="/ui/static/live.js" defer></script>

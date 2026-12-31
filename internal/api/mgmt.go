@@ -235,10 +235,14 @@ func (s *Server) mgmtRole(role string, fn mgmtFunc) http.HandlerFunc {
 		if need == "" {
 			need = methodRole(r)
 		}
+		r, total := withTotal(r)
 		code, body, err := s.runMgmt(r, need, fn)
 		if err != nil {
 			s.writeError(w, r, err)
 			return
+		}
+		if total.set {
+			w.Header().Set(headerTotal, strconv.Itoa(total.n))
 		}
 		writeJSON(w, code, body)
 	}
@@ -694,9 +698,22 @@ func (m *mgmtCtx) markOverdue(d map[string]any) {
 // location in ?location= and of the group in ?group=. ?overdue=true
 // leaves the devices that are overdue, and ?not_seen_days=N those that
 // did not poll for N days, or were created that long ago and never did.
+// ?q= leaves the devices with that text in their id, name, hardware
+// type, location, description or in one of their attributes. The list
+// comes in pages.
 func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
+	}
 	query, args := deviceSelect, []any{}
 	query += ` WHERE true`
+	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
+		args = append(args, likePattern(text))
+		query += fmt.Sprintf(` AND (d.controller_id ILIKE $%[1]d OR d.name ILIKE $%[1]d OR d.hardware ILIKE $%[1]d
+			OR d.location ILIKE $%[1]d OR d.description ILIKE $%[1]d OR EXISTS (
+				SELECT 1 FROM jsonb_each_text(d.attributes) attr WHERE attr.value ILIKE $%[1]d))`, len(args))
+	}
 	if tag := m.r.URL.Query().Get("tag"); tag != "" {
 		args = append(args, []string{tag})
 		query += fmt.Sprintf(` AND d.tags @> $%d`, len(args))
@@ -745,7 +762,10 @@ func (s *Server) listDevices(m *mgmtCtx) (int, any, error) {
 		}
 		query += ` AND d.id IN (SELECT devices.id FROM devices WHERE ` + cond + `)`
 	}
-	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY d.controller_id LIMIT 1000`, args...)
+	if err := m.count(query, args...); err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), query+fmt.Sprintf(` ORDER BY d.controller_id LIMIT %d OFFSET %d`, limit, offset), args...)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1317,12 +1337,24 @@ func scanDeployment(row pgx.Row) (map[string]any, error) {
 }
 
 func (s *Server) listDeployments(m *mgmtCtx) (int, any, error) {
-	query, args := deploymentSelect, []any{}
-	if cid := m.r.URL.Query().Get("device"); cid != "" {
-		query += ` WHERE d.controller_id = $1`
-		args = append(args, cid)
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
 	}
-	rows, err := m.tx.Query(m.ctx(), query+` ORDER BY a.id DESC LIMIT 1000`, args...)
+	query, args := deploymentSelect+` WHERE true`, []any{}
+	if cid := m.r.URL.Query().Get("device"); cid != "" {
+		args = append(args, cid)
+		query += fmt.Sprintf(` AND d.controller_id = $%d`, len(args))
+	}
+	// ?status= leaves the deployments in that state.
+	if status := m.r.URL.Query().Get("status"); status != "" {
+		args = append(args, status)
+		query += fmt.Sprintf(` AND a.status = $%d`, len(args))
+	}
+	if err := m.count(query, args...); err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), query+fmt.Sprintf(` ORDER BY a.id DESC LIMIT %d OFFSET %d`, limit, offset), args...)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1564,17 +1596,22 @@ func (s *Server) cancelDeployment(m *mgmtCtx) (int, any, error) {
 }
 
 func (s *Server) listAudit(m *mgmtCtx) (int, any, error) {
-	// ?limit=N for the newest N only.
-	limit := 1000
-	if v := m.r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 1000 {
-			return 0, nil, errf(http.StatusBadRequest, "limit is 1 to 1000")
-		}
-		limit = n
+	// Newest first, in pages. ?q= leaves the events with that text in
+	// who did it, in the event's name or in its details.
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
 	}
-	rows, err := m.tx.Query(m.ctx(), `SELECT at, actor, event, detail FROM audit_log
-		ORDER BY id DESC LIMIT $1`, limit)
+	query, args := `SELECT id, at, actor, event, detail FROM audit_log WHERE true`, []any{}
+	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
+		args = append(args, likePattern(text))
+		query += ` AND (actor ILIKE $1 OR event ILIKE $1 OR detail::text ILIKE $1)`
+	}
+	if err := m.count(query, args...); err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.tx.Query(m.ctx(), `SELECT at, actor, event, detail FROM (`+query+`) found`+
+		fmt.Sprintf(` ORDER BY id DESC LIMIT %d OFFSET %d`, limit, offset), args...)
 	if err != nil {
 		return 0, nil, err
 	}

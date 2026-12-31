@@ -63,6 +63,9 @@ fleet with it.
   a tenant can have its own identity provider, which is trusted for that
   tenant only
   viewer, operator, admin
+- for large fleets: the lists of devices, deployments, device keys and
+  the audit log come in pages, and can be searched, also by what a
+  device reports about itself such as a serial number
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
   with a role, and the command-line client `bitstort`
 - audit log, figures per tenant, Prometheus metrics at `/metrics`

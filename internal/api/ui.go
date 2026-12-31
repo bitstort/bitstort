@@ -247,9 +247,13 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if v := l.r.URL.Query().Get("not_seen_days"); v != "" {
 			shown = append(shown, "devices not seen for "+v+" days")
 		}
+		if v := strings.TrimSpace(l.r.URL.Query().Get("q")); v != "" {
+			shown = append(shown, "devices with “"+v+"”")
+		}
 		l.data["shown"] = strings.Join(shown, ", ")
 		l.data["not_seen_days"] = l.r.URL.Query().Get("not_seen_days")
-		return "Devices", l.get("devices", s.listDevices)
+		l.data["q"] = l.r.URL.Query().Get("q")
+		return "Devices", l.paged("devices", s.listDevices)
 	}))
 	mux.HandleFunc("GET "+t+"/devices/{cid}", s.uiTenantPage("device", "devices", func(l *uiLoader) (string, error) {
 		if err := l.get("device", s.getDevice); err != nil {
@@ -367,10 +371,12 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		return "Alerts", nil
 	}))
 	mux.HandleFunc("GET "+t+"/enrolments", s.uiTenantPage("enrolments", "enrolments", func(l *uiLoader) (string, error) {
-		return "Device keys", l.get("enrolments", s.listEnrolments)
+		l.data["q"] = l.r.URL.Query().Get("q")
+		return "Device keys", l.paged("enrolments", s.listEnrolments)
 	}))
 	mux.HandleFunc("GET "+t+"/audit", s.uiTenantPage("audit", "audit", func(l *uiLoader) (string, error) {
-		return "Audit log", l.get("audit", s.listAudit)
+		l.data["q"] = l.r.URL.Query().Get("q")
+		return "Audit log", l.paged("audit", s.listAudit)
 	}))
 	mux.HandleFunc("GET "+t+"/settings", s.uiTenantPage("settings", "settings", func(l *uiLoader) (string, error) {
 		if err := l.getRole("admin", "tenant", s.getTenant); err != nil {
@@ -396,7 +402,15 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 // not nil, is sent as the JSON request body; pathValues are name, value
 // pairs added to those of the UI's own address.
 func (s *Server) call(r *http.Request, role string, fn mgmtFunc, body any, pathValues ...string) (any, error) {
-	r2 := r.Clone(r.Context())
+	out, _, err := s.callCount(r, role, fn, body, pathValues...)
+	return out, err
+}
+
+// callCount is call for a list that comes in pages: it returns as well
+// how many entries the list has in all, or -1 if the handler did not say.
+func (s *Server) callCount(r *http.Request, role string, fn mgmtFunc, body any, pathValues ...string) (any, int, error) {
+	r2, total := withTotal(r)
+	r2 = r2.Clone(r2.Context())
 	for i := 0; i+1 < len(pathValues); i += 2 {
 		r2.SetPathValue(pathValues[i], pathValues[i+1])
 	}
@@ -404,7 +418,7 @@ func (s *Server) call(r *http.Request, role string, fn mgmtFunc, body any, pathV
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, -1, err
 		}
 		r2.Body, r2.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
 	}
@@ -413,9 +427,14 @@ func (s *Server) call(r *http.Request, role string, fn mgmtFunc, body any, pathV
 	}
 	_, out, err := s.runMgmt(r2, role, fn)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
-	return plainJSON(out)
+	n := -1
+	if total.set {
+		n = total.n
+	}
+	plain, err := plainJSON(out)
+	return plain, n, err
 }
 
 func plainJSON(v any) (any, error) {
@@ -440,6 +459,53 @@ func (l *uiLoader) getRole(role, key string, fn mgmtFunc) error {
 	out, err := l.s.call(l.r, role, fn, nil)
 	l.data[key] = out
 	return err
+}
+
+// uiPageSize is how many entries of a long list a page shows.
+const uiPageSize = 100
+
+// paged loads one page of a long list under key, and under "pager" what
+// the page says about it: which entries these are, of how many, and the
+// addresses of the pages before and after.
+func (l *uiLoader) paged(key string, fn mgmtFunc) error {
+	q := l.r.URL.Query()
+	q.Set("limit", strconv.Itoa(uiPageSize))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	q.Set("offset", strconv.Itoa(offset))
+	l.r.URL.RawQuery = q.Encode()
+	out, total, err := l.s.callCount(l.r, "", fn, nil)
+	if err != nil {
+		return err
+	}
+	l.data[key] = out
+	rows, _ := out.([]any)
+	pager := map[string]any{"total": total, "from": offset + 1, "to": offset + len(rows),
+		"more": offset > 0 || offset+len(rows) < total}
+	// The other pages keep the search and the filters.
+	q.Del("limit")
+	address := func(to int) string {
+		q.Del("offset")
+		if to > 0 {
+			q.Set("offset", strconv.Itoa(to))
+		}
+		if len(q) == 0 {
+			return l.r.URL.Path
+		}
+		return l.r.URL.Path + "?" + q.Encode()
+	}
+	if offset > 0 {
+		pager["first"] = address(0)
+		pager["previous"] = address(max(0, offset-uiPageSize))
+	}
+	if offset+len(rows) < total {
+		pager["next"] = address(offset + uiPageSize)
+		pager["last"] = address((total - 1) / uiPageSize * uiPageSize)
+	}
+	l.data["pager"] = pager
+	return nil
 }
 
 func uiHeaders(w http.ResponseWriter) {
