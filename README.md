@@ -69,6 +69,9 @@ fleet with it.
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
   with a role, and the command-line client `bitstort`
 - audit log, figures per tenant, Prometheus metrics at `/metrics`
+- the load of the server, for whoever runs it and for no tenant: the
+  machine, requests and how fast they are answered, updates under way,
+  the database, with what speaks for a server that needs a bigger machine
 - a native protocol over WebSocket, where deployments and cancels reach a
   device at once (`docs/native-protocol.rst`); the suricatta backend for
   it is part of SWUpdate (`-S bitstort`)

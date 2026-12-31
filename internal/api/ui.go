@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "overview", "devices", "device", "releases", "channels", "groups", "group", "alerts", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "server", "overview", "devices", "device", "releases", "channels", "groups", "group", "alerts", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -173,7 +174,10 @@ type uiPage struct {
 	User, Role, CSRF string
 	Msg, Err         string
 	CanEdit, IsAdmin bool
-	Data             map[string]any
+	// Provider: the person belongs to the provider, and is shown the
+	// way to the server's own pages.
+	Provider bool
+	Data     map[string]any
 }
 
 func (s *Server) registerUI(mux *http.ServeMux) {
@@ -215,6 +219,7 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /ui/{$}", s.uiHome)
 	mux.HandleFunc("POST /ui/tenants", s.uiCreateTenant)
+	mux.HandleFunc("GET /ui/server", s.uiServer)
 
 	const t = "/ui/t/{tenant}"
 	mux.HandleFunc("GET "+t+"/{$}", s.uiTenantPage("overview", "overview", func(l *uiLoader) (string, error) {
@@ -632,7 +637,43 @@ func (s *Server) uiHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", uiPage{Title: "Tenants", User: sess.Email, CSRF: sess.CSRF,
-		Role: c.memberships[0], Data: map[string]any{"tenants": list, "provider_admin": c.memberships[0] == "admin"}})
+		Provider: c.isProvider(),
+		Role:     c.memberships[0], Data: map[string]any{"tenants": list, "provider_admin": c.memberships[0] == "admin"}})
+}
+
+// uiServer shows the provider's people how busy the server is.
+func (s *Server) uiServer(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.session(r)
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	c, err := s.sessionCaller(r)
+	if err == nil && !c.isProvider() {
+		// Not said to exist to anybody else.
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	load, err := s.serverLoad(r.Context())
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	busy := false
+	host, _ := load["host"].(map[string]any)
+	if l5, ok := host["load5"].(float64); ok {
+		busy = l5 >= float64(runtime.NumCPU())
+	}
+	plain, err := plainJSON(load)
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "server", uiPage{Title: "Server", Nav: "server", User: sess.Email, CSRF: sess.CSRF,
+		Provider: true, Role: c.memberships[0], Data: map[string]any{"load": plain, "busy": busy}})
 }
 
 func (s *Server) uiCreateTenant(w http.ResponseWriter, r *http.Request) {

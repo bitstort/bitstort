@@ -1,0 +1,67 @@
+{{define "content"}}
+{{$l := .Data.load}}
+<h1>Server</h1>
+<p class="hint">How busy this server is. Only people of the provider see this page; nobody of a tenant does.</p>
+<div id="live" data-live="idle">
+{{if $l.warnings}}
+<section class="panel">
+<h2>Signs of a server with too much to do</h2>
+<ul class="events">{{range $l.warnings}}<li><span class="state error">look at this</span> {{.}}</li>{{end}}</ul>
+</section>
+{{else}}<p><span class="state finished">fine</span> Nothing speaks for a server with too much to do.</p>{{end}}
+
+<h2>Machine</h2>
+<div class="cards">
+  {{if has $l.host.load5}}<div class="card{{if .Data.busy}} bad{{end}}"><b>{{printf "%.2f" $l.host.load5}}</b><span>load, 5 minutes, on {{n $l.host.cpus}} CPUs</span></div>
+  <div class="card"><b>{{printf "%.2f" $l.host.load1}}</b><span>load, 1 minute</span></div>{{else}}<div class="card"><b>{{n $l.host.cpus}}</b><span>CPUs</span></div>{{end}}
+  {{if has $l.host.memory_bytes}}<div class="card"><b>{{bytes $l.host.memory_available_bytes}}</b><span>memory free of {{bytes $l.host.memory_bytes}}</span></div>{{end}}
+  {{if has $l.storage.disk_bytes}}<div class="card"><b>{{bytes $l.storage.disk_free_bytes}}</b><span>disk free of {{bytes $l.storage.disk_bytes}}</span></div>{{end}}
+</div>
+<p class="hint">The load is the number of programs that run or wait to run, averaged: at the number of CPUs the machine is fully used, above it work queues up. It is the load of the whole machine, with everything else that runs on it.</p>
+
+<h2>Requests</h2>
+<div class="cards">
+  <div class="card"><b>{{printf "%.1f" $l.requests.last_minute.requests_per_second}}</b><span>per second, last minute</span></div>
+  <div class="card"><b>{{printf "%.1f" $l.requests.last_5_minutes.average_ms}} ms</b><span>average answer, 5 minutes</span></div>
+  <div class="card"><b>{{printf "%.0f" $l.requests.last_5_minutes.max_ms}} ms</b><span>slowest answer, 5 minutes</span></div>
+  <div class="card{{if $l.requests.last_5_minutes.slow}} warn{{end}}"><b>{{n $l.requests.last_5_minutes.slow}}</b><span>slower than a second, 5 minutes</span></div>
+  <div class="card{{if $l.requests.last_5_minutes.failed}} bad{{end}}"><b>{{n $l.requests.last_5_minutes.failed}}</b><span>server errors, 5 minutes</span></div>
+  <div class="card"><b>{{n $l.requests.in_flight}}</b><span>being answered now</span></div>
+</div>
+<table>
+<thead><tr><th>Requests of the last 5 minutes</th><th>Number</th></tr></thead>
+<tbody>
+  <tr><td>Devices that poll or report (DDI)</td><td>{{n $l.requests.last_5_minutes.by_kind.device}}</td></tr>
+  <tr><td>Devices that connect (native protocol)</td><td>{{n $l.requests.last_5_minutes.by_kind.connect}}</td></tr>
+  <tr><td>Downloads</td><td>{{n $l.requests.last_5_minutes.by_kind.download}}</td></tr>
+  <tr><td>Management API</td><td>{{n $l.requests.last_5_minutes.by_kind.api}}</td></tr>
+  <tr><td>Web UI</td><td>{{n $l.requests.last_5_minutes.by_kind.ui}}</td></tr>
+  <tr><td>Other</td><td>{{n $l.requests.last_5_minutes.by_kind.other}}</td></tr>
+</tbody>
+</table>
+<p class="hint">Counted since the server started, {{ts $l.started_at}}. Downloads and the connections of devices last as long as the device needs and are left out of the times.</p>
+
+<h2>Devices and updates</h2>
+<div class="cards">
+  <div class="card"><b>{{n $l.devices.total}}</b><span>devices in {{n $l.devices.tenants}} tenants</span></div>
+  <div class="card"><b>{{n $l.devices.online}}</b><span>online</span></div>
+  <div class="card"><b>{{n $l.devices.connected}}</b><span>connected (native protocol)</span></div>
+  <div class="card"><b>{{n $l.updates.under_way}}</b><span>updates under way{{if $l.updates.limit}}, of at most {{n $l.updates.limit}}{{end}}</span></div>
+  <div class="card{{if $l.updates.waiting}} warn{{end}}"><b>{{n $l.updates.waiting}}</b><span>wait for a free place</span></div>
+  <div class="card"><b>{{n $l.downloads.now}}</b><span>downloads now, {{bytes $l.downloads.bytes_per_second}}/s</span></div>
+</div>
+<p class="hint">{{if $l.updates.limit}}The server lets at most {{n $l.updates.limit}} updates run at the same time, over all tenants (<code>BITSTORT_MAX_CONCURRENT_UPDATES</code>).{{else}}The server has no limit of its own on the updates that run at the same time (<code>BITSTORT_MAX_CONCURRENT_UPDATES</code>); a tenant or a rollout may have one.{{end}}</p>
+
+<h2>Database and storage</h2>
+<div class="cards">
+  <div class="card"><b>{{n $l.database.connections}} of {{n $l.database.connections_max}}</b><span>database connections in use</span></div>
+  <div class="card"><b>{{printf "%.2f" $l.database.wait_ms}} ms</b><span>average wait for a connection, 5 minutes</span></div>
+  <div class="card"><b>{{bytes $l.database.size_bytes}}</b><span>database</span></div>
+  <div class="card"><b>{{bytes $l.storage.artifact_bytes}}</b><span>uploaded files</span></div>
+  <div class="card"><b>{{bytes $l.process.memory_bytes}}</b><span>memory of the server program</span></div>
+</div>
+<p class="hint">A request gets a free connection in a millisecond or two. A wait of tens of milliseconds means that all connections were in use: the database is the narrow place.</p>
+</div>
+<script src="/ui/static/live.js" defer></script>
+<p class="hint">The same figures are at <code>/api/v1/server</code> and, for a monitoring system, in <code>/metrics</code>; both need a token of the provider.</p>
+{{end}}

@@ -1379,3 +1379,55 @@ format; it needs a provider token.
 
 The audit log records who changed what: people by e-mail address, tokens
 by name, devices by controller id.
+
+The load of the server
+======================
+
+Whoever runs the server has to know when it has too much to do, to give
+it a bigger machine or a second one in time. The page "Server" in the
+web UI shows it, to the people of the provider only: it is beside
+"Tenants", outside any tenant, and for somebody of a tenant, an admin
+included, it does not exist. ``/api/v1/server`` has the same as JSON,
+and ``/metrics`` for a monitoring system; both need a provider token.
+
+What it shows:
+
+- the machine: its load average and the number of CPUs, free memory,
+  and free space on the disk with the uploaded files. In a container
+  these are the figures of the whole machine, with whatever else runs
+  on it;
+- requests: how many per second, the average and the slowest answer,
+  how many took longer than a second and how many ended with an error
+  of the server, in the last five minutes, and what they were: devices
+  polling, devices connecting, downloads, the management API, the web
+  UI;
+- devices and updates: devices, online and connected ones, updates
+  under way against the server's limit, deployments that wait for a
+  free place, downloads now and their speed;
+- the database: connections in use of those the server may open, how
+  long a request waited for one on average, and its size.
+
+At the top the page says what in these figures speaks for a server
+with too much to do; ``warnings`` in the JSON has the same sentences:
+
+- the load of the last five minutes is at or above the number of CPUs;
+- less than a tenth of the memory, or of the disk, is left;
+- more than one request in twenty took longer than a second;
+- requests ended with an error of the server;
+- requests waited more than 20 ms on average for a connection to the
+  database.
+
+The figures on requests are counted in the server and start at zero when
+it starts; they are not kept. For a history, and for an alarm when
+nobody looks, let a monitoring system read ``/metrics``. Besides the
+figures per tenant it has ``bitstort_host_load5`` and
+``bitstort_host_cpus``, ``bitstort_requests_total`` by kind,
+``bitstort_request_average_seconds``, ``bitstort_requests_slow``,
+``bitstort_requests_failed``, ``bitstort_database_connections`` and
+``bitstort_database_wait_seconds``, ``bitstort_downloads``,
+``bitstort_devices_connected``, ``bitstort_host_memory_available_bytes``
+and ``bitstort_disk_free_bytes``.
+
+When the server is busy during rollouts only, a limit on the updates
+that run at the same time may be all it needs: see "Updates at the same
+time".

@@ -30,6 +30,7 @@
   {{else}}
   <nav aria-label="Server">
     <a href="/ui/"{{if eq .Nav ""}} aria-current="page"{{end}}>Tenants</a>
+    {{if .Provider}}<a href="/ui/server"{{if eq .Nav "server"}} aria-current="page"{{end}}>Server</a>{{end}}
   </nav>
   {{end}}
   <form class="who" method="post" action="/auth/logout">

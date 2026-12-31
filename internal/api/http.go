@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"bitstort/internal/artifact"
 	"bitstort/internal/config"
@@ -38,14 +39,19 @@ type Server struct {
 
 	hub deviceHub
 
+	// load counts the requests, for the provider's view of the server.
+	load loadStats
+
 	// The day for which the partitions of metrics were made, and the
 	// hour in which old metrics were last removed.
 	metricsDay, metricsCleaned atomic.Int64
 }
 
 func New(st *store.Store, art *artifact.Storage, cfg config.Config, log *slog.Logger, urlKey []byte) *Server {
-	return &Server{Store: st, Artifacts: art, Cfg: cfg, Log: log, urlKey: urlKey,
+	s := &Server{Store: st, Artifacts: art, Cfg: cfg, Log: log, urlKey: urlKey,
 		hub: deviceHub{conns: map[int64]*nativeConn{}}}
+	s.load.started = time.Now()
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -62,7 +68,8 @@ func (s *Server) Handler() http.Handler {
 	s.registerMgmt(mux)
 	s.registerAuth(mux)
 	s.registerUI(mux)
-	return mux
+	mux.HandleFunc("GET /api/v1/server", s.getServerLoad)
+	return s.count(mux)
 }
 
 // httpError is an error with the status code and message the client gets.

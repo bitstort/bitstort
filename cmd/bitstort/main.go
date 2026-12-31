@@ -25,6 +25,7 @@ const usage = `usage: bitstort <command>
 
   version                               print the version
   tenant list | create [-admin EMAIL] NAME [DISPLAY NAME]
+  server                                the load of the server; with a token of the provider
   settings [KEY=VALUE ...]              show or change the tenant's settings
   logo FILE.png | off                   the tenant's own logo in the web UI: a PNG of at most
                                         256 KiB, 32 to 512 pixels wide and high; off: Bitstort's
@@ -562,6 +563,8 @@ func main() {
 			}
 			defer f.Close()
 			request("PUT", tenant()+"/logo", f)
+		case "server":
+			request("GET", "/server", nil)
 		case "metrics":
 			request("GET", tenant()+"/metrics", nil)
 		case "audit":

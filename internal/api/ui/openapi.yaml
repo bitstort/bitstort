@@ -34,6 +34,15 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
 paths:
+  /server:
+    get:
+      summary: "The load of the server: machine, requests, devices and updates, database"
+      description: "A provider token only; nobody of a tenant may read it. host: cpus, load1, load5, load15, memory_bytes, memory_available_bytes (of the whole machine). requests: in_flight, and last_minute and last_5_minutes with requests_per_second, by_kind (device, connect, download, api, ui, other), average_ms, max_ms, slow (longer than a second), failed (server errors), download_bytes, database_wait_ms (average wait for a database connection). devices: tenants, total, online, connected. updates: under_way, waiting, limit (0: none). downloads: now, bytes_per_second. database: connections, connections_max, wait_ms (average of the last five minutes), size_bytes. storage: artifact_bytes, disk_bytes, disk_free_bytes. warnings: sentences on what speaks for a server with too much to do; empty when nothing does. The figures on requests are counted since the server started."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
   /tenants:
     get:
       summary: "List the tenants the caller may see"
