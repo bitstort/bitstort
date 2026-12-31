@@ -40,7 +40,8 @@ the copyright line.
 
 The suricatta backend for the native protocol is part of SWUpdate, not
 of this repository: changes to it go the way of SWUpdate's patches, to
-SWUpdate's mailing list.
+SWUpdate's mailing list. The patches in `contrib/swupdate` are such
+changes on their way: they are under SWUpdate's licence, GPL-2.0-only.
 
 ## Sign your work: Developer Certificate of Origin
 

@@ -47,7 +47,7 @@ go:
     - go vet ./...
     - BITSTORT_TEST_DATABASE_URL=postgres://fleet:fleet@postgres/fleet_test go test -count=1 -race ./...
 
-# A real SWUpdate, built from its master, against the
+# A real SWUpdate, built from its master with the patches of contrib/swupdate, against the
 # server: DDI and the native protocol, over HTTP and over HTTPS, with a
 # delta update and device keys.
 acceptance:
