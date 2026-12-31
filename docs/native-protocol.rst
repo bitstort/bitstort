@@ -259,7 +259,8 @@ gives. Signatures are ECDSA, ASN.1 DER in base64, with the hash that
 goes with the curve: SHA-256 for P-256, SHA-384 for P-384.
 
 The messages do not depend on the kind of key, so that others can be
-added. The backend in SWUpdate creates a key on P-256.
+added. The backend in SWUpdate creates a key on P-384, on P-256 in
+its first versions.
 
 The exchange
 ------------

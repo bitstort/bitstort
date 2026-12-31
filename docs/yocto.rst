@@ -257,7 +257,8 @@ On the device, the log of SWUpdate says what it does::
 
     journalctl -u swupdate -f
 
-- "Device key: ECDSA P-256, fingerprint (SHA-256) …": the key was made.
+- "Device key: ECDSA P-384, fingerprint (SHA-256) …" (P-256 with an
+  older SWUpdate): the key was made.
   The same fingerprint is on the server under *Device keys*; accept it.
 - "The device key waits to be accepted at the server": nobody has yet.
 - A device that is connected shows as online on the server at once, with

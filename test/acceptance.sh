@@ -969,7 +969,8 @@ EOF
 		start_key
 		wait_for 20 "the device's key to wait at the server" sh -c "[ -n \"\$('$WORK/bitstort' enrolment list pending | jq -r '.[].id')\" ]"
 		FINGERPRINT="$(key_of pending)"
-		grep -q "Device key: ECDSA P-256, fingerprint (SHA-256) $FINGERPRINT" "$WORK/swupdate.log" ||
+		# SWUpdate creates the key on P-256 or, in newer versions, on P-384.
+		grep -Eq "Device key: ECDSA P-(256|384), fingerprint \(SHA-256\) $FINGERPRINT" "$WORK/swupdate.log" ||
 			fail "the server shows another fingerprint than the device"
 		[ "$(stat -c %a "$WORK/device.key")" = 600 ] || fail "the key file is readable by others"
 		"$WORK/bitstort" device show key1 >/dev/null 2>&1 && fail "the device exists before its key is accepted"
@@ -988,7 +989,10 @@ EOF
 
 		if command -v openssl >/dev/null; then
 			step "native protocol: the device changes its key"
-			openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$WORK/device.key.new" 2>/dev/null
+			# The new key is on the curve of the one SWUpdate created.
+			CURVE=P-256
+			openssl pkey -in "$WORK/device.key" -noout -text 2>/dev/null | grep -q "P-384" && CURVE=P-384
+			openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:$CURVE -out "$WORK/device.key.new" 2>/dev/null
 			NEW="$(openssl pkey -in "$WORK/device.key.new" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
 			start_key "-c 2"
 			wait_for 20 "the deployment to finish" deployment_now finished

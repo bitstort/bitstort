@@ -59,7 +59,7 @@ fleet with it.
   raises an alert when a value is beyond a limit and posts it to an
   address of the tenant (webhook)
 - enrolment with a device key (native protocol): the device creates an
-  ECDSA key (P-256; the server also takes P-384), somebody accepts it at
+  ECDSA key (P-384 or P-256), somebody accepts it at
   the server or makes it known beforehand; the device can change its key
 - channels: a release published to a channel is deployed to the devices
   that follow it, also to those that join later
