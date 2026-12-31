@@ -38,6 +38,7 @@ func (s *Server) registerRollouts(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+t+"/rollouts/{rollout}", s.mgmt(s.deleteRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/start", s.mgmt(s.startRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/again", s.mgmt(s.againRollout))
+	mux.HandleFunc("GET "+t+"/rollouts/{rollout}/record", s.getRolloutRecord)
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/approve", s.admin(s.approveRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/deny", s.admin(s.denyRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/pause", s.mgmt(s.pauseRollout))
@@ -441,11 +442,8 @@ func (m *mgmtCtx) lockRollout() (id int64, status string, err error) {
 }
 
 // againRollout makes a new rollout like one that has ended, for the
-// devices it did not reach: the same release, the same choice of devices
-// and the same settings. Nothing is said about which devices are left:
-// a rollout skips the devices that have its release, so the new one
-// deploys to those that failed, that never came or that joined since.
-// It is created, not started.
+// devices of it that did not install: the same release and the same
+// settings. It is created, not started.
 func (s *Server) againRollout(m *mgmtCtx) (int, any, error) {
 	id, status, err := m.lockRollout()
 	if err != nil {

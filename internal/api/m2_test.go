@@ -547,6 +547,56 @@ func TestRolloutAgain(t *testing.T) {
 	if got := e.rollout(admin, last); got["status"] != "finished" || got["installed"] != float64(1) {
 		t.Fatalf("the third rollout: status %v, installed %v", got["status"], got["installed"])
 	}
+	// The record of the first rollout: what was deployed, on whose word,
+	// and how it ended on each device.
+	viewer := "Bearer " + e.want(201, "POST", base+"/tokens", admin, map[string]any{"name": "look", "role": "viewer"}).json(t)["token"].(string)
+	rr := e.want(200, "GET", base+"/rollouts/"+first+"/record", viewer, nil)
+	if cd := rr.header.Get("Content-Disposition"); cd != `attachment; filename="rollout-`+first+`-record.json"` {
+		t.Fatalf("name of the record: %q", cd)
+	}
+	rec := rr.json(t)
+	results := map[string]string{}
+	for _, raw := range rec["devices"].([]any) {
+		d := raw.(map[string]any)
+		results[d["controller_id"].(string)] = d["result"].(string)
+		if d["controller_id"] == "bad" && (d["deployments"] != float64(2) || d["ended_at"] == nil) {
+			t.Fatalf("the device that failed, in the record: %v", d)
+		}
+	}
+	if len(results) != 3 || results["good"] != "installed" || results["bad"] != "failed" ||
+		(results["away"] != "cancelled" && results["away"] != "not reached") {
+		t.Fatalf("results in the record: %v", results)
+	}
+	sum := rec["summary"].(map[string]any)
+	if sum["devices"] != float64(3) || sum["installed"] != float64(1) || sum["failed"] != float64(1) ||
+		sum["cancelled"].(float64)+sum["not_reached"].(float64) != 1 {
+		t.Fatalf("summary of the record: %v", sum)
+	}
+	files := rec["release"].(map[string]any)["artifacts"].([]any)
+	if rec["record"] != "rollout" || rec["generated_by"] != "token:look" || rec["tenant"].(map[string]any)["name"] != "acme" ||
+		rec["rollout"].(map[string]any)["name"] != "spring" || len(files) != 1 || len(files[0].(map[string]any)["sha256"].(string)) != 64 {
+		t.Fatalf("the record: %v", rec["rollout"])
+	}
+	events := []string{}
+	for _, raw := range rec["events"].([]any) {
+		events = append(events, raw.(map[string]any)["event"].(string))
+	}
+	if got := strings.Join(events, " "); got != "rollout.created rollout.started rollout.stopped rollout.again" {
+		t.Fatalf("events in the record: %s", got)
+	}
+	// Its devices as a table.
+	table := e.want(200, "GET", base+"/rollouts/"+first+"/record?format=csv", viewer, nil)
+	lines := strings.Split(strings.TrimSpace(string(table.body)), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "device,name,hardware,step,result,") ||
+		!strings.Contains(string(table.body), "\ngood,") || !strings.HasPrefix(table.header.Get("Content-Type"), "text/csv") {
+		t.Fatalf("the table of the record:\n%s", table.body)
+	}
+	e.want(400, "GET", base+"/rollouts/"+first+"/record?format=pdf", viewer, nil)
+	e.want(404, "GET", base+"/rollouts/999/record", viewer, nil)
+	if got := csvCell("=1+1") + csvCell("-x") + csvCell("plain") + csvCell(""); got != "'=1+1'-xplain" {
+		t.Fatalf("cells of a table: %q", got)
+	}
+
 	// With nothing left there is nothing to run again.
 	if r := e.want(409, "POST", base+"/rollouts/"+last+"/again", admin, nil); !strings.Contains(string(r.body), "nothing is left") {
 		t.Fatalf("again with nothing left: %s", r.body)

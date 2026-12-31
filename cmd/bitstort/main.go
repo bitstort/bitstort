@@ -78,7 +78,9 @@ const usage = `usage: bitstort <command>
   rollout approve [-remark TEXT] ID | deny [-remark TEXT] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
   rollout again ID                      a new rollout like one that has ended, for the devices
-                                        that do not have its release; it is created, not started
+                                        that did not install in it; it is created, not started
+  rollout record [-csv] ID              the record of a rollout: release and hashes, who did what,
+                                        and the result on each device; -csv: the devices as a table
 
   user list | set EMAIL ROLE | remove EMAIL
   token NAME [ROLE]                     new API token for the tenant, shown once
@@ -565,6 +567,13 @@ func main() {
 	case "rollout pause", "rollout resume", "rollout stop", "rollout rollback", "rollout again":
 		need(rest, 1, "rollout "+sub+" ID")
 		request("POST", tenant()+"/rollouts/"+esc(rest[0])+"/"+sub, nil)
+	case "rollout record":
+		format := ""
+		if len(rest) > 0 && rest[0] == "-csv" {
+			format, rest = "?format=csv", rest[1:]
+		}
+		need(rest, 1, "rollout record [-csv] ID")
+		request("GET", tenant()+"/rollouts/"+esc(rest[0])+"/record"+format, nil)
 	case "rollout delete":
 		need(rest, 1, "rollout delete ID")
 		request("DELETE", tenant()+"/rollouts/"+esc(rest[0]), nil)

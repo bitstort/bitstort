@@ -72,6 +72,9 @@ fleet with it.
   device reports about itself such as a serial number
 - management API (`/api/v1`, described in `docs/openapi.yaml`), API tokens
   with a role, and the command-line client `bitstort`
+- the record of a rollout as one file: what was deployed, with the
+  hashes of its files and its SBOM, who approved it, and the result on
+  each device
 - audit log, figures per tenant, Prometheus metrics at `/metrics`
 - the load of the server, for whoever runs it and for no tenant: the
   machine, requests and how fast they are answered, updates under way,

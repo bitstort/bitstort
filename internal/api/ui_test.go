@@ -595,6 +595,12 @@ next to &lt;the&gt; door</p>`)
 		t.Fatalf("after deleting the token:\n%s", body)
 	}
 	e.want(401, "GET", "/api/v1/tenants/acme/devices", "Bearer "+token[1], nil)
+	// The page of a rollout offers its record, which a logged-in person gets.
+	admin.mustGet("/ui/t/acme/rollouts/1", `href="/api/v1/tenants/acme/rollouts/1/record?format=csv"`)
+	if code, record := admin.get("/api/v1/tenants/acme/rollouts/1/record"); code != 200 || !strings.Contains(record, `"record": "rollout"`) ||
+		!strings.Contains(record, `"generated_by": "user:`) {
+		t.Fatalf("the record for a person: %d\n%s", code, record)
+	}
 	admin.post("/ui/t/acme/do/tenant-edit", url.Values{"csrf": {csrf}, "polling_seconds": {"120"}, "auth_target_token": {"on"},
 		"back": {"/ui/t/acme/settings"}})
 	if s := e.want(200, "GET", "/api/v1/tenants/acme", api, nil).json(t); s["polling_seconds"] != float64(120) || s["auth_gateway_token"] != false {

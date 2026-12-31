@@ -868,6 +868,23 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/record:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The record of a rollout, as a file: what was deployed, on whose word, and the result on each device"
+      description: "Role: viewer. JSON with rollout (as GET of the rollout), release (with the SHA-256 of its files and of its SBOM), summary (devices, installed, had_the_release, failed, cancelled, open, not_reached), devices (controller_id, name, hardware, step, result, deployment, deployment_status, deployments, started_at, ended_at, release_before, last_message), events (the audit log's entries for the rollout: at, actor, event, detail), generated_at, generated_by, server and tenant. ?format=csv: the devices alone as a table. Not signed."
+      responses:
+        "200":
+          description: The record
+          content:
+            application/json:
+              schema: {type: object}
+            text/csv:
+              schema: {type: string}
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/rollouts/{rollout}/again:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

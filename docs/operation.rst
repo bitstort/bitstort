@@ -676,6 +676,41 @@ It is not needed for devices that were only away: such a device keeps
 its deployment and gets the release when it comes back. Nor for a
 failure that a retry repairs, if the rollout was created with retries.
 
+The record of a rollout
+-----------------------
+
+When somebody asks how an update was brought out, a customer, an
+auditor or an authority, the answer is the record of the rollout: one
+file with everything the server knows about it. It is on the page of
+the rollout, and::
+
+    bitstort rollout record ID > rollout-ID-record.json
+    bitstort rollout record -csv ID > rollout-ID-devices.csv
+
+The JSON file has:
+
+- the rollout with its settings, steps and state, who created it, and
+  who asked for its start and who approved it;
+- the release with the SHA-256 of each of its files and of its SBOM, so
+  that the record names exactly what was deployed;
+- each device with its step and its result: ``installed``,
+  ``had the release`` (left out because it ran it already), ``failed``,
+  ``cancelled``, ``open`` or ``not reached``; the number of its
+  deployments, when the last one began and ended, the release it ran
+  before, and the last message it sent;
+- the events of the audit log that belong to the rollout: who started,
+  paused, resumed or stopped it, and when;
+- when the record was made, by whom, and by which version of the
+  server.
+
+The CSV file is the table of the devices alone, for a spreadsheet.
+
+Anybody who may read the tenant may take the record. It is a statement
+of this server, as true as its database, and it is not signed: whoever
+needs it beyond doubt keeps the file where it cannot be changed. A
+device that was deleted since is no longer in it, and a rollout that
+was deleted has none; take the record before deleting.
+
 Approval
 --------
 

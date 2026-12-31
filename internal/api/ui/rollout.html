@@ -18,6 +18,7 @@
   {{with $r.approval}}<dt>Approval</dt><dd>start asked for by {{.requested_by}}, {{ts .requested_at}}{{if .decision}}; {{.decision}} by {{.decided_by}}, {{ts .decided_at}}{{if .remark}}: {{.remark}}{{end}}{{else}}; no decision yet{{end}}</dd>{{end}}
   <dt>Created</dt><dd>{{ts $r.created_at}} by {{$r.created_by}}</dd>
 </dl>
+<p>Record of this rollout: <a href="/api/v1/tenants/{{$t}}/rollouts/{{n $r.id}}/record">all of it (JSON)</a>, <a href="/api/v1/tenants/{{$t}}/rollouts/{{n $r.id}}/record?format=csv">its devices as a table (CSV)</a></p>
 <h2>Steps</h2>
 <table>
 <thead><tr><th>Step</th><th>Up to</th><th>State</th><th class="num">Devices</th><th>Installed</th><th class="num">Failed</th><th class="num">Open</th><th>Started</th></tr></thead>
