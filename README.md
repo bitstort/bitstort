@@ -185,6 +185,11 @@ test/build-swupdate.sh /tmp/swupdate    # then SWUPDATE=/tmp/swupdate/swupdate
 
 - [docs/operation.rst](docs/operation.rst): installation, people and
   roles, device certificates, rollouts
+- [docs/yocto.rst](docs/yocto.rst): a device from a Yocto build
+- [docs/keys.rst](docs/keys.rst): signing keys, device keys, the
+  certificate of the server and how to pin it
+- [docs/ci.rst](docs/ci.rst): from a build to the fleet, with examples
+  for GitLab CI and GitHub Actions
 - [docs/ddi-contract.rst](docs/ddi-contract.rst): the device API
 - [docs/native-protocol.rst](docs/native-protocol.rst): the native
   protocol over WebSocket
@@ -198,6 +203,11 @@ swupdate@googlegroups.com, with `[bitstort]` in the subject; the
 repository on GitHub is a mirror. Commits are signed off under the
 [Developer Certificate of Origin](DCO); there is no contributor licence
 agreement.
+
+## Security
+
+A vulnerability is reported in private, not to the list: see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 
