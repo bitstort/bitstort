@@ -741,6 +741,18 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/rollouts/{rollout}/again:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: rollout, in: path, required: true, schema: {type: string}}
+    post:
+      summary: "Make a new rollout like this one, for the devices it did not reach"
+      description: "Role: operator. For a rollout that is finished or stopped. The new rollout has the same release, filter, steps and settings, and the name with (again); it is created with the status ready and answered like a created rollout. A rollout leaves out the devices that have its release, so the new one deploys to those that failed, that never came, or that match the filter only now."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/rollouts/{rollout}/rollback:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

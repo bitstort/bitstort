@@ -613,6 +613,34 @@ A rollout gives one release to many devices in steps.
   Resume it, stop it, or roll it back.
 - Stop cancels the open deployments. Roll back also deploys, to each
   device that installed the release, the release it ran before.
+- A device that has the release already when its step starts is left
+  out and counts as installed.
+
+Running a rollout again
+-----------------------
+
+A rollout that is finished or stopped cannot be started a second time.
+To reach the devices it missed, those that failed or never came, run it
+again: "Run again for the rest" on the rollout's page, or::
+
+    bitstort rollout again ID
+
+This makes a new rollout with the same release, the same choice of
+devices, the same steps and settings, and the name with "(again)". It
+is created, not started: look at it, then start it, and if the tenant
+asks for approvals the start is asked for like any other.
+
+- Because a rollout leaves out the devices that have its release, the
+  new one deploys only to the others. Its page counts the devices that
+  were left out as installed.
+- The devices are chosen by the filter again, as they match it now: a
+  device that joined since is part of the new rollout.
+- A device that still has an open deployment of the old rollout gets a
+  new one from the new rollout, and the old one is cancelled.
+
+It is not needed for devices that were only away: such a device keeps
+its deployment and gets the release when it comes back. Nor for a
+failure that a retry repairs, if the rollout was created with retries.
 
 Approval
 --------

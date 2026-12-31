@@ -70,6 +70,8 @@ const usage = `usage: bitstort <command>
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout approve [-remark TEXT] ID | deny [-remark TEXT] ID
   rollout pause ID | resume ID | stop ID | rollback ID | delete ID
+  rollout again ID                      a new rollout like one that has ended, for the devices
+                                        that do not have its release; it is created, not started
 
   user list | set EMAIL ROLE | remove EMAIL
   token NAME [ROLE]                     new API token for the tenant
@@ -515,7 +517,7 @@ func main() {
 		fs.Parse(rest)
 		need(fs.Args(), 1, "rollout "+sub+" [-remark TEXT] ID")
 		request("POST", tenant()+"/rollouts/"+esc(fs.Arg(0))+"/"+sub, map[string]any{"remark": *remark})
-	case "rollout pause", "rollout resume", "rollout stop", "rollout rollback":
+	case "rollout pause", "rollout resume", "rollout stop", "rollout rollback", "rollout again":
 		need(rest, 1, "rollout "+sub+" ID")
 		request("POST", tenant()+"/rollouts/"+esc(rest[0])+"/"+sub, nil)
 	case "rollout delete":

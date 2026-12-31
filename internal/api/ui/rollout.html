@@ -51,7 +51,7 @@
 {{range $op := ops $r.status}}
 <form method="post" action="/ui/t/{{$t}}/do/rollout-{{$op}}">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="rollout" value="{{n $r.id}}">
-  <button class="{{if eq $op "resume"}}{{else if eq $op "pause"}}secondary{{else}}danger{{end}}">{{opname $op}}</button>
+  <button class="{{if eq $op "resume"}}{{else if or (eq $op "pause") (eq $op "again")}}secondary{{else}}danger{{end}}">{{opname $op}}</button>
 </form>
 {{end}}
 </div>
@@ -59,7 +59,7 @@
 </div>
 {{if .CanEdit}}
 {{if eq $r.status "waiting_approval"}}<p class="hint">The start of this rollout was asked for. An admin of the tenant approves or denies it{{if not .IsAdmin}}; you are not one{{end}}.</p>{{end}}
-<p class="hint">Stop ends the rollout and cancels its open deployments. Roll back also deploys, to each device that installed this release, the release it ran before.</p>
+<p class="hint">Stop ends the rollout and cancels its open deployments. Roll back also deploys, to each device that installed this release, the release it ran before.{{if or (eq $r.status "finished") (eq $r.status "stopped")}} “Run again for the rest” makes a new rollout with the same release, devices and settings; it leaves out the devices that have the release, so it reaches those that failed or never came. It starts when you start it.{{end}}</p>
 {{end}}
 <script src="/ui/static/live.js" defer></script>
 {{end}}

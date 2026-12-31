@@ -4,10 +4,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +37,7 @@ func (s *Server) registerRollouts(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.mgmt(s.getRollout))
 	mux.HandleFunc("DELETE "+t+"/rollouts/{rollout}", s.mgmt(s.deleteRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/start", s.mgmt(s.startRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/again", s.mgmt(s.againRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/approve", s.admin(s.approveRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/deny", s.admin(s.denyRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/pause", s.mgmt(s.pauseRollout))
@@ -431,6 +434,84 @@ func (m *mgmtCtx) lockRollout() (id int64, status string, err error) {
 		err = store.ErrNotFound
 	}
 	return
+}
+
+// againRollout makes a new rollout like one that has ended, for the
+// devices it did not reach: the same release, the same choice of devices
+// and the same settings. Nothing is said about which devices are left:
+// a rollout skips the devices that have its release, so the new one
+// deploys to those that failed, that never came or that joined since.
+// It is created, not started.
+func (s *Server) againRollout(m *mgmtCtx) (int, any, error) {
+	id, status, err := m.lockRollout()
+	if err != nil {
+		return 0, nil, err
+	}
+	if status != "finished" && status != "stopped" {
+		return 0, nil, errf(http.StatusConflict, "the rollout is "+status+": only one that is finished or stopped is run again")
+	}
+	var name, kind string
+	var releaseID int64
+	var filter, conditions, rawWindow []byte
+	var success, errorPct, retries, retryWait, failPercent, waitSeconds int
+	var stepTimeout, maxConcurrent *int
+	var deleted bool
+	if err := m.tx.QueryRow(m.ctx(), `SELECT o.name, o.kind, o.release_id, o.filter, o.success_percent, o.error_percent,
+		o.step_timeout_seconds, o.max_concurrent, o.retries, o.retry_wait_seconds, o.maintenance_window,
+		o.metric_conditions, o.metric_fail_percent, o.metric_wait_seconds, r.deleted_at IS NOT NULL
+		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
+		Scan(&name, &kind, &releaseID, &filter, &success, &errorPct, &stepTimeout, &maxConcurrent, &retries,
+			&retryWait, &rawWindow, &conditions, &failPercent, &waitSeconds, &deleted); err != nil {
+		return 0, nil, err
+	}
+	if deleted {
+		return 0, nil, errf(http.StatusConflict, "the release of this rollout was deleted")
+	}
+	rows, err := m.tx.Query(m.ctx(), `SELECT percent FROM rollout_groups WHERE rollout_id = $1 ORDER BY position`, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	steps, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		return 0, nil, err
+	}
+	// "again" is said once, however often a rollout is run again.
+	const mark = " (again)"
+	name = strings.TrimSuffix(name, mark)
+	if len(name) > 128-len(mark) {
+		name = strings.ToValidUTF8(name[:128-len(mark)], "")
+	}
+	body := map[string]any{"name": name + mark, "release_id": releaseID, "type": kind,
+		"filter": json.RawMessage(filter), "steps": steps, "success_percent": success, "error_percent": errorPct,
+		"retries": retries, "retry_wait_seconds": retryWait,
+		// The window the rollout had, not the tenant's of today.
+		"maintenance_window": windowJSON(storedWindow(rawWindow))}
+	if stepTimeout != nil {
+		body["step_timeout_seconds"] = *stepTimeout
+	}
+	if maxConcurrent != nil {
+		body["max_concurrent"] = *maxConcurrent
+	}
+	if c := bytes.TrimSpace(conditions); len(c) > 0 && string(c) != "[]" && string(c) != "null" {
+		body["metric_conditions"], body["metric_fail_percent"], body["metric_wait_seconds"] =
+			json.RawMessage(c), failPercent, waitSeconds
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	again := *m
+	again.r = m.r.Clone(m.ctx())
+	again.r.Body, again.r.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+	code, out, err := s.createRollout(&again)
+	if err != nil {
+		return 0, nil, err
+	}
+	created, _ := out.(map[string]any)
+	if err := m.audit("rollout.again", map[string]any{"rollout": id, "new_rollout": created["id"]}); err != nil {
+		return 0, nil, err
+	}
+	return code, out, nil
 }
 
 // setRollout changes a rollout's status and answers with the rollout.

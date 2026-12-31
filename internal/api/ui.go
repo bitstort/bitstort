@@ -56,13 +56,13 @@ var uiTemplates = func() map[string]*template.Template {
 				"scheduled":        {"pause", "stop"},
 				"running":          {"pause", "stop", "rollback"},
 				"paused":           {"resume", "stop", "rollback"},
-				"finished":         {"rollback", "delete"},
-				"stopped":          {"delete"},
+				"finished":         {"again", "rollback", "delete"},
+				"stopped":          {"again", "delete"},
 			}[status]
 		},
 		"opname": func(op string) string {
 			return map[string]string{"pause": "Pause", "resume": "Resume", "stop": "Stop",
-				"rollback": "Roll back", "delete": "Delete"}[op]
+				"rollback": "Roll back", "delete": "Delete", "again": "Run again for the rest"}[op]
 		},
 	}
 	out := map[string]*template.Template{}
@@ -985,6 +985,12 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 	case "rollout-rollback":
 		out, err = s.call(r, "", s.rollbackRollout, nil, "rollout", f("rollout"))
 		msg = "Rolled back: " + field(out, "rolled_back_devices") + " devices get their previous release."
+	case "rollout-again":
+		out, err = s.call(r, "", s.againRollout, nil, "rollout", f("rollout"))
+		msg = "A new rollout for the devices that do not have the release. It starts when you start it."
+		if err == nil {
+			back = home + "/rollouts/" + field(out, "id")
+		}
 	case "rollout-delete":
 		_, err = s.call(r, "", s.deleteRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout deleted."

@@ -390,3 +390,96 @@ func TestCertificateHeaderNeedsTrustedProxy(t *testing.T) {
 		t.Fatalf("certificate header believed without a trusted proxy: %d", code)
 	}
 }
+
+// A rollout that has ended is run again for the devices it missed.
+func TestRolloutAgain(t *testing.T) {
+	e := newEnv(t)
+	admin := e.tenant("acme")
+	const base = "/api/v1/tenants/acme"
+	rel, _ := e.release("acme", admin, "1.0")
+	tokens := map[string]string{}
+	for _, cid := range []string{"good", "bad", "away", "elsewhere"} {
+		tokens[cid] = e.device("acme", admin, cid)
+		if cid != "elsewhere" {
+			e.want(200, "PATCH", base+"/devices/"+cid, admin, map[string]any{"tags": []string{"line1"}})
+		}
+	}
+	e.want(200, "PATCH", base, admin, map[string]any{"maintenance_window": "daily 00:00 24h UTC"})
+	r := e.want(201, "POST", base+"/rollouts", admin, map[string]any{"name": "spring", "release_id": rel,
+		"steps": []int{50, 100}, "success_percent": 30, "error_percent": 90, "step_timeout_seconds": 3600,
+		"max_concurrent": 2, "retries": 1, "retry_wait_seconds": 60, "type": "soft",
+		"filter": map[string]any{"tags": []string{"line1"}}}).json(t)
+	first := jsonNumber(r["id"].(float64))
+
+	// Only a rollout that has ended is run again.
+	e.want(409, "POST", base+"/rollouts/"+first+"/again", admin, nil)
+	e.want(200, "POST", base+"/rollouts/"+first+"/start", admin, nil)
+	e.tick()
+	e.want(409, "POST", base+"/rollouts/"+first+"/again", admin, nil)
+	e.want(404, "POST", base+"/rollouts/999/again", admin, nil)
+
+	// One device installs, one fails for good, one never comes; then the
+	// rollout is stopped.
+	for i := 0; i < 6; i++ {
+		e.complete("acme", "good", tokens["good"], "success")
+		if e.complete("acme", "bad", tokens["bad"], "failure") {
+			// Let the retry come at once.
+			if err := e.api.Store.InProvider(context.Background(), func(tx pgx.Tx) error {
+				_, err := tx.Exec(context.Background(), `UPDATE actions SET not_before = now() WHERE not_before IS NOT NULL`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.tick()
+	}
+	e.want(200, "POST", base+"/rollouts/"+first+"/stop", admin, nil)
+
+	a := e.want(201, "POST", base+"/rollouts/"+first+"/again", admin, nil).json(t)
+	second := jsonNumber(a["id"].(float64))
+	window, _ := a["maintenance_window"].(map[string]any)
+	if second == first || a["name"] != "spring (again)" || a["status"] != "ready" || a["type"] != "soft" ||
+		a["success_percent"] != float64(30) || a["error_percent"] != float64(90) ||
+		a["step_timeout_seconds"] != float64(3600) || a["max_concurrent"] != float64(2) ||
+		a["retries"] != float64(1) || a["retry_wait_seconds"] != float64(60) || a["devices"] != float64(3) ||
+		len(a["steps"].([]any)) != 2 || window == nil || window["text"] != "daily 00:00 24h UTC" {
+		t.Fatalf("the new rollout: %v", a)
+	}
+	// The old one stays as it was.
+	if got := e.rollout(admin, first); got["status"] != "stopped" || got["name"] != "spring" {
+		t.Fatalf("the old rollout: %v %v", got["status"], got["name"])
+	}
+
+	// Started, it leaves out the device that has the release and deploys
+	// to the two others.
+	e.want(200, "POST", base+"/rollouts/"+second+"/start", admin, nil)
+	for i := 0; i < 4; i++ {
+		e.tick()
+		e.complete("acme", "bad", tokens["bad"], "success")
+		e.complete("acme", "away", tokens["away"], "success")
+	}
+	e.tick()
+	got := e.rollout(admin, second)
+	if got["status"] != "finished" || got["installed"] != float64(3) || got["failed"] != float64(0) {
+		t.Fatalf("the new rollout after its devices: status %v, installed %v, failed %v, note %v",
+			got["status"], got["installed"], got["failed"], got["note"])
+	}
+	var made int
+	for _, d := range e.list(base+"/deployments", admin) {
+		if d["controller_id"] == "good" {
+			made++
+		}
+		if d["controller_id"] == "elsewhere" {
+			t.Fatal("a device outside the filter got a deployment")
+		}
+	}
+	if made != 1 {
+		t.Fatalf("the device that had the release got %d deployments, want the one of the first rollout", made)
+	}
+
+	// Run again once more, the name says "again" once.
+	third := e.want(201, "POST", base+"/rollouts/"+second+"/again", admin, nil).json(t)
+	if third["name"] != "spring (again)" {
+		t.Fatalf("name of the third rollout: %v", third["name"])
+	}
+}
