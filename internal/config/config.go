@@ -31,6 +31,9 @@ type Config struct {
 	TLSKey              string
 	// MaxArtifactBytes limits one uploaded file.
 	MaxArtifactBytes int64
+	// MaxConcurrentUpdates limits the updates under way at the same time
+	// over all tenants; 0 is no limit.
+	MaxConcurrentUpdates int
 	// DownloadURLTTL is how long a signed download address stays valid.
 	DownloadURLTTL time.Duration
 	// The identity provider people log in with (OpenID Connect). Without
@@ -93,6 +96,11 @@ func FromEnv() (Config, error) {
 	if v := os.Getenv("BITSTORT_MAX_ARTIFACT_BYTES"); v != "" {
 		if c.MaxArtifactBytes, err = strconv.ParseInt(v, 10, 64); err != nil || c.MaxArtifactBytes <= 0 {
 			return c, errors.New("BITSTORT_MAX_ARTIFACT_BYTES must be a positive number")
+		}
+	}
+	if v := os.Getenv("BITSTORT_MAX_CONCURRENT_UPDATES"); v != "" {
+		if c.MaxConcurrentUpdates, err = strconv.Atoi(v); err != nil || c.MaxConcurrentUpdates < 0 {
+			return c, errors.New("BITSTORT_MAX_CONCURRENT_UPDATES must be a number, 0 for no limit")
 		}
 	}
 	if v := os.Getenv("BITSTORT_DOWNLOAD_URL_TTL"); v != "" {

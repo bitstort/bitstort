@@ -646,6 +646,62 @@ default)::
 When the setting is switched off, a rollout that still waits is started
 by starting it again.
 
+Updates at the same time
+------------------------
+
+A rollout gives every device of a step its deployment at once, and each
+device starts to download at its next poll: a step of 5000 devices is
+5000 downloads within one polling interval. A limit on the updates that
+run at the same time spreads them out. There are three, and a deployment
+has to pass all that are set:
+
+- the server's, over all tenants: ``BITSTORT_MAX_CONCURRENT_UPDATES`` in
+  the server's environment (``deploy/.env``); 0, the default, is no
+  limit. It keeps one tenant from using up a shared server.
+- the tenant's: "Updates at the same time, at most" in the tenant's
+  settings, ``max_concurrent_updates``; an admin sets it::
+
+      bitstort settings max_concurrent_updates=200
+      bitstort settings max_concurrent_updates=null
+
+- a rollout's own, for its devices only: "Devices that update at the
+  same time" when the rollout is created, ``max_concurrent``,
+  ``bitstort rollout create -max-concurrent 50``.
+
+How it works:
+
+- A device is offered its deployment only while fewer deployments than
+  the limit are under way. Under way is a deployment from the moment
+  its device is offered it until it ends: installed, failed or
+  cancelled.
+- The other devices are told nothing and keep polling; each is served
+  as a place comes free, in the order in which they ask. A device on
+  the native protocol is sent its deployment a few seconds after a
+  place came free.
+- The limits count every deployment: of rollouts, of channels and those
+  made by hand. A deployment made by hand may therefore wait behind a
+  rollout; it shows as pending.
+- A deployment whose device has not been heard of for an hour no longer
+  counts, so that devices which vanish in the middle of an update do
+  not hold the places for ever. Such a device still goes on when it
+  comes back.
+- A rollout's page shows how many of its devices update now. A step
+  takes longer with a limit: choose the time limit of a step with that
+  in mind.
+
+The limit is on the number of updates, not on their speed. To limit the
+speed of one download, use the reverse proxy; in nginx, a second
+``location`` beside ``location /``, with the same ``proxy_`` lines::
+
+    location ~ ^/[^/]+/controller/v1/[^/]+/softwaremodules/ {
+        limit_rate 500k;
+        proxy_pass http://127.0.0.1:8080;
+        ...
+    }
+
+The bandwidth the server needs is then at most the number of updates at
+the same time, times that speed.
+
 The time limit of a step
 ------------------------
 

@@ -49,6 +49,9 @@ Settings come from the environment:
   BITSTORT_TLS_CERT, BITSTORT_TLS_KEY   serve HTTPS directly
   BITSTORT_MAX_ARTIFACT_BYTES  largest upload, default 4 GiB
   BITSTORT_DOWNLOAD_URL_TTL    validity of download addresses, default 24h
+  BITSTORT_MAX_CONCURRENT_UPDATES
+                            at most this many updates under way at the same
+                            time, over all tenants; default 0, no limit
   BITSTORT_OIDC_ISSUER, BITSTORT_OIDC_CLIENT_ID, BITSTORT_OIDC_CLIENT_SECRET
                             the identity provider people log in with; its
                             redirect address is <public URL>/auth/callback.

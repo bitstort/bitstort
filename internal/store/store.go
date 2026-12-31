@@ -171,6 +171,9 @@ type Tenant struct {
 	AuthDeviceKey    bool
 	// RolloutApproval: the start of a rollout needs an admin's approval.
 	RolloutApproval bool
+	// MaxConcurrentUpdates limits the updates under way at the same
+	// time; nil is no limit.
+	MaxConcurrentUpdates *int
 	// The tenant's own identity provider; no issuer means the
 	// provider's one is used.
 	OIDCIssuer       string
@@ -198,7 +201,7 @@ const tenantColumns = `id, name, display_name, status, polling_seconds, auth_tar
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
 	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
-	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval`
+	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval, max_concurrent_updates`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
@@ -206,7 +209,7 @@ func scanTenant(row pgx.Row) (Tenant, error) {
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
 		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays,
-		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval)
+		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval, &t.MaxConcurrentUpdates)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -263,8 +266,11 @@ const ActiveStatuses = `('pending', 'retrieved', 'running', 'canceling')`
 // history.
 func SetActionStatus(ctx context.Context, tx pgx.Tx, tenantID, actionID int64, status, source string,
 	execution, finished string, cnt, of *int, details []string) error {
-	if _, err := tx.Exec(ctx, `UPDATE actions SET status = $2, updated_at = now() WHERE id = $1`,
-		actionID, status); err != nil {
+	// A deployment its device works on is under way, however it got
+	// there: it counts for a limit on concurrent updates.
+	if _, err := tx.Exec(ctx, `UPDATE actions SET status = $2, updated_at = now(),
+		admitted_at = coalesce(admitted_at, CASE WHEN $2 IN ('retrieved', 'running') THEN now() END)
+		WHERE id = $1`, actionID, status); err != nil {
 		return err
 	}
 	return AddActionStatus(ctx, tx, tenantID, actionID, source, execution, finished, cnt, of, details)

@@ -856,6 +856,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 				}
 				body["step_timeout_seconds"] = int(h * 3600)
 			}
+			if f("max_concurrent") != "" {
+				body["max_concurrent"] = num("max_concurrent")
+			}
 			if err == nil {
 				out, err = s.call(r, "", s.createRollout, body)
 			}
@@ -936,8 +939,13 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"auth_certificate":   f("auth_certificate") != "",
 			"auth_device_key":    f("auth_device_key") != "",
 			"rollout_approval":   f("rollout_approval") != "",
+			// An empty field takes the limit away.
+			"max_concurrent_updates": nil,
 			// An empty field takes the window away.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
+		if f("max_concurrent_updates") != "" {
+			edit["max_concurrent_updates"] = num("max_concurrent_updates")
+		}
 		_, err = s.call(r, "admin", s.patchTenant, edit)
 	case "webhook-set":
 		body := map[string]any{"url": f("url")}

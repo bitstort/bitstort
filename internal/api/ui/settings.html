@@ -11,6 +11,8 @@
   <label>Metrics: devices send a sample every (seconds; 0 for off) <input name="metrics_seconds" type="number" min="0" max="86400" value="{{n $s.metrics_seconds}}" required></label>
   <label>Metrics: keep the hourly figures for (days) <input name="metrics_keep_days" type="number" min="1" max="365" value="{{n $s.metrics_keep_days}}" required></label>
   <p class="hint">Metrics are numbers a device reports about itself, such as its load or a temperature. Every sample is kept for 7 days, the hourly figures for as long as said here.</p>
+  <label>Updates at the same time, at most (empty: no limit) <input name="max_concurrent_updates" type="number" min="1" max="1000000" value="{{if $s.max_concurrent_updates}}{{n $s.max_concurrent_updates}}{{end}}"></label>
+  <p class="hint">With a limit, a device is given its update only while fewer than this many devices are downloading or installing; the others wait and are served as places come free. It keeps a rollout from sending a whole step of devices to download at once.</p>
   <label class="check"><input type="checkbox" name="auth_target_token"{{if $s.auth_target_token}} checked{{end}}> Accept the target token of each device</label>
   <label class="check"><input type="checkbox" name="auth_gateway_token"{{if $s.auth_gateway_token}} checked{{end}}> Accept the gateway token; unknown devices register by their first poll</label>
   <label class="check"><input type="checkbox" name="auth_certificate"{{if $s.auth_certificate}} checked{{end}}> Accept device certificates of the authorities below; unknown devices register by their first poll</label>

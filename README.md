@@ -43,6 +43,9 @@ fleet with it.
   watch the metrics of the devices after each step and pause when too
   many are beyond a limit; a tenant can ask for an admin's
   approval before a rollout starts
+- a limit on the updates that run at the same time, for the server, a
+  tenant or one rollout, so that a step of thousands of devices does not
+  download at once
 - automatic retry, if asked for: a deployment that fails is made again
   a number of times, after a wait that grows
 - maintenance windows: a tenant, a rollout or a channel says on which

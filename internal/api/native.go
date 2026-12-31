@@ -260,7 +260,7 @@ func (c *nativeConn) run(ctx context.Context, first *msgIn) (websocket.StatusCod
 		if err := c.storeHello(ctx, tx, hello); err != nil {
 			return err
 		}
-		act, ok, err := currentAction(ctx, tx, c.dev.ID)
+		act, ok, err := c.s.currentAction(ctx, tx, c.tenant.ID, c.dev.ID)
 		if ok {
 			open = &act.ID
 		}
@@ -453,7 +453,7 @@ func (c *nativeConn) storeHello(ctx context.Context, tx pgx.Tx, m msgIn) error {
 func (c *nativeConn) sync(ctx context.Context) error {
 	var out map[string]any
 	err := c.s.Store.InTenant(ctx, c.tenant.ID, func(tx pgx.Tx) error {
-		act, ok, err := currentAction(ctx, tx, c.dev.ID)
+		act, ok, err := c.s.currentAction(ctx, tx, c.tenant.ID, c.dev.ID)
 		if err != nil || !ok {
 			return err
 		}

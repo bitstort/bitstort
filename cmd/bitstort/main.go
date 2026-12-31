@@ -65,7 +65,7 @@ const usage = `usage: bitstort <command>
   deployment list [DEVICE] | show ID | cancel ID
 
   rollout list | show ID
-  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-retries N] [-retry-wait TIME] [-window W]
+  rollout create [-tags a,b] [-group NAME] [-channel NAME] [-steps 10,50,100] [-success 100] [-error 10] [-timeout 72h] [-max-concurrent N] [-retries N] [-retry-wait TIME] [-window W]
                  [-metric "NAME above|below N"]... [-metric-percent 10] [-metric-wait 30m] [-soft] NAME RELEASE-ID
   rollout start [-at 2027-01-31T22:00:00Z] ID
   rollout approve [-remark TEXT] ID | deny [-remark TEXT] ID
@@ -428,6 +428,7 @@ func main() {
 		success := fs.Int("success", 100, "a step is done when this share of its devices has installed, in percent")
 		errorPct := fs.Int("error", 10, "pause when more than this share of a step's devices fails, in percent")
 		soft := fs.Bool("soft", false, "a soft deployment in place of a forced one")
+		maxConcurrent := fs.Int("max-concurrent", 0, "at most this many of the rollout's devices update at the same time")
 		timeout := fs.Duration("timeout", 0, "time limit for a step, such as 72h; after it the devices that have not answered are left behind")
 		var conditions []map[string]any
 		fs.Func("metric", "pause when devices are beyond this after the update, such as \"temp_c above 80\"; can be given several times", func(v string) error {
@@ -462,6 +463,9 @@ func main() {
 		body["filter"] = filter
 		if *timeout > 0 {
 			body["step_timeout_seconds"] = int(timeout.Seconds())
+		}
+		if *maxConcurrent > 0 {
+			body["max_concurrent"] = *maxConcurrent
 		}
 		if conditions != nil {
 			body["metric_conditions"], body["metric_fail_percent"] = conditions, *metricPct

@@ -220,8 +220,9 @@ type ddiAction struct {
 
 // currentAction is the action the device has to deal with next: the oldest
 // one that is not closed. A retry that still waits is not offered, and
-// neither is a deployment whose maintenance window is closed.
-func currentAction(ctx context.Context, tx pgx.Tx, deviceID int64) (ddiAction, bool, error) {
+// neither is a deployment whose maintenance window is closed, nor one for
+// which there is no place yet under a limit on concurrent updates.
+func (s *Server) currentAction(ctx context.Context, tx pgx.Tx, tenantID, deviceID int64) (ddiAction, bool, error) {
 	var a ddiAction
 	err := tx.QueryRow(ctx, `SELECT id, status, kind, release_id, maintenance_window FROM actions
 		WHERE device_id = $1 AND status IN `+store.ActiveStatuses+`
@@ -230,10 +231,18 @@ func currentAction(ctx context.Context, tx pgx.Tx, deviceID int64) (ddiAction, b
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, nil
 	}
-	if err == nil && held(a.Status, storedWindow(a.Window), time.Now()) {
+	if err != nil {
+		return a, false, err
+	}
+	if held(a.Status, storedWindow(a.Window), time.Now()) {
 		return a, false, nil
 	}
-	return a, err == nil, err
+	if a.Status == "pending" {
+		if ok, err := s.admit(ctx, tx, tenantID, a.ID); err != nil || !ok {
+			return a, false, err
+		}
+	}
+	return a, true, nil
 }
 
 // deviceAction loads the action named in the URL if it belongs to the
@@ -272,7 +281,7 @@ func pollingSleep(seconds int) string {
 func (s *Server) ddiPoll(c *ddiCtx) (int, any, error) {
 	self := s.selfURL(c.r)
 	links := map[string]link{}
-	act, ok, err := currentAction(c.ctx(), c.tx, c.dev.ID)
+	act, ok, err := s.currentAction(c.ctx(), c.tx, c.tenant.ID, c.dev.ID)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -312,6 +321,13 @@ func (s *Server) ddiDeployment(c *ddiCtx) (int, any, error) {
 	// The device reads the deployment again at every poll and during the
 	// download; only the first time changes the state.
 	if act.Status == "pending" {
+		// A device that asks without having been offered the deployment
+		// needs a place like any other.
+		if ok, err := s.admit(c.ctx(), c.tx, c.tenant.ID, act.ID); err != nil {
+			return 0, nil, err
+		} else if !ok {
+			return 0, nil, errf(http.StatusNotFound, "no such action")
+		}
 		if err := store.SetActionStatus(c.ctx(), c.tx, c.tenant.ID, act.ID, "retrieved", "server",
 			"", "", nil, nil, []string{"Device retrieved the deployment."}); err != nil {
 			return 0, nil, err

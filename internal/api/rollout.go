@@ -109,6 +109,10 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 		// behind: the step is judged by those that have. Without it a
 		// step waits for ever.
 		StepTimeoutSeconds *int `json:"step_timeout_seconds"`
+		// MaxConcurrent is how many of the rollout's devices may update
+		// at the same time; without it only the tenant's and the
+		// server's limits apply.
+		MaxConcurrent *int `json:"max_concurrent"`
 		// Retries and RetryWaitSeconds: see createDeployment. A device
 		// whose deployment is being retried counts as open, not failed.
 		Retries          *int `json:"retries"`
@@ -164,6 +168,9 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	if t := in.StepTimeoutSeconds; t != nil && (*t < 60 || *t > 365*24*3600) {
 		return 0, nil, errf(http.StatusBadRequest, "step_timeout_seconds is 60 to 31536000 (one year)")
 	}
+	if n := in.MaxConcurrent; n != nil && (*n < 1 || *n > 1000000) {
+		return 0, nil, errf(http.StatusBadRequest, "max_concurrent is 1 to 1000000")
+	}
 	retry, err := newRetryRule(in.Retries, in.RetryWaitSeconds)
 	if err != nil {
 		return 0, nil, err
@@ -197,11 +204,12 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	var id int64
 	if err := m.tx.QueryRow(m.ctx(), `INSERT INTO rollouts
 		(tenant_id, name, release_id, kind, filter, success_percent, error_percent, created_by, step_timeout_seconds,
-		 retries, retry_wait_seconds, maintenance_window, metric_conditions, metric_fail_percent, metric_wait_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15) RETURNING id`,
+		 retries, retry_wait_seconds, maintenance_window, metric_conditions, metric_fail_percent, metric_wait_seconds,
+		 max_concurrent)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16) RETURNING id`,
 		m.tenant.ID, in.Name, in.ReleaseID, in.Type, filter, success, errorPct, m.caller.actor(),
 		in.StepTimeoutSeconds, retry.Retries, retry.WaitSeconds, windowParam(win),
-		string(health.conditionsJSON()), health.FailPercent, health.WaitSeconds).Scan(&id); err != nil {
+		string(health.conditionsJSON()), health.FailPercent, health.WaitSeconds, in.MaxConcurrent).Scan(&id); err != nil {
 		return 0, nil, err
 	}
 
@@ -302,6 +310,8 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 	var watchFrom *time.Time
 	var requestedBy, decidedBy, decision, remark string
 	var requestedAt, decidedAt *time.Time
+	var maxConcurrent *int
+	var underWayNow int
 	err := tx.QueryRow(ctx, `SELECT o.name, o.kind, o.status, o.note, o.created_by, o.filter, o.start_at,
 		o.created_at, o.updated_at, o.success_percent, o.error_percent, r.id, r.name, r.version,
 		o.step_timeout_seconds, o.retries, o.retry_wait_seconds, o.maintenance_window,
@@ -310,12 +320,14 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 			AND g.watch_from IS NOT NULL),
 		(SELECT g.watch_from FROM rollout_groups g WHERE g.rollout_id = o.id AND g.status = 'running'
 			AND g.watch_from IS NOT NULL),
-		o.requested_by, o.requested_at, o.decided_by, o.decided_at, o.decision, o.decision_remark
+		o.requested_by, o.requested_at, o.decided_by, o.decided_at, o.decision, o.decision_remark,
+		o.max_concurrent, (SELECT count(*) FROM actions a WHERE a.rollout_id = o.id AND `+underWay+`)
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
 		Scan(&name, &kind, &status, &note, &createdBy, &filter, &startAt, &created, &updated,
 			&success, &errorPct, &relID, &relName, &relVersion, &stepTimeout, &retry.Retries, &retry.WaitSeconds,
 			&rawWindow, &conditions, &failPercent, &waitSeconds, &watching, &watchFrom,
-			&requestedBy, &requestedAt, &decidedBy, &decidedAt, &decision, &remark)
+			&requestedBy, &requestedAt, &decidedBy, &decidedAt, &decision, &remark,
+			&maxConcurrent, &underWayNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -326,7 +338,10 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"created_by": createdBy, "filter": json.RawMessage(filter), "start_at": startAt,
 		"created_at": created, "updated_at": updated, "success_percent": success, "error_percent": errorPct,
 		"step_timeout_seconds": stepTimeout,
-		"retries":              retry.Retries, "retry_wait_seconds": retry.WaitSeconds,
+		// How many of the rollout's devices may update at the same
+		// time (null: no limit of its own), and how many do now.
+		"max_concurrent": maxConcurrent, "under_way": underWayNow,
+		"retries": retry.Retries, "retry_wait_seconds": retry.WaitSeconds,
 		"maintenance_window": windowJSON(storedWindow(rawWindow)),
 		// The rollout's conditions on metrics; the two numbers mean
 		// something only when there are conditions.
@@ -749,6 +764,9 @@ func (s *Server) RolloutTick(ctx context.Context) error {
 		return err
 	}
 	if err := s.releaseWindows(ctx); err != nil {
+		return err
+	}
+	if err := s.releaseSlots(ctx); err != nil {
 		return err
 	}
 	if err := s.metricsTick(ctx); err != nil {

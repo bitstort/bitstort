@@ -90,6 +90,7 @@ paths:
                 auth_certificate: {type: boolean}
                 auth_device_key: {type: boolean}
                 rollout_approval: {type: boolean, description: "The start of a rollout is asked for, and an admin approves or denies it"}
+                max_concurrent_updates: {type: integer, nullable: true, description: "1 to 1000000, or null for no limit. A device is offered its deployment only while fewer than this many deployments of the tenant are under way: fetched by their devices and not ended"}
                 oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
                 oidc_client_id: {type: string}
                 oidc_client_secret: {type: string, description: "Never returned"}
@@ -604,6 +605,7 @@ paths:
                 steps: {type: array, items: {}}
                 success_percent: {type: integer}
                 error_percent: {type: integer}
+                max_concurrent: {type: integer, description: "1 to 1000000. At most this many of the rollout's devices update at the same time; the tenant's and the server's limits apply as well. A rollout shows it again, with under_way: how many of its deployments are under way now"}
                 step_timeout_seconds: {type: integer, description: "60 to 31536000. After this time a step is judged by the devices that have answered; the others are left behind with their deployment open. Without it a step waits for all its devices"}
                 retries: {type: integer, description: "0 to 10, default 0. How often the deployment is made again for a device that reports it as failed: a new deployment of the same release, with retry_of naming the failed one"}
                 retry_wait_seconds: {type: integer, description: "10 to 86400, default 300. The wait before the device is offered the first retry; doubled for each one after"}
