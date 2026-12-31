@@ -59,6 +59,15 @@ func groupFilter(m *mgmtCtx, name string) (deviceFilter, error) {
 
 // resolve reads the conditions of the filter's group, which where() needs.
 func (f *deviceFilter) resolve(m *mgmtCtx) error {
+	if f.RestOfRollout != 0 {
+		var exists bool
+		if err := m.tx.QueryRow(m.ctx(), `SELECT EXISTS (SELECT 1 FROM rollouts WHERE id = $1)`, f.RestOfRollout).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errf(http.StatusBadRequest, "rest_of_rollout: no such rollout")
+		}
+	}
 	if f.Group == "" {
 		return nil
 	}
@@ -307,6 +316,12 @@ func (f deviceFilter) conditions(cond *string, args *[]any) error {
 	}
 	if f.Location != "" {
 		add(` AND devices.location = $%d`, f.Location)
+	}
+	if f.RestOfRollout != 0 {
+		// A device that was left out because it had the release, or
+		// whose deployment finished, has installed.
+		add(` AND devices.id IN (SELECT t.device_id FROM rollout_targets t LEFT JOIN actions a ON a.id = t.action_id
+			WHERE t.rollout_id = $%d AND NOT t.skipped AND a.status IS DISTINCT FROM 'finished')`, f.RestOfRollout)
 	}
 	return nil
 }

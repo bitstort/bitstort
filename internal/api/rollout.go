@@ -66,6 +66,10 @@ type deviceFilter struct {
 	// when the filter is used.
 	Group string `json:"group,omitempty"`
 	group *deviceFilter
+	// RestOfRollout limits the filter to the devices of the rollout
+	// with this id that did not install its release there: those that
+	// failed, were cancelled, never answered or were never reached.
+	RestOfRollout int64 `json:"rest_of_rollout,omitempty"`
 }
 
 // where is the filter as an SQL condition on the table devices, with its
@@ -452,15 +456,15 @@ func (s *Server) againRollout(m *mgmtCtx) (int, any, error) {
 	}
 	var name, kind string
 	var releaseID int64
-	var filter, conditions, rawWindow []byte
+	var conditions, rawWindow []byte
 	var success, errorPct, retries, retryWait, failPercent, waitSeconds int
 	var stepTimeout, maxConcurrent *int
 	var deleted bool
-	if err := m.tx.QueryRow(m.ctx(), `SELECT o.name, o.kind, o.release_id, o.filter, o.success_percent, o.error_percent,
+	if err := m.tx.QueryRow(m.ctx(), `SELECT o.name, o.kind, o.release_id, o.success_percent, o.error_percent,
 		o.step_timeout_seconds, o.max_concurrent, o.retries, o.retry_wait_seconds, o.maintenance_window,
 		o.metric_conditions, o.metric_fail_percent, o.metric_wait_seconds, r.deleted_at IS NOT NULL
 		FROM rollouts o JOIN releases r ON r.id = o.release_id WHERE o.id = $1`, id).
-		Scan(&name, &kind, &releaseID, &filter, &success, &errorPct, &stepTimeout, &maxConcurrent, &retries,
+		Scan(&name, &kind, &releaseID, &success, &errorPct, &stepTimeout, &maxConcurrent, &retries,
 			&retryWait, &rawWindow, &conditions, &failPercent, &waitSeconds, &deleted); err != nil {
 		return 0, nil, err
 	}
@@ -481,8 +485,23 @@ func (s *Server) againRollout(m *mgmtCtx) (int, any, error) {
 	if len(name) > 128-len(mark) {
 		name = strings.ToValidUTF8(name[:128-len(mark)], "")
 	}
+	// The devices are those of this rollout that did not install, and
+	// no others: not the filter again, which a device may have come to
+	// match since, or no longer match.
+	rest := deviceFilter{RestOfRollout: id}
+	cond, args, err := rest.where()
+	if err != nil {
+		return 0, nil, err
+	}
+	var left int
+	if err := m.tx.QueryRow(m.ctx(), `SELECT count(*) FROM devices WHERE `+cond, args...).Scan(&left); err != nil {
+		return 0, nil, err
+	}
+	if left == 0 {
+		return 0, nil, errf(http.StatusConflict, "every device of the rollout has installed the release: nothing is left to do")
+	}
 	body := map[string]any{"name": name + mark, "release_id": releaseID, "type": kind,
-		"filter": json.RawMessage(filter), "steps": steps, "success_percent": success, "error_percent": errorPct,
+		"filter": rest, "steps": steps, "success_percent": success, "error_percent": errorPct,
 		"retries": retries, "retry_wait_seconds": retryWait,
 		// The window the rollout had, not the tenant's of today.
 		"maintenance_window": windowJSON(storedWindow(rawWindow))}

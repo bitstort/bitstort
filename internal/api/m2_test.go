@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -435,13 +436,19 @@ func TestRolloutAgain(t *testing.T) {
 	}
 	e.want(200, "POST", base+"/rollouts/"+first+"/stop", admin, nil)
 
+	// A device that comes to match the filter afterwards is no part of
+	// what the rollout missed.
+	tokens["late"] = e.device("acme", admin, "late")
+	e.want(200, "PATCH", base+"/devices/late", admin, map[string]any{"tags": []string{"line1"}})
+
 	a := e.want(201, "POST", base+"/rollouts/"+first+"/again", admin, nil).json(t)
 	second := jsonNumber(a["id"].(float64))
 	window, _ := a["maintenance_window"].(map[string]any)
 	if second == first || a["name"] != "spring (again)" || a["status"] != "ready" || a["type"] != "soft" ||
 		a["success_percent"] != float64(30) || a["error_percent"] != float64(90) ||
 		a["step_timeout_seconds"] != float64(3600) || a["max_concurrent"] != float64(2) ||
-		a["retries"] != float64(1) || a["retry_wait_seconds"] != float64(60) || a["devices"] != float64(3) ||
+		a["retries"] != float64(1) || a["retry_wait_seconds"] != float64(60) || a["devices"] != float64(2) ||
+		a["filter"].(map[string]any)["rest_of_rollout"] != r["id"] ||
 		len(a["steps"].([]any)) != 2 || window == nil || window["text"] != "daily 00:00 24h UTC" {
 		t.Fatalf("the new rollout: %v", a)
 	}
@@ -450,17 +457,27 @@ func TestRolloutAgain(t *testing.T) {
 		t.Fatalf("the old rollout: %v %v", got["status"], got["name"])
 	}
 
-	// Started, it leaves out the device that has the release and deploys
-	// to the two others.
+	// Started, it deploys to the two devices the first one missed, and
+	// not to the one that installed. One of them installs now.
+	// Whichever is in the first step; the rollout is stopped before the
+	// other one installs.
 	e.want(200, "POST", base+"/rollouts/"+second+"/start", admin, nil)
-	for i := 0; i < 4; i++ {
+	done, left := "", ""
+	for i := 0; i < 4 && done == ""; i++ {
 		e.tick()
-		e.complete("acme", "bad", tokens["bad"], "success")
-		e.complete("acme", "away", tokens["away"], "success")
+		for _, pair := range [][2]string{{"bad", "away"}, {"away", "bad"}} {
+			if e.complete("acme", pair[0], tokens[pair[0]], "success") {
+				done, left = pair[0], pair[1]
+				break
+			}
+		}
 	}
-	e.tick()
+	if done == "" {
+		t.Fatal("no device of the second rollout got a deployment")
+	}
+	e.want(200, "POST", base+"/rollouts/"+second+"/stop", admin, nil)
 	got := e.rollout(admin, second)
-	if got["status"] != "finished" || got["installed"] != float64(3) || got["failed"] != float64(0) {
+	if got["status"] != "stopped" || got["installed"] != float64(1) || got["failed"] != float64(0) {
 		t.Fatalf("the new rollout after its devices: status %v, installed %v, failed %v, note %v",
 			got["status"], got["installed"], got["failed"], got["note"])
 	}
@@ -469,17 +486,35 @@ func TestRolloutAgain(t *testing.T) {
 		if d["controller_id"] == "good" {
 			made++
 		}
-		if d["controller_id"] == "elsewhere" {
-			t.Fatal("a device outside the filter got a deployment")
+		if d["controller_id"] == "elsewhere" || d["controller_id"] == "late" {
+			t.Fatalf("%v, no device of the first rollout, got a deployment", d["controller_id"])
 		}
 	}
 	if made != 1 {
 		t.Fatalf("the device that had the release got %d deployments, want the one of the first rollout", made)
 	}
 
-	// Run again once more, the name says "again" once.
+	// Run again once more: for the one device that is still left, and
+	// the name says "again" once.
 	third := e.want(201, "POST", base+"/rollouts/"+second+"/again", admin, nil).json(t)
-	if third["name"] != "spring (again)" {
-		t.Fatalf("name of the third rollout: %v", third["name"])
+	if third["name"] != "spring (again)" || third["devices"] != float64(1) {
+		t.Fatalf("the third rollout: %v, %v devices", third["name"], third["devices"])
 	}
+	last := jsonNumber(third["id"].(float64))
+	e.want(200, "POST", base+"/rollouts/"+last+"/start", admin, nil)
+	for i := 0; i < 4; i++ {
+		e.tick()
+		e.complete("acme", left, tokens[left], "success")
+	}
+	e.tick()
+	if got := e.rollout(admin, last); got["status"] != "finished" || got["installed"] != float64(1) {
+		t.Fatalf("the third rollout: status %v, installed %v", got["status"], got["installed"])
+	}
+	// With nothing left there is nothing to run again.
+	if r := e.want(409, "POST", base+"/rollouts/"+last+"/again", admin, nil); !strings.Contains(string(r.body), "nothing is left") {
+		t.Fatalf("again with nothing left: %s", r.body)
+	}
+	// The same choice of devices can be asked for directly.
+	e.want(400, "POST", base+"/rollouts", admin, map[string]any{"name": "x", "release_id": rel, "steps": []int{100},
+		"filter": map[string]any{"rest_of_rollout": 999}})
 }

@@ -625,18 +625,26 @@ again: "Run again for the rest" on the rollout's page, or::
 
     bitstort rollout again ID
 
-This makes a new rollout with the same release, the same choice of
-devices, the same steps and settings, and the name with "(again)". It
-is created, not started: look at it, then start it, and if the tenant
-asks for approvals the start is asked for like any other.
+This makes a new rollout with the same release, the same steps and
+settings, and the name with "(again)", for the devices of the old
+rollout that did not install there: those that failed, were cancelled,
+never answered, or were never reached because the rollout was stopped.
+It is created, not started: look at it, then start it, and if the
+tenant asks for approvals the start is asked for like any other.
 
-- Because a rollout leaves out the devices that have its release, the
-  new one deploys only to the others. Its page counts the devices that
-  were left out as installed.
-- The devices are chosen by the filter again, as they match it now: a
-  device that joined since is part of the new rollout.
+- Its devices are exactly those the old rollout missed. A device that
+  came to match the old rollout's filter since is no part of it, and
+  one that no longer matches still is. The page of the new rollout
+  names the old one as its choice of devices.
+- A device among them that got the release some other way in the
+  meantime is left out when its step starts, and counts as installed.
 - A device that still has an open deployment of the old rollout gets a
   new one from the new rollout, and the old one is cancelled.
+- When every device of a rollout has installed, there is nothing to
+  run again, and the server says so.
+
+The same choice can be made for any new rollout through the API, with
+``rest_of_rollout`` in its filter.
 
 It is not needed for devices that were only away: such a device keeps
 its deployment and gets the release when it comes back. Nor for a

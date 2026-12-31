@@ -693,7 +693,7 @@ paths:
                 name: {type: string}
                 release_id: {type: integer}
                 type: {type: string}
-                filter: {type: object, description: "tags, attributes, controller_ids, channel, hardware, location, group: a device must match all that are given"}
+                filter: {type: object, description: "tags, attributes, controller_ids, channel, hardware, location, group, rest_of_rollout (the id of a rollout: its devices that did not install there): a device must match all that are given"}
                 steps: {type: array, items: {}}
                 success_percent: {type: integer}
                 error_percent: {type: integer}
@@ -839,7 +839,7 @@ paths:
       - {name: rollout, in: path, required: true, schema: {type: string}}
     post:
       summary: "Make a new rollout like this one, for the devices it did not reach"
-      description: "Role: operator. For a rollout that is finished or stopped. The new rollout has the same release, filter, steps and settings, and the name with (again); it is created with the status ready and answered like a created rollout. A rollout leaves out the devices that have its release, so the new one deploys to those that failed, that never came, or that match the filter only now."
+      description: "Role: operator. For a rollout that is finished or stopped. The new rollout has the same release, steps and settings, and the name with (again); it is created with the status ready and answered like a created rollout. Its devices are those of this rollout that did not install there: that failed, were cancelled, never answered or were never reached; its filter is rest_of_rollout with the id of this rollout. A device that matches this rollout's filter only now is no part of it. 409 when every device has installed."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
