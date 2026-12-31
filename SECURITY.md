@@ -12,9 +12,9 @@ are dealt with first.
 ## Reporting a vulnerability
 
 Do not send it to the mailing list, which is public, and do not open an
-issue. Write to the maintainer:
+issue. Write to:
 
-    Stefano Babic <stefano.babic@swupdate.org>
+    security@nabladev.com
 
 with `[bitstort security]` in the subject. Say, as far as you know it:
 
