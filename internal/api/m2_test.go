@@ -241,6 +241,43 @@ func TestRoles(t *testing.T) {
 	viewer, operator := token("viewer"), token("operator")
 	e.want(400, "POST", "/api/v1/tenants/acme/tokens", admin, map[string]any{"name": "x", "role": "root"})
 
+	// The tokens are listed, without the tokens themselves, and one
+	// that is deleted is refused at once. Another tenant does not see
+	// them and cannot delete them.
+	leaked := e.want(201, "POST", "/api/v1/tenants/acme/tokens", admin, map[string]any{"name": "leaked", "role": "operator"}).json(t)["token"].(string)
+	e.want(200, "GET", "/api/v1/tenants/acme/devices", "Bearer "+leaked, nil)
+	var listed []map[string]any
+	if err := json.Unmarshal(e.want(200, "GET", "/api/v1/tenants/acme/tokens", admin, nil).body, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var leakedID string
+	for _, k := range listed {
+		if k["token"] != nil || k["token_hash"] != nil {
+			t.Fatalf("a listed token shows its secret: %v", k)
+		}
+		if k["name"] == "leaked" {
+			if k["role"] != "operator" || k["last_used"] == nil || k["created_at"] == nil {
+				t.Fatalf("the listed token: %v", k)
+			}
+			leakedID = fmt.Sprintf("%d", int64(k["id"].(float64)))
+		}
+	}
+	if leakedID == "" || len(listed) < 3 {
+		t.Fatalf("listed tokens: %v", listed)
+	}
+	e.want(403, "GET", "/api/v1/tenants/acme/tokens", operator, nil)
+	e.want(403, "DELETE", "/api/v1/tenants/acme/tokens/"+leakedID, operator, nil)
+	other := e.tenant("globex")
+	e.want(404, "DELETE", "/api/v1/tenants/globex/tokens/"+leakedID, other, nil)
+	if string(e.want(200, "GET", "/api/v1/tenants/globex/tokens", other, nil).body) == string(e.want(200, "GET", "/api/v1/tenants/acme/tokens", admin, nil).body) {
+		t.Fatal("a tenant sees the tokens of another")
+	}
+	e.want(200, "GET", "/api/v1/tenants/acme/devices", "Bearer "+leaked, nil)
+	e.want(204, "DELETE", "/api/v1/tenants/acme/tokens/"+leakedID, admin, nil)
+	e.want(401, "GET", "/api/v1/tenants/acme/devices", "Bearer "+leaked, nil)
+	e.want(404, "DELETE", "/api/v1/tenants/acme/tokens/"+leakedID, admin, nil)
+	e.want(404, "DELETE", "/api/v1/tenants/acme/tokens/x", admin, nil)
+
 	// A viewer reads.
 	e.want(200, "GET", "/api/v1/tenants/acme/devices", viewer, nil)
 	e.want(200, "GET", "/api/v1/tenants/acme/audit", viewer, nil)

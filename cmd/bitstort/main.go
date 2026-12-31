@@ -81,7 +81,8 @@ const usage = `usage: bitstort <command>
                                         that do not have its release; it is created, not started
 
   user list | set EMAIL ROLE | remove EMAIL
-  token NAME [ROLE]                     new API token for the tenant
+  token NAME [ROLE]                     new API token for the tenant, shown once
+  token list | token delete ID          the tenant's API tokens; a deleted one is refused at once
   gateway-token                         new gateway token for the tenant
   ca list | add FILE | remove ID        trusted authorities for device certificates
 
@@ -615,7 +616,15 @@ func main() {
 		case "gateway-token":
 			request("POST", tenant()+"/gateway-token", nil)
 		case "token":
-			need(rest, 1, "token NAME [ROLE]")
+			need(rest, 1, "token NAME [ROLE] | list | delete ID")
+			if rest[0] == "list" && len(rest) == 1 {
+				request("GET", tenant()+"/tokens", nil)
+				return
+			}
+			if rest[0] == "delete" && len(rest) == 2 {
+				request("DELETE", tenant()+"/tokens/"+esc(rest[1]), nil)
+				return
+			}
 			body := map[string]string{"name": rest[0]}
 			if len(rest) > 1 {
 				body["role"] = rest[1]

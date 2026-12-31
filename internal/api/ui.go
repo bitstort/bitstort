@@ -433,6 +433,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.getRole("admin", "users", s.listUsers); err != nil {
 			return "", err
 		}
+		if err := l.getRole("admin", "tokens", s.listAPITokens); err != nil {
+			return "", err
+		}
 		// The identity provider is the provider's to set.
 		if c, err := s.sessionCaller(l.r); err == nil {
 			l.data["provider_admin"] = c.memberships[0] == "admin"
@@ -1156,6 +1159,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 				"Send it as: Authorization: Bearer <token>")
 			return
 		}
+	case "token-delete":
+		_, err = s.call(r, "admin", s.deleteAPIToken, nil, "token", f("token"))
+		msg = "The token is deleted: a program that uses it is refused from now on."
 	case "user-set":
 		_, err = s.call(r, "admin", s.createUser, map[string]any{"email": f("email"), "role": f("role")})
 	case "user-delete":

@@ -99,6 +99,13 @@
 <p class="hint">Viewers read. Operators also work with devices, releases, deployments and rollouts. Admins also change these settings. A person logs in at the identity provider with this address.</p>
 
 <h2>API tokens</h2>
+{{if .Data.tokens}}
+<table>
+<thead><tr><th>Name</th><th>Role</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+<tbody>{{range .Data.tokens}}<tr><td>{{.name}}</td><td>{{.role}}</td><td>{{ts .created_at}}</td><td>{{if .last_used}}{{ts .last_used}}{{else}}<span class="muted">never</span>{{end}}</td>
+<td><form method="post" action="/ui/t/{{$t}}/do/token-delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}"><input type="hidden" name="token" value="{{n .id}}"><button class="link danger">Delete</button></form></td></tr>{{end}}</tbody>
+</table>
+{{else}}<p class="muted">None.</p>{{end}}
 <form method="post" action="/ui/t/{{$t}}/do/token-create" class="row">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
   <label>Name <input name="name" required maxlength="64"></label>

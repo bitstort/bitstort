@@ -39,6 +39,8 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+t, s.admin(s.patchTenant))
 	mux.HandleFunc("POST "+t+"/gateway-token", s.admin(s.rotateGatewayToken))
 	mux.HandleFunc("POST "+t+"/tokens", s.admin(s.createAPIToken))
+	mux.HandleFunc("GET "+t+"/tokens", s.admin(s.listAPITokens))
+	mux.HandleFunc("DELETE "+t+"/tokens/{token}", s.admin(s.deleteAPIToken))
 
 	mux.HandleFunc("GET "+t+"/devices", s.mgmt(s.listDevices))
 	mux.HandleFunc("POST "+t+"/devices", s.mgmt(s.createDevice))
@@ -615,6 +617,48 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	return http.StatusCreated, map[string]any{"name": in.Name, "role": in.Role, "token": token}, nil
+}
+
+// listAPITokens lists the tenant's API tokens: not the tokens themselves,
+// of which only a hash is kept. The table has no row-level security, so
+// the tenant is named in each query.
+func (s *Server) listAPITokens(m *mgmtCtx) (int, any, error) {
+	rows, err := m.tx.Query(m.ctx(), `SELECT id, name, role, created_at, last_used FROM api_tokens
+		WHERE tenant_id = $1 ORDER BY id`, m.tenant.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var name, role string
+		var created time.Time
+		var used *time.Time
+		if err := rows.Scan(&id, &name, &role, &created, &used); err != nil {
+			return 0, nil, err
+		}
+		out = append(out, map[string]any{"id": id, "name": name, "role": role, "created_at": created, "last_used": used})
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+// deleteAPIToken ends an API token: the next request with it is refused.
+func (s *Server) deleteAPIToken(m *mgmtCtx) (int, any, error) {
+	id, err := strconv.ParseInt(m.r.PathValue("token"), 10, 64)
+	if err != nil {
+		return 0, nil, store.ErrNotFound
+	}
+	var name, role string
+	err = m.tx.QueryRow(m.ctx(), `DELETE FROM api_tokens WHERE id = $1 AND tenant_id = $2 RETURNING name, role`,
+		id, m.tenant.ID).Scan(&name, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, store.ErrNotFound
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusNoContent, nil, m.audit("token.deleted", map[string]any{"name": name, "role": role})
 }
 
 // Devices

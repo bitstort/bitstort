@@ -126,6 +126,17 @@ paths:
   /tenants/{tenant}/tokens:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The tenant's API tokens: id, name, role, created_at, last_used; not the tokens themselves"
+      description: "Role: admin."
+      responses:
+        "200":
+          description: The tokens
+          content:
+            application/json:
+              schema: {type: array, items: {type: object}}
+        default:
+          $ref: "#/components/responses/Error"
     post:
       summary: "Create an API token; it is returned once"
       description: "Role: admin."
@@ -140,6 +151,18 @@ paths:
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/tokens/{token}:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: token, in: path, required: true, schema: {type: string}, description: "The id of the token, from the list"}
+    delete:
+      summary: "Delete an API token: it is refused from the next request on"
+      description: "Role: admin."
+      responses:
+        "204":
+          description: Deleted
         default:
           $ref: "#/components/responses/Error"
   /tenants/{tenant}/users:

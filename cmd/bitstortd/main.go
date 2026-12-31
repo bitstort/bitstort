@@ -32,6 +32,8 @@ const usage = `usage: bitstortd <command>
   token [-tenant T] [-role R] -name N
                              create a management API token and print it once;
                              without -tenant it is a provider token
+  token [-tenant T] -list    the tokens, of the provider or of the tenant
+  token -remove ID           delete a token: it is refused from now on
   user [-tenant T] [-role R] -email E
                              let the person with this e-mail address log in,
                              with the role admin, operator or viewer (default);
@@ -169,7 +171,42 @@ func createToken(ctx context.Context, log *slog.Logger, args []string) error {
 	tenantName := fs.String("tenant", "", "tenant the token belongs to; empty for a provider token")
 	name := fs.String("name", "", "a name for the token, shown in the audit log")
 	role := fs.String("role", "admin", "admin, operator or viewer")
+	list := fs.Bool("list", false, "list the tokens, of the provider or with -tenant of a tenant")
+	remove := fs.Int64("remove", 0, "delete the token with this id")
 	fs.Parse(args)
+	if *list || *remove != 0 {
+		return withStore(ctx, log, func(st *store.Store, cfg config.Config) error {
+			if *remove != 0 {
+				tag, err := st.Pool.Exec(ctx, `DELETE FROM api_tokens WHERE id = $1`, *remove)
+				if err == nil && tag.RowsAffected() == 0 {
+					err = fmt.Errorf("token: there is no token %d", *remove)
+				}
+				return err
+			}
+			rows, err := st.Pool.Query(ctx, `SELECT t.id, t.name, t.role, t.created_at, t.last_used FROM api_tokens t
+				LEFT JOIN tenants n ON n.id = t.tenant_id
+				WHERE ($1 = '' AND t.tenant_id IS NULL) OR n.name = $1 ORDER BY t.id`, *tenantName)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id int64
+				var name, role string
+				var created time.Time
+				var used *time.Time
+				if err := rows.Scan(&id, &name, &role, &created, &used); err != nil {
+					return err
+				}
+				last := "never used"
+				if used != nil {
+					last = "last used " + used.UTC().Format(time.RFC3339)
+				}
+				fmt.Printf("%d\t%s\t%s\tcreated %s\t%s\n", id, name, role, created.UTC().Format(time.RFC3339), last)
+			}
+			return rows.Err()
+		})
+	}
 	if *name == "" {
 		return errors.New("token: -name is required")
 	}

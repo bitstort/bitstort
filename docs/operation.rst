@@ -240,6 +240,32 @@ admin
     also changes the tenant's settings, people, tokens and certificate
     authorities.
 
+API tokens
+----------
+
+A program talks to the server with an API token: a pipeline, a script,
+the command-line client. An admin creates one under Settings, with a
+name and a role; it is shown once, and the server keeps a hash of it.
+::
+
+    bitstort token ci operator
+    bitstort token list
+    bitstort token delete 4
+
+The list shows each token's name, role, and when it was last used: a
+token nobody has used for a year is one to delete. A deleted token is
+refused from the next request on. Give each program a token of its own,
+so that one can be replaced without the others, and delete a token when
+somebody who knew it leaves; the audit log names the token behind each
+action.
+
+The provider's tokens are made, listed and deleted on the command line
+of the server::
+
+    bitstortd token -name ops
+    bitstortd token -list
+    bitstortd token -remove 2
+
 People
 ------
 

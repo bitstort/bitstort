@@ -584,6 +584,17 @@ next to &lt;the&gt; door</p>`)
 	}
 	e.want(200, "GET", "/api/v1/tenants/acme/devices", "Bearer "+token[1], nil)
 	e.want(403, "POST", "/api/v1/tenants/acme/devices", "Bearer "+token[1], map[string]any{"controller_id": "dev3"})
+	// The settings list the token, and deleting it there ends it.
+	_, body = admin.get("/ui/t/acme/settings")
+	listed := regexp.MustCompile(`<td>ci</td><td>viewer</td>[\s\S]*?name="token" value="(\d+)"`).FindStringSubmatch(body)
+	if listed == nil || strings.Contains(body, token[1]) {
+		t.Fatalf("the token in the settings:\n%s", body)
+	}
+	if _, body = admin.post("/ui/t/acme/do/token-delete", url.Values{"csrf": {csrf}, "token": {listed[1]},
+		"back": {"/ui/t/acme/settings"}}); !strings.Contains(body, "The token is deleted") || strings.Contains(body, "<td>ci</td><td>viewer</td>") {
+		t.Fatalf("after deleting the token:\n%s", body)
+	}
+	e.want(401, "GET", "/api/v1/tenants/acme/devices", "Bearer "+token[1], nil)
 	admin.post("/ui/t/acme/do/tenant-edit", url.Values{"csrf": {csrf}, "polling_seconds": {"120"}, "auth_target_token": {"on"},
 		"back": {"/ui/t/acme/settings"}})
 	if s := e.want(200, "GET", "/api/v1/tenants/acme", api, nil).json(t); s["polling_seconds"] != float64(120) || s["auth_gateway_token"] != false {
