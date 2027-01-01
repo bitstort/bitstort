@@ -71,7 +71,8 @@ const usage = `usage: bitstort <command>
   release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, or a Yocto .spdx.tar.zst
   release packages ID [TEXT]            the packages its SBOM names
   release vulnerabilities ID [TEXT]     the vulnerabilities its SBOM records as fixed or not affecting it
-  release cves [-all] ID [TEXT]         the vulnerabilities the check against the database found in it
+  release cves [-all] ID [TEXT]         the vulnerabilities the check against the database found in it;
+                                        TEXT is words, !WORD leaves out
   cves [-installed] [TEXT]              the open vulnerabilities of all releases, with the devices that run them
   release compare OLD NEW               what changes in the software from one release to another
   software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them;

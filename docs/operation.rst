@@ -972,7 +972,13 @@ vulnerabilities of all releases with the devices that run them::
 
     bitstort release cves 12
     bitstort release cves -all 12 openssl
+    bitstort release cves 12 '!linux-raspberrypi !ffmpeg'
     bitstort cves -installed
+
+The search takes several words, which all have to be in the identifier
+or the name of the software, and a word with ``!`` before it leaves
+out what has it. One piece of software can have most of the entries,
+as a rule the kernel: ``!linux`` hides it and shows the rest.
 
 When the check finds something new in a release, the audit log gets one
 event ``vulnerability.found`` for that release, with how many are new,

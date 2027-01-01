@@ -627,7 +627,7 @@ paths:
       - {name: release, in: path, required: true, schema: {type: string}}
     get:
       summary: "What the check against the database of vulnerabilities found in the release: id, component, version, severity, score, summary, state (open, fixed, not_affected), found_at"
-      description: "Role: viewer. Only with the tenant's cve_check on, on a server that checks; the release's own description has the summary as cve_check (checked_at, open, critical, high, handled, components_not_checked), with checked_at null while the release waits for its first comparison. The server asks the National Vulnerability Database by product and compares the version in the SBOM's CPE name with the ranges named there. state is open unless the SBOM itself records the vulnerability as fixed or not_affected. ?state= open (default), fixed, not_affected or all; ?q= leaves those with the text in their id or the name of the software. The worst first, in pages: ?limit=N, ?offset=M, header X-Total-Count."
+      description: "Role: viewer. Only with the tenant's cve_check on, on a server that checks; the release's own description has the summary as cve_check (checked_at, open, critical, high, handled, components_not_checked), with checked_at null while the release waits for its first comparison. The server asks the National Vulnerability Database by product and compares the version in the SBOM's CPE name with the ranges named there. state is open unless the SBOM itself records the vulnerability as fixed or not_affected. ?state= open (default), fixed, not_affected or all; ?q= searches the id and the name of the software: several words all have to be found, and a word with ! before it leaves out what has it (q=!linux). The worst first, in pages: ?limit=N, ?offset=M, header X-Total-Count."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -638,7 +638,7 @@ paths:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
       summary: "The open vulnerabilities over all releases of the tenant, the worst first"
-      description: "Role: viewer. One entry for each vulnerability: id, severity, score, summary, components, releases (id, name, version, devices) and devices, the number of devices that run one of those releases. ?installed=true leaves those in a release that a device runs, ?q= those with the text in their id or the name of the software. In pages: ?limit=N, ?offset=M, header X-Total-Count."
+      description: "Role: viewer. One entry for each vulnerability: id, severity, score, summary, components, releases (id, name, version, devices) and devices, the number of devices that run one of those releases. ?installed=true leaves those in a release that a device runs, ?q= searches as for a release, with ! to leave out. In pages: ?limit=N, ?offset=M, header X-Total-Count."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

@@ -66,7 +66,7 @@
 {{if eq .Data.show "cves"}}
 <form method="get" action="{{$back}}" class="row">
   <input type="hidden" name="show" value="cves">
-  <label>Search <input name="q" value="{{.Data.q}}" placeholder="CVE-2026-1234, or the name of the software"></label>
+  <label>Search <input name="q" value="{{.Data.q}}" size="40" placeholder="openssl, CVE-2026, or !linux to leave software out"></label>
   <label>Show <select name="state">
     <option value="open">open</option>
     <option value="all"{{if eq .Data.state "all"}} selected{{end}}>all</option>
@@ -82,6 +82,7 @@
 </table>
 {{else}}<p class="muted">None.</p>{{end}}
 {{template "pager" .Data.pager}}
+<p class="hint">The search takes several words, and all have to be in the identifier or the name of the software. A word with <code>!</code> before it leaves out: <code>!linux-raspberrypi</code> hides the kernel, <code>!linux !ffmpeg CVE-2026</code> shows this year's without those two.</p>
 <p class="hint">Found by comparing the versions in the SBOM with the versions the database names as vulnerable, so it is as good as the names in the SBOM: a fix that the build applied as a patch without recording it shows as open, and software without a CPE name is not looked at. Where the database says a vulnerability needs a certain system or a second piece of software, that condition is not looked at, and the vulnerability is listed.</p>
 <p class="hint">This product uses the NVD API but is not endorsed or certified by the NVD.</p>
 {{else if eq .Data.show "vulnerabilities"}}

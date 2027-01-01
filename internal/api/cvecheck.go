@@ -622,9 +622,29 @@ func (m *mgmtCtx) cveSummary(releaseID int64) (map[string]any, error) {
 	}, nil
 }
 
+// cveSearch adds a search to a condition. The text is words: each is
+// looked for in the identifier and in the name of the software, and all
+// have to be found. A word with ! before it excludes: "!linux" leaves
+// out what has "linux" in either, so that the many entries of one piece
+// of software do not hide the rest.
+func cveSearch(text, table, where string, args []any) (string, []any) {
+	for _, word := range strings.Fields(text) {
+		not := ""
+		if strings.HasPrefix(word, "!") {
+			word, not = word[1:], "NOT "
+		}
+		if word == "" {
+			continue
+		}
+		args = append(args, likePattern(word))
+		where += fmt.Sprintf(` AND %[1]s(%[2]sid ILIKE $%[3]d OR %[2]scomponent ILIKE $%[3]d)`, not, table, len(args))
+	}
+	return where, args
+}
+
 // listReleaseCVEs lists what the check found for a release, the worst
 // first: ?state= open (the default), fixed, not_affected or all, ?q=
-// searches in the identifier and the name of the software.
+// searches in the identifier and the name of the software: see cveSearch.
 func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	id, _, err := m.releaseSBOM()
 	if err != nil {
@@ -645,10 +665,7 @@ func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	default:
 		return 0, nil, errf(http.StatusBadRequest, "state is open, fixed, not_affected or all")
 	}
-	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
-		args = append(args, likePattern(text))
-		where += fmt.Sprintf(` AND (id ILIKE $%[1]d OR component ILIKE $%[1]d)`, len(args))
-	}
+	where, args = cveSearch(m.r.URL.Query().Get("q"), "", where, args)
 	if err := m.count(`SELECT 1 FROM release_cves WHERE `+where, args...); err != nil {
 		return 0, nil, err
 	}
@@ -692,10 +709,7 @@ func (s *Server) listCVEs(m *mgmtCtx) (int, any, error) {
 	if m.r.URL.Query().Get("installed") == "true" {
 		where += ` AND EXISTS (SELECT 1 FROM devices d WHERE d.installed_release_id = c.release_id)`
 	}
-	if text := strings.TrimSpace(m.r.URL.Query().Get("q")); text != "" {
-		args = append(args, likePattern(text))
-		where += ` AND (c.id ILIKE $1 OR c.component ILIKE $1)`
-	}
+	where, args = cveSearch(m.r.URL.Query().Get("q"), "c.", where, args)
 	from := ` FROM release_cves c JOIN releases r ON r.id = c.release_id WHERE ` + where
 	if err := m.count(`SELECT 1`+from+` GROUP BY c.id`, args...); err != nil {
 		return 0, nil, err

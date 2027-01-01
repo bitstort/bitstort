@@ -174,6 +174,19 @@ func TestCVECheck(t *testing.T) {
 	if got := open(p+"/cves?q=busybox", api); got != "CVE-2026-2001" {
 		t.Fatalf("search: %s", got)
 	}
+	// Left out, and several words.
+	if got := open(p+"/cves?q="+url.QueryEscape("!openssl"), api); got != "CVE-2026-2001" {
+		t.Fatalf("without openssl: %s", got)
+	}
+	if got := open(p+"/cves?state=all&q="+url.QueryEscape("openssl !CVE-2026-1001"), api); got != "CVE-2026-1005" {
+		t.Fatalf("openssl without one: %s", got)
+	}
+	if got := open(p+"/cves?q="+url.QueryEscape("!openssl !busybox"), api); got != "" {
+		t.Fatalf("without both: %s", got)
+	}
+	if got := open(base+"/cves?q="+url.QueryEscape("! !BUSY"), api); got != "CVE-2026-1001" {
+		t.Fatalf("the tenant's without busybox: %s", got)
+	}
 	e.want(400, "GET", p+"/cves?state=unknown", api, nil)
 	first := e.list(p+"/cves", api)[0]
 	if first["component"] != "openssl" || first["version"] != "3.0.1" || first["severity"] != "CRITICAL" || first["score"] != 9.8 ||
