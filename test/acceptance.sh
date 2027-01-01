@@ -749,7 +749,13 @@ EOF
 	step "native protocol: a failing update is reported with the device's log"
 	RELEASE="$("$WORK/bitstort" release create image bad-native | jq -r .id)"
 	"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-bad.swu" >/dev/null
+	# The deployment is made while the device is away, and the device
+	# comes back as one that restarted into a tested software. It must
+	# get the deployment and fail at it: the restart is not its result,
+	# and reporting "success" for it would end it as installed.
+	stop_swupdate
 	ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+	start_native "-c 2"
 	wait_for 30 "the failure" deployment_now error
 	"$WORK/bitstort" deployment show "$ACTION" | jq -e '.log | length > 0' >/dev/null ||
 		fail "the failed deployment has no log of the device"

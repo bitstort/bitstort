@@ -162,10 +162,10 @@ func TestEnrolment(t *testing.T) {
 	release, _ := e.release("acme", api, "1.0")
 	action := e.deploy("acme", api, "dev1", release)
 	d, nonce := e.enrol("acme", "dev1", key)
-	if w := d.recv("welcome"); jsonNumber(w["open"].(float64)) != action {
-		t.Fatalf("welcome: %v", w)
+	if w := d.recv("welcome"); w["open"] != nil {
+		t.Fatalf("welcome names a deployment the device never got: %v", w)
 	}
-	if dep := d.recv("deploy"); len(dep["artifacts"].([]any)) != 1 {
+	if dep := d.recv("deploy"); len(dep["artifacts"].([]any)) != 1 || jsonNumber(dep["deployment"].(float64)) != action {
 		t.Fatalf("deploy: %v", dep)
 	}
 	if dev := e.want(200, "GET", base+"/devices/dev1", api, nil).json(t); dev["protocol"] != "native" || dev["ustate"] != "ok" {

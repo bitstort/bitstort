@@ -261,7 +261,11 @@ func (c *nativeConn) run(ctx context.Context, first *msgIn) (websocket.StatusCod
 			return err
 		}
 		act, ok, err := c.s.currentAction(ctx, tx, c.tenant.ID, c.dev.ID)
-		if ok {
+		if err != nil || !ok {
+			return err
+		}
+		worked, err := workedOn(ctx, tx, act)
+		if worked {
 			open = &act.ID
 		}
 		return err
@@ -446,6 +450,26 @@ func (c *nativeConn) storeHello(ctx context.Context, tx pgx.Tx, m msgIn) error {
 		swupdate = $5, attributes = $6, request_attributes = false WHERE id = $1`,
 		c.dev.ID, m.Ustate, cleanText(m.Slot, 64), m.Bootcount, cleanText(m.SWUpdate, 64), raw)
 	return err
+}
+
+// workedOn says whether the device began a deployment: it said that it
+// downloads, installs or has installed it. Only such a deployment is named
+// in welcome, because a device that restarted into a new software and
+// kept no number reports its result for the one that is named. One that
+// was made but never sent, or sent and not begun, is not what the device
+// restarted into: named, it would end as installed without a download.
+func workedOn(ctx context.Context, tx pgx.Tx, act ddiAction) (bool, error) {
+	switch act.Status {
+	case "running":
+		return true, nil
+	case "canceling":
+		// Being cancelled, from whatever it was before: the history says.
+		var began bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM action_status WHERE action_id = $1
+			AND source = 'device' AND execution IN ('downloading', 'installing', 'installed'))`, act.ID).Scan(&began)
+		return began, err
+	}
+	return false, nil
 }
 
 // sync sends the device the deployment or the cancel that is open for it,

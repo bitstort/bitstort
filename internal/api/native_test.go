@@ -251,10 +251,11 @@ func TestNativeUpdate(t *testing.T) {
 		t.Fatalf("another device's deployment: %s", s)
 	}
 
-	// A deployment made while the device was away is sent after welcome.
+	// A deployment made while the device was away is sent after welcome,
+	// and not named in it: the device has not begun it.
 	d2, welcome := e.connect("acme", "dev2", other, nil)
-	if welcome["open"] == nil {
-		t.Fatalf("welcome with an open deployment: %v", welcome)
+	if welcome["open"] != nil {
+		t.Fatalf("welcome names a deployment the device never got: %v", welcome)
 	}
 	d2.recv("deploy")
 
@@ -387,5 +388,64 @@ func TestNativeCancelDuringRestart(t *testing.T) {
 	d.status(987654321, "installing")
 	if code := d.closed(); code != closeProtocol {
 		t.Fatalf("progress of a deployment that is gone: close code %d", code)
+	}
+}
+
+// A device that restarted into a tested software and kept no number
+// reports the result for the deployment welcome names. One that was made
+// while it was away, or that it has not begun, is not that deployment.
+func TestNativeWelcomeNamesOnlyWhatWasBegun(t *testing.T) {
+	e := newEnv(t)
+	e.hub()
+	api := e.tenant("acme")
+	token := e.device("acme", api, "dev1")
+	release, _ := e.release("acme", api, "1.0")
+
+	// Made while the device is away: pending.
+	id := e.deploy("acme", api, "dev1", release)
+	d, welcome := e.connect("acme", "dev1", token, map[string]any{"ustate": "testing"})
+	if welcome["open"] != nil {
+		t.Fatalf("welcome names a deployment that was never sent: %v", welcome)
+	}
+	number := d.recv("deploy")["deployment"]
+	if s := e.deploymentStatus("acme", api, id); s != "pending" {
+		t.Fatalf("the deployment after the welcome: %s", s)
+	}
+
+	// Received, and the device restarts before it begins: still not named.
+	d.status(number, "received")
+	d.ws.Close(websocket.StatusNormalClosure, "restart")
+	d, welcome = e.connect("acme", "dev1", token, map[string]any{"ustate": "testing"})
+	if welcome["open"] != nil {
+		t.Fatalf("welcome names a deployment the device did not begin: %v", welcome)
+	}
+	d.recv("deploy")
+
+	// Begun: now it is what the device restarts into.
+	d.status(number, "downloading", "progress", 10)
+	d.ws.Close(websocket.StatusNormalClosure, "restart")
+	d, welcome = e.connect("acme", "dev1", token, map[string]any{"ustate": "testing"})
+	if welcome["open"] != number {
+		t.Fatalf("welcome after the device began: %v, want %v", welcome, number)
+	}
+	d.recv("deploy")
+	d.status(number, "success")
+	d.recv("ack")
+	if s := e.deploymentStatus("acme", api, id); s != "finished" {
+		t.Fatalf("the deployment at the end: %s", s)
+	}
+
+	// Cancelled before the device began: the cancel comes, no name.
+	id = e.deploy("acme", api, "dev1", release)
+	number = d.recv("deploy")["deployment"]
+	d.status(number, "received")
+	d.ws.Close(websocket.StatusNormalClosure, "restart")
+	e.want(200, "POST", "/api/v1/tenants/acme/deployments/"+id+"/cancel", api, nil)
+	d, welcome = e.connect("acme", "dev1", token, map[string]any{"ustate": "testing"})
+	if welcome["open"] != nil {
+		t.Fatalf("welcome names a cancelled deployment the device did not begin: %v", welcome)
+	}
+	if c := d.recv("cancel"); c["deployment"] != number {
+		t.Fatalf("cancel: %v", c)
 	}
 }

@@ -156,9 +156,13 @@ Messages of the server
     the device sends none. A change of this reaches a device when it
     connects the next time.
 
-    ``open`` is the deployment the server considers open for this device,
-    if any: the oldest one, so a deployment that is being cancelled comes
-    before one that was made after it. After a restart the device's
+    ``open`` is the deployment the device was working on, if any: the
+    oldest one that is not ended, provided the device said that it
+    downloads, installs or has installed it. A deployment that is being
+    cancelled comes before one that was made after it. A deployment the
+    device has not begun is not named, also when it was made while the
+    device was away: it comes with ``deploy`` after the ``welcome``, and
+    the restart is not its result. After a restart the device's
     ``ustate`` is the result of a deployment: with ``testing`` the device
     reports ``success``, with ``failed`` it reports ``failure``. The
     deployment is the one whose number the device stored when it began to
