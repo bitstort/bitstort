@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -192,6 +193,8 @@ type Tenant struct {
 	// messages; empty for none.
 	AlertWebhookURL    string
 	AlertWebhookSecret string
+	// WebhookEvents is what the tenant is told of: see WebhookClasses.
+	WebhookEvents []string
 	// LogoAt is when the tenant's own logo was set; nil without one.
 	LogoAt *time.Time
 }
@@ -201,7 +204,7 @@ const tenantColumns = `id, name, display_name, status, polling_seconds, auth_tar
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
 	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
-	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval, max_concurrent_updates`
+	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval, max_concurrent_updates, webhook_events`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
@@ -209,7 +212,8 @@ func scanTenant(row pgx.Row) (Tenant, error) {
 		&t.AuthGatewayToken, &t.GatewayTokenHash, &t.MaxDevices, &t.MaxStorageBytes, &t.AuthCertificate, &t.AuthDeviceKey,
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
 		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays,
-		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval, &t.MaxConcurrentUpdates)
+		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval, &t.MaxConcurrentUpdates,
+		&t.WebhookEvents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -253,8 +257,57 @@ func Audit(ctx context.Context, tx pgx.Tx, tenantID int64, actor, event string, 
 	if tenantID != 0 {
 		tenant = &tenantID
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO audit_log (tenant_id, actor, event, detail) VALUES ($1, $2, $3, $4)`,
-		tenant, actor, event, body)
+	if _, err = tx.Exec(ctx, `INSERT INTO audit_log (tenant_id, actor, event, detail) VALUES ($1, $2, $3, $4)`,
+		tenant, actor, event, body); err != nil {
+		return err
+	}
+	// What a tenant can be told of is told from here, so that the
+	// webhook and the audit log say the same.
+	classes := webhookClasses(event)
+	if tenantID == 0 || classes == nil {
+		return nil
+	}
+	payload := map[string]any{"by": actor}
+	for k, v := range detail {
+		payload[k] = v
+	}
+	return QueueWebhook(ctx, tx, tenantID, event, classes, payload)
+}
+
+// WebhookClasses are the kinds of events a tenant can have posted to its
+// webhook.
+var WebhookClasses = []string{"alerts", "rollouts", "deployments", "deployment_failures", "devices"}
+
+// webhookClasses says which of a tenant's choices make the server post an
+// event of the audit log; nil for an event that is never posted. Alerts
+// are not in here: they are queued where they are raised.
+func webhookClasses(event string) []string {
+	switch {
+	case strings.HasPrefix(event, "rollout."):
+		return []string{"rollouts"}
+	case event == "deployment.error":
+		return []string{"deployments", "deployment_failures"}
+	case event == "deployment.finished", event == "deployment.canceled":
+		return []string{"deployments"}
+	case event == "enrolment.requested":
+		return []string{"devices"}
+	}
+	return nil
+}
+
+// QueueWebhook writes a message for the tenant's webhook, if the tenant
+// has one now and chose one of the classes; nil classes is a message
+// that is sent whatever was chosen. It is sent afterwards, by the engine.
+func QueueWebhook(ctx context.Context, tx pgx.Tx, tenantID int64, event string, classes []string,
+	payload map[string]any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO webhook_deliveries (tenant_id, event, payload)
+		SELECT id, $2, $3::jsonb || jsonb_build_object('event', $2::text, 'tenant', name)
+		FROM tenants WHERE id = $1 AND alert_webhook_url <> ''
+			AND ($4::text[] IS NULL OR webhook_events && $4::text[])`, tenantID, event, raw, classes)
 	return err
 }
 

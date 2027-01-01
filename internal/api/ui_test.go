@@ -595,6 +595,17 @@ next to &lt;the&gt; door</p>`)
 		t.Fatalf("after deleting the token:\n%s", body)
 	}
 	e.want(401, "GET", "/api/v1/tenants/acme/devices", "Bearer "+token[1], nil)
+	// What the webhook tells of is ticked in the settings: alerts at
+	// first, then what the form sends.
+	if !strings.Contains(body, `name="events" value="alerts" checked>`) || strings.Contains(body, `value="rollouts" checked>`) {
+		t.Fatalf("the boxes of the webhook:\n%s", body)
+	}
+	if _, body = admin.post("/ui/t/acme/do/webhook-set", url.Values{"csrf": {csrf}, "url": {"https://hooks.example.com/x"},
+		"events": {"rollouts", "devices"}, "back": {"/ui/t/acme/settings"}}); !strings.Contains(body, `value="rollouts" checked>`) ||
+		!strings.Contains(body, `value="devices" checked>`) || strings.Contains(body, `value="alerts" checked>`) ||
+		!strings.Contains(body, "<code>https://hooks.example.com/x</code>") {
+		t.Fatalf("the settings after the choice for the webhook:\n%s", body)
+	}
 	// The page of a rollout offers its record, which a logged-in person gets.
 	admin.mustGet("/ui/t/acme/rollouts/1", `href="/api/v1/tenants/acme/rollouts/1/record?format=csv"`)
 	if code, record := admin.get("/api/v1/tenants/acme/rollouts/1/record"); code != 200 || !strings.Contains(record, `"record": "rollout"`) ||

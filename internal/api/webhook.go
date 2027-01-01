@@ -27,11 +27,13 @@ import (
 	"bitstort/internal/store"
 )
 
-// The alert webhook: a tenant names an address, and the server posts each
-// alert that is raised or cleared to it, as JSON.
+// The webhook: a tenant names an address, and the server posts to it, as
+// JSON, what the tenant chose: alerts that are raised or cleared, what
+// happens to rollouts, deployments that ended, devices that wait to be
+// accepted (store.WebhookClasses).
 //
-// A message is written to webhook_deliveries in the transaction of the
-// alert and sent afterwards by the engine, a few times if need be. The
+// A message is written to webhook_deliveries in the transaction of what
+// it tells of and sent afterwards by the engine, a few times if need be. The
 // address is chosen by a tenant, so the server does not call just
 // anything: HTTPS only, and no address inside the server's own network,
 // unless the provider allows that (BITSTORT_WEBHOOK_ALLOW_PRIVATE).
@@ -83,35 +85,53 @@ func publicAddr(ip netip.Addr) bool {
 	return true
 }
 
-// putAlertWebhook sets the address and the secret: {"url": "...",
-// "secret": "..."}. An empty url switches the webhook off and forgets the
-// secret; without "secret" the stored one is kept.
+// putAlertWebhook sets the address, the secret and what is posted:
+// {"url": "...", "secret": "...", "events": ["alerts", "rollouts"]}.
+// What is left out stays as it is. An empty url switches the webhook off
+// and forgets the secret.
 func (s *Server) putAlertWebhook(m *mgmtCtx) (int, any, error) {
 	var in struct {
-		URL    string  `json:"url"`
-		Secret *string `json:"secret"`
+		URL    *string   `json:"url"`
+		Secret *string   `json:"secret"`
+		Events *[]string `json:"events"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
 	}
-	in.URL = strings.TrimSpace(in.URL)
-	secret := m.tenant.AlertWebhookSecret
+	address, secret, events := m.tenant.AlertWebhookURL, m.tenant.AlertWebhookSecret, m.tenant.WebhookEvents
+	if in.URL != nil {
+		address = strings.TrimSpace(*in.URL)
+	}
 	if in.Secret != nil {
 		secret = *in.Secret
 	}
-	if in.URL == "" {
+	if in.Events != nil {
+		events = []string{}
+		for _, c := range store.WebhookClasses {
+			if slices.Contains(*in.Events, c) {
+				events = append(events, c)
+			}
+		}
+		for _, c := range *in.Events {
+			if !slices.Contains(store.WebhookClasses, c) {
+				return 0, nil, errf(http.StatusBadRequest, "events are of "+strings.Join(store.WebhookClasses, ", "))
+			}
+		}
+	}
+	if address == "" {
 		secret = ""
-	} else if err := s.checkWebhookURL(in.URL); err != nil {
+	} else if err := s.checkWebhookURL(address); err != nil {
 		return 0, nil, err
 	}
 	if secret != "" && (len(secret) < 16 || len(secret) > 200) {
 		return 0, nil, errf(http.StatusBadRequest, "secret is 16 to 200 characters, or empty for messages without a signature")
 	}
-	if _, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET alert_webhook_url = $2, alert_webhook_secret = $3 WHERE id = $1`,
-		m.tenant.ID, in.URL, secret); err != nil {
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE tenants SET alert_webhook_url = $2, alert_webhook_secret = $3,
+		webhook_events = $4 WHERE id = $1`, m.tenant.ID, address, secret, events); err != nil {
 		return 0, nil, err
 	}
-	out := map[string]any{"alert_webhook_url": in.URL, "alert_webhook_signed": secret != ""}
+	out := map[string]any{"alert_webhook_url": address, "alert_webhook_signed": secret != "",
+		"alert_webhook_events": events}
 	return http.StatusOK, out, m.audit("alert_webhook.changed", out)
 }
 
@@ -125,21 +145,14 @@ func (s *Server) testAlertWebhook(m *mgmtCtx) (int, any, error) {
 	return http.StatusAccepted, map[string]any{"queued": true}, err
 }
 
-// queueWebhook writes a message for the tenant's webhook, if it has one
-// now: what the caller knows of the tenant may be older.
+// queueWebhook writes a message about an alert for the tenant's webhook,
+// or the message of a test, which is sent whatever the tenant chose.
 func queueWebhook(ctx context.Context, tx pgx.Tx, tenant store.Tenant, event string, detail map[string]any) error {
-	payload := map[string]any{}
-	for k, v := range detail {
-		payload[k] = v
+	classes := []string{"alerts"}
+	if event == "test" {
+		classes = nil
 	}
-	payload["event"], payload["tenant"] = event, tenant.Name
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO webhook_deliveries (tenant_id, event, payload)
-		SELECT id, $2, $3 FROM tenants WHERE id = $1 AND alert_webhook_url <> ''`, tenant.ID, event, raw)
-	return err
+	return store.QueueWebhook(ctx, tx, tenant.ID, event, classes, detail)
 }
 
 // webhookClient makes the calls. It follows no redirect and uses no proxy,

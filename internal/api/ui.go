@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,12 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 		"sysinfo": uiSystemInfo,
 		// has: a value was given, even if it is 0.
-		"has":  func(v any) bool { return v != nil },
+		"has": func(v any) bool { return v != nil },
+		// in says whether a list of the API has a value.
+		"in": func(list any, v string) bool {
+			l, _ := list.([]any)
+			return slices.Contains(l, any(v))
+		},
 		"open": func(status string) bool { return status == "pending" || status == "retrieved" || status == "running" },
 		"ops": func(status string) []string {
 			return map[string][]string{
@@ -1111,7 +1117,8 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = s.call(r, "admin", s.patchTenant, edit)
 	case "webhook-set":
-		body := map[string]any{"url": f("url")}
+		// Every box of the form is sent: none ticked is nothing posted.
+		body := map[string]any{"url": f("url"), "events": append([]string{}, r.PostForm["events"]...)}
 		// An empty field keeps the secret that is stored.
 		if f("secret") != "" {
 			body["secret"] = f("secret")

@@ -299,6 +299,9 @@ func tenantJSON(t store.Tenant) map[string]any {
 		// Where alerts are posted to; the secret is never shown.
 		"alert_webhook_url":    t.AlertWebhookURL,
 		"alert_webhook_signed": t.AlertWebhookSecret != "",
+		// What is posted there: alerts, rollouts, deployments,
+		// deployment_failures, devices.
+		"alert_webhook_events": t.WebhookEvents,
 		// When the tenant's own logo was set; null without one.
 		"logo_at": t.LogoAt,
 		// For an identity provider that does not mark addresses as

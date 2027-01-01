@@ -1432,15 +1432,46 @@ device's page. ::
 - Deleting a rule removes its alerts; deleting a group removes the
   rules made for it. A tenant has at most 100 rules.
 
-Telling somebody about an alert
--------------------------------
+Telling another system: the webhook
+-----------------------------------
 
-A tenant can name an address, and the server posts every alert that is
-raised or cleared to it. An admin sets it in the settings or with::
+A tenant can name an address, and the server posts to it what happens:
+alerts, rollouts, deployments that ended, devices that wait to be
+accepted. A ticket system or a chat can be fed this way. An admin sets
+it in the settings or with::
 
     bitstort alert webhook https://hooks.example.com/bitstort "a secret of 16 characters or more"
+    bitstort alert webhook events alerts,rollouts,deployment_failures
     bitstort alert webhook test
     bitstort alert webhook off
+
+What is posted is chosen by the tenant. A new webhook has ``alerts``
+only.
+
+``alerts``
+  ``alert.raised`` and ``alert.cleared``.
+
+``rollouts``
+  What happens to a rollout: ``rollout.created``,
+  ``rollout.approval_requested``, ``rollout.approved``,
+  ``rollout.denied``, ``rollout.scheduled``, ``rollout.started``,
+  ``rollout.paused``, ``rollout.resumed``, ``rollout.step.timeout``,
+  ``rollout.finished``, ``rollout.stopped``, ``rollout.rolled_back``,
+  ``rollout.again``, ``rollout.deleted``. The one to watch is
+  ``rollout.paused`` with ``"by": "server"``: the server stopped at a
+  step, and ``note`` says why.
+
+``deployment_failures``
+  ``deployment.error``: a device reported that the installation failed.
+
+``deployments``
+  Every deployment that ended: ``deployment.finished``,
+  ``deployment.error``, ``deployment.canceled``. This is one message for
+  each device, so a rollout to 10000 devices is 10000 messages.
+
+``devices``
+  ``enrolment.requested``: a device came with a key nobody accepted
+  yet, see `Device keys`_.
 
 The message is JSON::
 
@@ -1448,29 +1479,34 @@ The message is JSON::
      "metric": "temp_c", "op": "above", "threshold": 80, "value": 91.5,
      "id": 17, "at": "2026-12-28T14:03:11Z"}
 
-- ``event`` is ``alert.raised``, ``alert.cleared`` (with ``cleared_by``:
-  ``sample``, or who cleared it) or ``test``. It is also in the header
-  ``X-Bitstort-Event``.
+    {"event": "rollout.paused", "tenant": "acme", "by": "server",
+     "rollout": 12, "note": "Step 2: 3 of 10 devices failed, more than 20 %.",
+     "id": 18, "at": "2026-12-28T14:09:40Z"}
+
+    {"event": "deployment.error", "tenant": "acme", "by": "device:dev42",
+     "device": "dev42", "deployment": 311, "release": 7,
+     "id": 19, "at": "2026-12-28T14:09:41Z"}
+
+- ``event`` is also in the header ``X-Bitstort-Event``. Besides the
+  events above there is ``test``, which is sent whatever was chosen.
+- For everything but alerts the message is the entry of the audit log:
+  ``by`` is who did it (``user:…``, ``token:…``, ``device:…`` or
+  ``server``), and the other fields are the entry's details. Rollouts,
+  deployments and releases are named by their numbers. An alert that was
+  cleared has ``cleared_by``: ``sample``, or who cleared it.
 - With a secret the header ``X-Bitstort-Signature`` is ``sha256=``
   followed by the HMAC-SHA256 of the body with the secret, in hex. The
   receiver should check it: the address alone does not say who calls.
   The secret is never shown again; saving the address without a secret
   keeps the stored one.
-- A message is sent within a few seconds, after the alert is stored: a
-  slow receiver holds up no device. An answer other than 2xx, or none
-  within 10 seconds, is a failure. A message is tried three times, a
-  minute and then four minutes apart; after that it is given up and the
-  audit log has ``alert_webhook.failed`` with the reason.
-- Messages are sent in the order of the alerts, but one that is tried
-  again can arrive after a later one, and in rare cases twice: ``id``
-  and ``at`` tell them apart.
-- The server calls only what a hosted server may call: ``https://``
-  addresses on the public internet. An address in a private, loopback
-  or link-local range is refused, when it is set and again when the
-  name is resolved for the call, and a redirect is not followed. For a
-  server inside one company's network the provider can allow such
-  addresses, and plain ``http://``, with
-  ``BITSTORT_WEBHOOK_ALLOW_PRIVATE=true``.
+- A message is sent within a few seconds, after what it tells of is
+  stored: a slow receiver holds up no device. An answer other than 2xx,
+  or none within 10 seconds, is a failure. A message is tried three
+  times, a minute and then four minutes apart; after that it is given up
+  and the audit log has ``alert_webhook.failed`` with the reason.
+- Messages are sent in the order of what happened, at most 50 in one
+  go, but one that is tried again can arrive after a later one, and in
+  rare cases twice: ``id`` and ``at`` tell them apart.
 
 There is no e-mail: something that turns the message into a mail, a
 chat message or a page is what the address is for.

@@ -519,7 +519,7 @@ func actionClosed(ctx context.Context, tx pgx.Tx, tenantID int64, dev ddiDevice,
 		return err
 	}
 	if err := store.Audit(ctx, tx, tenantID, "device:"+dev.ControllerID, "deployment."+status,
-		map[string]any{"deployment": act.ID, "release": act.ReleaseID}); err != nil {
+		map[string]any{"deployment": act.ID, "release": act.ReleaseID, "device": dev.ControllerID}); err != nil {
 		return err
 	}
 	if status == "error" {

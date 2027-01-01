@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -240,5 +241,91 @@ func TestAlertWebhookAddresses(t *testing.T) {
 		if got := publicAddr(netip.MustParseAddr(addr)); got != public {
 			t.Errorf("publicAddr(%s) = %v", addr, got)
 		}
+	}
+}
+
+// The webhook tells of what the tenant chose, and of nothing else.
+func TestWebhookEvents(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.WebhookAllowPrivate = true })
+	api := e.tenant("acme")
+	base := "/api/v1/tenants/acme"
+	rc := newReceiver(t)
+	tokens := map[string]string{"d0": e.device("acme", api, "d0"), "d1": e.device("acme", api, "d1")}
+	rel, _ := e.release("acme", api, "1.0")
+
+	// A new webhook tells of alerts only, as it did before there was a choice.
+	out := e.want(200, "PUT", base+"/alert-webhook", api, map[string]any{"url": rc.srv.URL}).json(t)
+	if got := fmt.Sprint(out["alert_webhook_events"]); got != "[alerts]" {
+		t.Fatalf("events of a new webhook: %s", got)
+	}
+	e.want(400, "PUT", base+"/alert-webhook", api, map[string]any{"events": []string{"rollouts", "everything"}})
+	// Without "url" the address stays.
+	out = e.want(200, "PUT", base+"/alert-webhook", api, map[string]any{"events": []string{"deployment_failures", "rollouts"}}).json(t)
+	if got := fmt.Sprint(out["alert_webhook_events"]); got != "[rollouts deployment_failures]" || out["alert_webhook_url"] != rc.srv.URL {
+		t.Fatalf("after the choice: %v", out)
+	}
+	if got := fmt.Sprint(e.want(200, "GET", base, api, nil).json(t)["alert_webhook_events"]); got != "[rollouts deployment_failures]" {
+		t.Fatalf("settings: %s", got)
+	}
+
+	// An alert is not told of now.
+	e.want(200, "PATCH", base, api, map[string]any{"metrics_seconds": 60})
+	e.want(201, "POST", base+"/alert-rules", api, map[string]any{"metric": "temp_c", "op": "above", "threshold": 80})
+	e.want(200, "POST", "/acme/controller/v1/d0/metrics", tokens["d0"], map[string]any{"values": map[string]any{"temp_c": 99}})
+
+	// A rollout: one device installs, one fails.
+	r := e.want(201, "POST", base+"/rollouts", api, map[string]any{"name": "spring", "release_id": rel}).json(t)
+	id := jsonNumber(r["id"].(float64))
+	e.want(200, "POST", base+"/rollouts/"+id+"/start", api, nil)
+	e.tick()
+	if !e.complete("acme", "d0", tokens["d0"], "success") || !e.complete("acme", "d1", tokens["d1"], "failure") {
+		t.Fatal("a device of the rollout got no deployment")
+	}
+	e.tick()
+	e.tick()
+	got := strings.Join(rc.events(), " ")
+	if !strings.HasPrefix(got, "rollout.created rollout.started deployment.error rollout.") ||
+		strings.Contains(got, "alert.") || strings.Contains(got, "deployment.finished") {
+		t.Fatalf("webhook calls: %q", got)
+	}
+	rc.mu.Lock()
+	created, started, failed, last := rc.got[0], rc.got[1], rc.got[2], rc.got[len(rc.got)-1]
+	rc.mu.Unlock()
+	if created["name"] != "spring" || created["tenant"] != "acme" || created["by"] != "token:ci" ||
+		jsonNumber(started["rollout"].(float64)) != id {
+		t.Fatalf("messages of the rollout: %v, %v", created, started)
+	}
+	if failed["device"] != "d1" || failed["by"] != "device:d1" || failed["deployment"] == nil || failed["release"] != rel {
+		t.Fatalf("message of the failed deployment: %v", failed)
+	}
+	if status := e.rollout(api, id)["status"]; last["event"] != "rollout."+status.(string) {
+		t.Fatalf("the rollout is %v, the last message %v", status, last)
+	}
+
+	// Every deployment that ended, and a key that waits.
+	e.want(200, "PUT", base+"/alert-webhook", api, map[string]any{"events": []string{"deployments", "devices"}})
+	n := len(rc.events())
+	e.deploy("acme", api, "d1", rel)
+	e.complete("acme", "d1", tokens["d1"], "success")
+	e.want(200, "PATCH", base, api, map[string]any{"auth_device_key": true})
+	e.hub()
+	ws, _ := e.enrol("acme", "box1", newTestKey(t))
+	ws.closed()
+	e.tick()
+	if got := strings.Join(rc.events()[n:], " "); got != "deployment.finished enrolment.requested" {
+		t.Fatalf("webhook calls: %q", got)
+	}
+	if m := rc.got[len(rc.got)-1]; m["fingerprint"] == nil || m["by"] != "device:box1" {
+		t.Fatalf("message of the key: %v", m)
+	}
+
+	// Nothing chosen: nothing told, but a test message gets through.
+	e.want(200, "PUT", base+"/alert-webhook", api, map[string]any{"events": []string{}})
+	n = len(rc.events())
+	e.deploy("acme", api, "d0", rel)
+	e.want(202, "POST", base+"/alert-webhook/test", api, nil)
+	e.tick()
+	if got := strings.Join(rc.events()[n:], " "); got != "test" {
+		t.Fatalf("webhook calls: %q", got)
 	}
 }
