@@ -18,6 +18,10 @@
   <label class="check"><input type="checkbox" name="auth_certificate"{{if $s.auth_certificate}} checked{{end}}> Accept device certificates of the authorities below; unknown devices register by their first poll</label>
   <label class="check"><input type="checkbox" name="auth_device_key"{{if $s.auth_device_key}} checked{{end}}> Accept device keys (native protocol); an unknown key waits under “Device keys” until it is accepted</label>
   <label class="check"><input type="checkbox" name="rollout_approval"{{if $s.rollout_approval}} checked{{end}}> Rollouts need an approval: the start of a rollout is asked for, and an admin approves or denies it</label>
+  {{if $s.cve_check_available}}<input type="hidden" name="cve_check_shown" value="1">
+  <label class="check"><input type="checkbox" name="cve_check"{{if $s.cve_check}} checked{{end}}> Check the releases for vulnerabilities that became known after they were built</label>
+  <p class="hint">For releases with an SBOM. The server asks the National Vulnerability Database (NVD) once a day what it knows of each piece of software, by the name of the software without its version, and compares the versions itself. The names of your software leave the server that way; nothing else does.</p>
+  {{else}}<p class="hint">This server does not check releases for vulnerabilities that became known after they were built. Whoever runs it can switch that on.</p>{{end}}
   <button>Save</button>
 </form>
 <form method="post" action="/ui/t/{{$t}}/do/gateway-token">
@@ -66,6 +70,7 @@
   <label class="check"><input type="checkbox" name="events" value="deployment_failures"{{if in $e "deployment_failures"}} checked{{end}}> Deployments that failed</label>
   <label class="check"><input type="checkbox" name="events" value="deployments"{{if in $e "deployments"}} checked{{end}}> Every deployment that ended: installed, failed or cancelled. One message for each device</label>
   <label class="check"><input type="checkbox" name="events" value="devices"{{if in $e "devices"}} checked{{end}}> Devices whose key waits to be accepted</label>
+  {{if $s.cve_check_available}}<label class="check"><input type="checkbox" name="events" value="vulnerabilities"{{if in $e "vulnerabilities"}} checked{{end}}> Vulnerabilities found in a release by the check against the database. One message for each release</label>{{end}}
   <button>Save</button>
 </form>
 {{if $s.alert_webhook_url}}<form method="post" action="/ui/t/{{$t}}/do/webhook-test">

@@ -52,6 +52,16 @@
 </div>
 <p class="hint">{{if $l.updates.limit}}The server lets at most {{n $l.updates.limit}} updates run at the same time, over all tenants (<code>BITSTORT_MAX_CONCURRENT_UPDATES</code>).{{else}}The server has no limit of its own on the updates that run at the same time (<code>BITSTORT_MAX_CONCURRENT_UPDATES</code>); a tenant or a rollout may have one.{{end}}</p>
 
+{{with $l.cve_check}}<h2>Check for vulnerabilities</h2>
+{{if .source}}<div class="cards">
+  <div class="card"><b>{{n .tenants}}</b><span>tenants that chose it</span></div>
+  <div class="card"><b>{{n .products}}</b><span>pieces of software asked about</span></div>
+  <div class="card{{if .products_waiting}} warn{{end}}"><b>{{n .products_waiting}}</b><span>not asked about yet</span></div>
+  <div class="card{{if .products_failing}} bad{{end}}"><b>{{n .products_failing}}</b><span>where the last question failed</span></div>
+</div>
+<p class="hint">The releases of tenants that chose it are compared with the National Vulnerability Database (<code>BITSTORT_CVE_CHECK=nvd</code>).{{if .oldest_answer}} The oldest answer in use is of {{ts .oldest_answer}}.{{end}}{{if .error}} The last failure: {{.error}}.{{end}}</p>
+{{else}}<p class="hint">Off: this server asks no database of vulnerabilities, and no tenant can choose the check (<code>BITSTORT_CVE_CHECK</code>).</p>{{end}}{{end}}
+
 <h2>Database and storage</h2>
 <div class="cards">
   <div class="card"><b>{{n $l.database.connections}} of {{n $l.database.connections_max}}</b><span>database connections in use</span></div>

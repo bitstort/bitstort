@@ -45,6 +45,8 @@ func (s *Server) registerSBOM(mux *http.ServeMux, t string) {
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/packages", s.mgmt(s.listSBOMPackages))
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/vulnerabilities", s.mgmt(s.listSBOMVulnerabilities))
 	mux.HandleFunc("GET "+t+"/releases/{release}/sbom/compare", s.mgmt(s.compareSBOM))
+	mux.HandleFunc("GET "+t+"/releases/{release}/cves", s.mgmt(s.listReleaseCVEs))
+	mux.HandleFunc("GET "+t+"/cves", s.mgmt(s.listCVEs))
 	mux.HandleFunc("GET "+t+"/software", s.mgmt(s.findSoftware))
 }
 

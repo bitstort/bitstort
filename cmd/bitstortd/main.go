@@ -141,6 +141,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			TLSConfig: &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS12},
 		}
 		go server.RunRolloutEngine(ctx, 5*time.Second)
+		go server.RunCVECheck(ctx)
 		go server.RunHousekeeping(ctx, time.Hour)
 		go server.RunDeviceHub(ctx)
 		errc := make(chan error, 1)

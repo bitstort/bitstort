@@ -108,6 +108,7 @@ paths:
                 auth_certificate: {type: boolean}
                 auth_device_key: {type: boolean}
                 rollout_approval: {type: boolean, description: "The start of a rollout is asked for, and an admin approves or denies it"}
+                cve_check: {type: boolean, description: "Check the releases that have an SBOM against a public database of vulnerabilities. 409 where the server does not check (cve_check_available is false in the tenant's description); off removes what was found"}
                 max_concurrent_updates: {type: integer, nullable: true, description: "1 to 1000000, or null for no limit. A device is offered its deployment only while fewer than this many deployments of the tenant are under way: fetched by their devices and not ended"}
                 oidc_issuer: {type: string, description: "The tenant's own identity provider; empty for the server's. Provider admin only"}
                 oidc_client_id: {type: string}
@@ -411,7 +412,7 @@ paths:
                 events:
                   type: array
                   description: "What is posted; a new webhook has alerts only"
-                  items: {type: string, enum: [alerts, rollouts, deployments, deployment_failures, devices]}
+                  items: {type: string, enum: [alerts, rollouts, deployments, deployment_failures, devices, vulnerabilities]}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -615,6 +616,29 @@ paths:
     get:
       summary: "The known vulnerabilities the SBOM itself records: id, component, version, status (fixed, not_affected, affected, under_investigation), detail"
       description: "Role: viewer. What the build wrote into an SPDX 3 document: the vulnerabilities it patched and those that do not apply. The server looks nothing up; a vulnerability that is not listed may still be there. ?q= leaves those with the text in their id or the name of the software, ?status= those with that status. The list comes in pages: ?limit=N (1 to 1000, default 1000) entries from ?offset=M; the header X-Total-Count says how many entries there are in all with the same filter."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/releases/{release}/cves:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: release, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "What the check against the database of vulnerabilities found in the release: id, component, version, severity, score, summary, state (open, fixed, not_affected), found_at"
+      description: "Role: viewer. Only with the tenant's cve_check on, on a server that checks; the release's own description has the summary as cve_check (checked_at, open, critical, high, handled, components_not_checked), with checked_at null while the release waits for its first comparison. The server asks the National Vulnerability Database by product and compares the version in the SBOM's CPE name with the ranges named there. state is open unless the SBOM itself records the vulnerability as fixed or not_affected. ?state= open (default), fixed, not_affected or all; ?q= leaves those with the text in their id or the name of the software. The worst first, in pages: ?limit=N, ?offset=M, header X-Total-Count."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/cves:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+    get:
+      summary: "The open vulnerabilities over all releases of the tenant, the worst first"
+      description: "Role: viewer. One entry for each vulnerability: id, severity, score, summary, components, releases (id, name, version, devices) and devices, the number of devices that run one of those releases. ?installed=true leaves those in a release that a device runs, ?q= those with the text in their id or the name of the software. In pages: ?limit=N, ?offset=M, header X-Total-Count."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

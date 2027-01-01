@@ -39,6 +39,9 @@ fleet with it.
   CycloneDX: the software in a release, what changes from one release
   to the next, which devices run a given piece of software, and the
   vulnerabilities the build recorded as fixed or not applying
+- optional, and off by default: a check of the releases against the
+  National Vulnerability Database, for the vulnerabilities that became
+  known after a release was built, with the devices that run it
 - groups of devices by hardware type, location and tags, and rollouts
   for a group
 - deployments to one device, and rollouts to many: in steps by percent,

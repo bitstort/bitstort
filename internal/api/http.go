@@ -45,6 +45,13 @@ type Server struct {
 	// usage counts what the devices of each tenant download.
 	usage usageCounter
 
+	// The check for vulnerabilities: the client that asks the database,
+	// when the list of products was last made, and, for tests, no wait
+	// between two requests.
+	cveClient  *http.Client
+	cveListed  atomic.Int64
+	cveNoPause bool
+
 	// The day for which the partitions of metrics were made, and the
 	// hour in which old metrics were last removed.
 	metricsDay, metricsCleaned atomic.Int64
@@ -54,6 +61,8 @@ func New(st *store.Store, art *artifact.Storage, cfg config.Config, log *slog.Lo
 	s := &Server{Store: st, Artifacts: art, Cfg: cfg, Log: log, urlKey: urlKey,
 		hub: deviceHub{conns: map[int64]*nativeConn{}}}
 	s.load.started = time.Now()
+	// The answer about a product with many vulnerabilities is large.
+	s.cveClient = &http.Client{Timeout: 5 * time.Minute}
 	return s
 }
 

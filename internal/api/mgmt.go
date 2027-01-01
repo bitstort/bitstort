@@ -275,6 +275,15 @@ func isForeignKeyViolation(err error) bool {
 
 // Tenants
 
+// tenantOut describes a tenant, with what depends on the server.
+func (s *Server) tenantOut(t store.Tenant) map[string]any {
+	out := tenantJSON(t)
+	// Whether this server checks for vulnerabilities at all: without,
+	// cve_check cannot be switched on.
+	out["cve_check_available"] = s.Cfg.CVECheck != ""
+	return out
+}
+
 func tenantJSON(t store.Tenant) map[string]any {
 	return map[string]any{
 		"name":               t.Name,
@@ -290,6 +299,9 @@ func tenantJSON(t store.Tenant) map[string]any {
 		"auth_device_key":    t.AuthDeviceKey,
 		// The start of a rollout needs an admin's approval.
 		"rollout_approval": t.RolloutApproval,
+		// The releases are checked against a public database of
+		// vulnerabilities.
+		"cve_check": t.CVECheck,
 		// The updates that may be under way at the same time; null is
 		// no limit.
 		"max_concurrent_updates": t.MaxConcurrentUpdates,
@@ -321,7 +333,7 @@ func (s *Server) listTenants(r *http.Request, c caller) (int, any, error) {
 	}
 	out := make([]map[string]any, 0, len(tenants))
 	for _, t := range tenants {
-		out = append(out, tenantJSON(t))
+		out = append(out, s.tenantOut(t))
 	}
 	return http.StatusOK, out, nil
 }
@@ -371,11 +383,11 @@ func (s *Server) createTenant(r *http.Request, c caller) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusCreated, tenantJSON(tenant), nil
+	return http.StatusCreated, s.tenantOut(tenant), nil
 }
 
 func (s *Server) getTenant(m *mgmtCtx) (int, any, error) {
-	return http.StatusOK, tenantJSON(m.tenant), nil
+	return http.StatusOK, s.tenantOut(m.tenant), nil
 }
 
 func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
@@ -389,6 +401,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		AuthCertificate  *bool   `json:"auth_certificate"`
 		AuthDeviceKey    *bool   `json:"auth_device_key"`
 		RolloutApproval  *bool   `json:"rollout_approval"`
+		CVECheck         *bool   `json:"cve_check"`
 		// A number, or null for no limit.
 		MaxConcurrentUpdates json.RawMessage `json:"max_concurrent_updates"`
 		// The provider's part.
@@ -491,6 +504,16 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 	if in.AuthDeviceKey != nil {
 		t.AuthDeviceKey = *in.AuthDeviceKey
 	}
+	if in.CVECheck != nil && *in.CVECheck != t.CVECheck {
+		if *in.CVECheck && s.Cfg.CVECheck == "" {
+			return 0, nil, errf(http.StatusConflict,
+				"this server does not check for vulnerabilities; whoever runs it can switch that on (BITSTORT_CVE_CHECK)")
+		}
+		t.CVECheck = *in.CVECheck
+		if err := m.cveCheckChanged(t.CVECheck); err != nil {
+			return 0, nil, err
+		}
+	}
 	if in.RolloutApproval != nil {
 		t.RolloutApproval = *in.RolloutApproval
 	}
@@ -528,11 +551,11 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 		auth_target_token = $4, auth_gateway_token = $5, status = $6, max_devices = $7,
 		max_storage_bytes = $8, auth_certificate = $9, auth_device_key = $10, login_settings = $11::jsonb,
 		maintenance_window = $12::jsonb, metrics_seconds = $13, metrics_keep_days = $14,
-		rollout_approval = $15, max_concurrent_updates = $16
+		rollout_approval = $15, max_concurrent_updates = $16, cve_check = $17
 		WHERE id = $1`,
 		t.ID, t.DisplayName, t.PollingSeconds, t.AuthTargetToken, t.AuthGatewayToken, t.Status,
 		t.MaxDevices, t.MaxStorageBytes, t.AuthCertificate, t.AuthDeviceKey, login, windowParam(win),
-		t.MetricsSeconds, t.MetricsKeepDays, t.RolloutApproval, t.MaxConcurrentUpdates)
+		t.MetricsSeconds, t.MetricsKeepDays, t.RolloutApproval, t.MaxConcurrentUpdates, t.CVECheck)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest,
 			"polling_seconds must be 10 to 86399, status active or suspended")
@@ -571,7 +594,7 @@ func (s *Server) patchTenant(m *mgmtCtx) (int, any, error) {
 			return 0, nil, err
 		}
 	}
-	return http.StatusOK, tenantJSON(t), nil
+	return http.StatusOK, s.tenantOut(t), nil
 }
 
 // rotateGatewayToken sets a new gateway token and shows it once.
@@ -1075,6 +1098,15 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 	}
 	if sb != nil {
 		out["sbom"] = sb
+		// What the check against the database of vulnerabilities says,
+		// where the tenant has it.
+		check, err := m.cveSummary(id)
+		if err != nil {
+			return nil, err
+		}
+		if check != nil {
+			out["cve_check"] = check
+		}
 	}
 	return out, nil
 }

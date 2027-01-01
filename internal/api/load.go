@@ -276,6 +276,7 @@ func (s *Server) serverLoad(ctx context.Context) (map[string]any, error) {
 	devices := map[string]any{}
 	updates := map[string]any{"limit": s.Cfg.MaxConcurrentUpdates}
 	storage := map[string]any{}
+	var check map[string]any
 	err := s.Store.InProvider(ctx, func(tx pgx.Tx) error {
 		var tenants, total, online, underWayNow, waitingNow, dbSize, artifacts int64
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM tenants),
@@ -292,7 +293,9 @@ func (s *Server) serverLoad(ctx context.Context) (map[string]any, error) {
 		devices["tenants"], devices["total"], devices["online"] = tenants, total, online
 		updates["under_way"], updates["waiting"] = underWayNow, waitingNow
 		database["size_bytes"], storage["artifact_bytes"] = dbSize, artifacts
-		return nil
+		var err error
+		check, err = s.cveState(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -337,6 +340,8 @@ func (s *Server) serverLoad(ctx context.Context) (map[string]any, error) {
 		"updates":  updates,
 		"database": database,
 		"storage":  storage,
+		// The check of releases for vulnerabilities: off, or how far it is.
+		"cve_check": check,
 		// What speaks for a server with too much to do; empty when
 		// nothing does.
 		"warnings": warnings,

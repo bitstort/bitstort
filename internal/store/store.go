@@ -195,6 +195,9 @@ type Tenant struct {
 	AlertWebhookSecret string
 	// WebhookEvents is what the tenant is told of: see WebhookClasses.
 	WebhookEvents []string
+	// CVECheck: the releases of the tenant are checked against a public
+	// database of vulnerabilities, if the server does that at all.
+	CVECheck bool
 	// LogoAt is when the tenant's own logo was set; nil without one.
 	LogoAt *time.Time
 }
@@ -204,7 +207,7 @@ const tenantColumns = `id, name, display_name, status, polling_seconds, auth_tar
 	coalesce(login_settings->>'issuer', ''), coalesce(login_settings->>'client_id', ''),
 	coalesce(login_settings->>'client_secret', ''),
 	coalesce((login_settings->>'allow_unverified_email')::boolean, false), maintenance_window,
-	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval, max_concurrent_updates, webhook_events`
+	metrics_seconds, metrics_keep_days, alert_webhook_url, alert_webhook_secret, logo_at, rollout_approval, max_concurrent_updates, webhook_events, cve_check`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
@@ -213,7 +216,7 @@ func scanTenant(row pgx.Row) (Tenant, error) {
 		&t.OIDCIssuer, &t.OIDCClientID, &t.OIDCClientSecret, &t.OIDCAllowUnverifiedEmail,
 		&t.MaintenanceWindow, &t.MetricsSeconds, &t.MetricsKeepDays,
 		&t.AlertWebhookURL, &t.AlertWebhookSecret, &t.LogoAt, &t.RolloutApproval, &t.MaxConcurrentUpdates,
-		&t.WebhookEvents)
+		&t.WebhookEvents, &t.CVECheck)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -276,7 +279,7 @@ func Audit(ctx context.Context, tx pgx.Tx, tenantID int64, actor, event string, 
 
 // WebhookClasses are the kinds of events a tenant can have posted to its
 // webhook.
-var WebhookClasses = []string{"alerts", "rollouts", "deployments", "deployment_failures", "devices"}
+var WebhookClasses = []string{"alerts", "rollouts", "deployments", "deployment_failures", "devices", "vulnerabilities"}
 
 // webhookClasses says which of a tenant's choices make the server post an
 // event of the audit log; nil for an event that is never posted. Alerts
@@ -291,6 +294,8 @@ func webhookClasses(event string) []string {
 		return []string{"deployments"}
 	case event == "enrolment.requested":
 		return []string{"devices"}
+	case event == "vulnerability.found":
+		return []string{"vulnerabilities"}
 	}
 	return nil
 }

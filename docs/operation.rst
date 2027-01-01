@@ -851,9 +851,11 @@ With it the server answers three questions:
   run each of them, with the list of those devices one step further.
   This is the question when a vulnerability in a library is published.
 
-The server does not look vulnerabilities up itself. The file it gives
-back is the input for the tools that do. What the SBOM itself records
-about them, the server shows: see "Vulnerabilities the build recorded".
+What the SBOM itself records about vulnerabilities, the server shows:
+see "Vulnerabilities the build recorded". Left to itself the server
+looks nothing up. It can: see "Vulnerabilities that became known
+later", which is off unless it is switched on. The file the server
+gives back is also the input for other tools that do.
 
 Formats
 -------
@@ -916,10 +918,97 @@ only what it recorded:
 - a release that does not record a vulnerability may still have it.
 
 So the list answers "was this one handled in this release", not "is
-this release safe". For that, give the file to a tool that follows the
-databases of vulnerabilities. Statements about the build's own tools,
+this release safe". For that, switch on the check of the next section,
+or give the file to a tool that follows the databases of
+vulnerabilities. Statements about the build's own tools,
 which are not in the image, are left out. The archives of SPDX 2.2 and
 CycloneDX files are not read for vulnerabilities.
+
+Vulnerabilities that became known later
+---------------------------------------
+
+A release is built once and runs for years, and the vulnerabilities of
+its software are published in that time. The server can follow them: it
+asks the National Vulnerability Database (NVD) what it knows of each
+piece of software in the SBOMs, and compares the versions.
+
+This is off by default, and it takes two switches:
+
+- whoever runs the server sets ``BITSTORT_CVE_CHECK=nvd`` in the
+  server's environment (``deploy/.env``). The server then calls out to
+  ``services.nvd.nist.gov``, which it does for nothing else.
+  ``BITSTORT_NVD_API_KEY`` takes a key that the NVD gives for free; with
+  it the server may ask ten times as often. ``BITSTORT_NVD_URL`` names
+  another address for a mirror with the same interface.
+- an admin of the tenant ticks "Check the releases for
+  vulnerabilities" in the tenant's settings, ``cve_check``::
+
+      bitstort settings cve_check=true
+
+  The names of the tenant's software are sent to the NVD that way, one
+  at a time and without versions: ``openssl``, not ``openssl 3.0.1``.
+  Nothing else is sent, and nothing about a tenant that did not choose
+  the check.
+
+What it does:
+
+- For every piece of software that has a CPE name in an SBOM it fetches
+  all vulnerabilities of that product once, and after that once a day
+  what changed. It keeps the answers, one copy for all tenants.
+- It compares the version in the SBOM with the ranges of versions the
+  NVD names as vulnerable. The NVD can be asked by version too, but it
+  answers that only for versions it has catalogued and says nothing for
+  any other, so a new version would look clean.
+- A vulnerability that the SBOM itself records as fixed or as not
+  affecting the release is not open: a Yocto build that patched it says
+  so in its SPDX 3 file, and the server believes it.
+- A release is compared when its SBOM is uploaded and whenever the NVD
+  has something new about its software, also years later.
+
+The page of a release says how many open vulnerabilities it has, how
+many of them are critical or high, and lists them with severity, score
+and the text of the NVD. The command line has the same, and the open
+vulnerabilities of all releases with the devices that run them::
+
+    bitstort release cves 12
+    bitstort release cves -all 12 openssl
+    bitstort cves -installed
+
+When the check finds something new in a release, the audit log gets one
+event ``vulnerability.found`` for that release, with how many are new,
+how many of them critical and high, the first twenty identifiers and
+the number of devices that run the release. The webhook posts it if
+"Vulnerabilities" is ticked there.
+
+The first time is slow. Without a key the NVD allows five questions in
+thirty seconds and the server asks one every 6.5 seconds; an image of
+300 pieces of software needs about half an hour, and the Linux kernel
+alone has some 20000 entries, which come in ten answers. Until then the
+page of the release says that the check has not come to it yet. The
+page "Server" shows the provider how far the check is and why a
+question failed; a product that failed is tried again after an hour.
+
+How far to trust it:
+
+- It is as good as the names in the SBOM. Software without a CPE name
+  is not looked at, and the page says how many pieces that is; CycloneDX
+  files from some tools name none. A wrong CPE name finds nothing or
+  the wrong thing.
+- A fix applied as a patch, while the version stays the same, shows as
+  open unless the SBOM records it. Yocto's SPDX 3 files do; its older
+  archives and most CycloneDX files do not, and for those the list is
+  longer than it should be.
+- Where the NVD says a vulnerability needs a certain operating system or
+  a second piece of software, the condition is not looked at and the
+  vulnerability is listed.
+- Versions are compared number by number; a version that does not
+  follow that, such as a date or a commit, can be placed wrongly.
+- The NVD is behind with some entries, and a vulnerability it has not
+  given versions for is not found.
+
+So an empty list is not proof that a release is safe, and a full one is
+a list of things to look at. This product uses the NVD API but is not
+endorsed or certified by the NVD.
 
 Sending it
 ----------
@@ -1503,6 +1592,13 @@ only.
 ``devices``
   ``enrolment.requested``: a device came with a key nobody accepted
   yet, see `Device keys`_.
+
+``vulnerabilities``
+  ``vulnerability.found``: the check against the database of
+  vulnerabilities found something new in a release, see
+  `Vulnerabilities that became known later`_. One message for each
+  release, with ``new``, ``critical``, ``high``, ``ids`` and
+  ``devices``.
 
 The message is JSON::
 

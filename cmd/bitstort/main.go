@@ -57,7 +57,8 @@ const usage = `usage: bitstort <command>
   alert rule delete ID                  delete a rule and its alerts
   alert webhook URL [SECRET] | off | test   the address the server posts to
   alert webhook events LIST                 what is posted: alerts,rollouts,deployments,
-                                            deployment_failures,devices; "none" for nothing
+                                            deployment_failures,devices,vulnerabilities;
+                                            "none" for nothing
   group create [-hardware TYPE] [-location L] [-tags a,b] NAME
                                         a name for the devices that match
   channel list | create NAME | delete NAME
@@ -70,6 +71,8 @@ const usage = `usage: bitstort <command>
   release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, or a Yocto .spdx.tar.zst
   release packages ID [TEXT]            the packages its SBOM names
   release vulnerabilities ID [TEXT]     the vulnerabilities its SBOM records as fixed or not affecting it
+  release cves [-all] ID [TEXT]         the vulnerabilities the check against the database found in it
+  cves [-installed] [TEXT]              the open vulnerabilities of all releases, with the devices that run them
   release compare OLD NEW               what changes in the software from one release to another
   software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them;
                                         TEXT may be a CVE
@@ -464,6 +467,19 @@ func main() {
 			q = "?q=" + url.QueryEscape(rest[1])
 		}
 		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/vulnerabilities"+q, nil)
+	case "release cves":
+		fs := flag.NewFlagSet("release cves", flag.ExitOnError)
+		all := fs.Bool("all", false, "also those the build fixed or holds not to apply")
+		fs.Parse(rest)
+		need(fs.Args(), 1, "release cves [-all] ID [TEXT]")
+		q := url.Values{}
+		if *all {
+			q.Set("state", "all")
+		}
+		if fs.NArg() > 1 {
+			q.Set("q", fs.Arg(1))
+		}
+		request("GET", tenant()+"/releases/"+esc(fs.Arg(0))+"/cves?"+q.Encode(), nil)
 	case "release compare":
 		need(rest, 2, "release compare OLD NEW")
 		request("GET", tenant()+"/releases/"+esc(rest[1])+"/sbom/compare?with="+url.QueryEscape(rest[0]), nil)
@@ -649,6 +665,18 @@ func main() {
 			request("GET", "/server", nil)
 		case "usage":
 			request("GET", "/usage", nil)
+		case "cves":
+			fs := flag.NewFlagSet("cves", flag.ExitOnError)
+			installed := fs.Bool("installed", false, "only those in a release that a device runs")
+			fs.Parse(args[1:])
+			q := url.Values{}
+			if *installed {
+				q.Set("installed", "true")
+			}
+			if fs.NArg() > 0 {
+				q.Set("q", fs.Arg(0))
+			}
+			request("GET", tenant()+"/cves?"+q.Encode(), nil)
 		case "metrics":
 			request("GET", tenant()+"/metrics", nil)
 		case "audit":

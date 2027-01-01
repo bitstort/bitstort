@@ -348,6 +348,10 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		}
 		// One long list at a time: the packages, or what the SBOM
 		// records about vulnerabilities.
+		if q.Get("show") == "cves" && rel["cve_check"] != nil {
+			l.data["show"], l.data["state"] = "cves", q.Get("state")
+			return "Release", l.paged("cves", s.listReleaseCVEs)
+		}
 		if q.Get("show") == "vulnerabilities" {
 			l.data["show"] = "vulnerabilities"
 			return "Release", l.paged("vulnerabilities", s.listSBOMVulnerabilities)
@@ -1142,6 +1146,10 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		if f("max_concurrent_updates") != "" {
 			edit["max_concurrent_updates"] = num("max_concurrent_updates")
+		}
+		// The box is on the form only where the server checks.
+		if f("cve_check_shown") != "" {
+			edit["cve_check"] = f("cve_check") != ""
 		}
 		_, err = s.call(r, "admin", s.patchTenant, edit)
 	case "webhook-set":
