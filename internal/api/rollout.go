@@ -876,6 +876,9 @@ func (s *Server) RolloutTick(ctx context.Context) error {
 	if err := s.webhookTick(ctx); err != nil {
 		return err
 	}
+	if err := s.usageTick(ctx); err != nil {
+		return err
+	}
 	type active struct{ ID, TenantID int64 }
 	var actives []active
 	err := s.Store.InProvider(ctx, func(tx pgx.Tx) error {

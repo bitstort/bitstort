@@ -42,6 +42,9 @@ type Server struct {
 	// load counts the requests, for the provider's view of the server.
 	load loadStats
 
+	// usage counts what the devices of each tenant download.
+	usage usageCounter
+
 	// The day for which the partitions of metrics were made, and the
 	// hour in which old metrics were last removed.
 	metricsDay, metricsCleaned atomic.Int64
@@ -69,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerAuth(mux)
 	s.registerUI(mux)
 	mux.HandleFunc("GET /api/v1/server", s.getServerLoad)
+	mux.HandleFunc("GET /api/v1/usage", s.getServerUsage)
 	return s.count(mux)
 }
 

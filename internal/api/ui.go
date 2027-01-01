@@ -73,7 +73,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "server", "overview", "devices", "device", "releases", "software", "channels", "groups", "group", "alerts", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "server", "usage", "overview", "devices", "device", "releases", "software", "channels", "groups", "group", "alerts", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -226,6 +226,7 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/{$}", s.uiHome)
 	mux.HandleFunc("POST /ui/tenants", s.uiCreateTenant)
 	mux.HandleFunc("GET /ui/server", s.uiServer)
+	mux.HandleFunc("GET /ui/usage", s.uiUsage)
 
 	const t = "/ui/t/{tenant}"
 	mux.HandleFunc("GET "+t+"/{$}", s.uiTenantPage("overview", "overview", func(l *uiLoader) (string, error) {
@@ -694,6 +695,33 @@ func (s *Server) uiHome(w http.ResponseWriter, r *http.Request) {
 }
 
 // uiServer shows the provider's people how busy the server is.
+// uiUsage is the provider's page on what each tenant uses.
+func (s *Server) uiUsage(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.session(r)
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	c, err := s.sessionCaller(r)
+	if err == nil && !c.isProvider() {
+		// Not said to exist to anybody else.
+		err = store.ErrNotFound
+	}
+	var plain any
+	if err == nil {
+		var usage map[string]any
+		if usage, err = s.serverUsage(r.Context()); err == nil {
+			plain, err = plainJSON(usage)
+		}
+	}
+	if err != nil {
+		s.uiError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "usage", uiPage{Title: "Usage", Nav: "usage", User: sess.Email, CSRF: sess.CSRF,
+		Provider: true, Role: c.memberships[0], Data: map[string]any{"usage": plain}})
+}
+
 func (s *Server) uiServer(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.session(r)
 	if err != nil {

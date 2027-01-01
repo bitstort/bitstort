@@ -717,5 +717,7 @@ func (s *Server) ddiDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+sha1+`"`)
 	// ServeContent answers Range requests, single and multipart; delta
 	// update depends on them.
-	http.ServeContent(w, r, "", time.Time{}, f)
+	sent := &countingWriter{ResponseWriter: w}
+	http.ServeContent(sent, r, "", time.Time{}, f)
+	s.countDownload(tenant.ID, sent.bytes)
 }

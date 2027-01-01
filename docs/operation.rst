@@ -1638,6 +1638,44 @@ format; it needs a provider token.
 The audit log records who changed what: people by e-mail address, tokens
 by name, devices by controller id.
 
+What each tenant uses
+=====================
+
+Whoever runs the server for several tenants has to know what each of
+them uses of it: to see who fills the disk and the line, and as the
+figures for an invoice. The page "Usage" in the web UI shows it, to the
+people of the provider only, beside "Tenants" and "Server"; for somebody
+of a tenant it does not exist. ``/api/v1/usage`` has the same as JSON,
+with a provider token::
+
+    bitstort usage
+
+For each tenant, and as a sum:
+
+- devices: how many there are, and how many of them were seen in the
+  last 30 days;
+- releases and uploaded files: the bytes the tenant's files take on the
+  disk. A file that several releases have is counted once;
+- downloads: the bytes the server sent to the tenant's devices, in this
+  month, in the last one, and month by month for a year. With delta
+  update this is what was really fetched, not the size of the files;
+- updates installed in this month.
+
+Months are those of UTC. Downloads are counted from the version that
+introduced this on, by day, and kept for two years. They are written to
+the database every few seconds, so a server that is killed loses what
+it counted in the seconds before.
+
+A tenant can have a limit on its devices and on its files; the page
+shows it beside the figure. Only the provider sets them::
+
+    BITSTORT_TENANT=acme bitstort settings max_devices=500 max_storage_bytes=10737418240
+    BITSTORT_TENANT=acme bitstort settings max_devices=null
+
+At the limit of devices no new device is created or registers itself;
+at the limit of storage an upload is refused. There is no limit on
+downloads: they are shown, not stopped.
+
 The load of the server
 ======================
 

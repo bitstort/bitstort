@@ -180,7 +180,11 @@ func (s *Server) metricsPartitions(ctx context.Context, clean bool) error {
 			return err
 		}
 		// Messages of the alert webhook that were dealt with a week ago.
-		_, err = tx.Exec(ctx, `DELETE FROM webhook_deliveries WHERE done_at < now() - interval '7 days'`)
+		if _, err = tx.Exec(ctx, `DELETE FROM webhook_deliveries WHERE done_at < now() - interval '7 days'`); err != nil {
+			return err
+		}
+		// What tenants downloaded, day by day, two years back.
+		_, err = tx.Exec(ctx, `DELETE FROM tenant_usage WHERE day < now() - make_interval(months => $1)`, usageKeepMonths)
 		return err
 	})
 	if err == nil {

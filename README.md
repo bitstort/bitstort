@@ -79,6 +79,9 @@ fleet with it.
   each device
 - audit log, also as a file (CSV or JSON Lines), figures per tenant,
   Prometheus metrics at `/metrics`
+- what each tenant uses, for whoever runs the server and for no tenant:
+  devices, stored files, downloads by month, with limits on devices and
+  storage
 - the load of the server, for whoever runs it and for no tenant: the
   machine, requests and how fast they are answered, updates under way,
   the database, with what speaks for a server that needs a bigger machine

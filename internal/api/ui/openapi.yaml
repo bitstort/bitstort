@@ -43,6 +43,15 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /usage:
+    get:
+      summary: "What each tenant uses of the server: devices, stored files, downloads by month"
+      description: "A provider token only; nobody of a tenant may read it. month and last_month name the months (UTC) of the figures. tenants: for each tenant its name (tenant), display_name, status, devices, devices_seen_30_days, max_devices, releases, storage_bytes (uploaded files, each counted once), max_storage_bytes, installed_this_month (deployments that installed), download_bytes_this_month, download_bytes_last_month, and downloads: the last twelve months, newest first, each with month, download_bytes and requests. total: the sums over all tenants. Downloads are counted since this was introduced and kept for two years."
+      responses:
+        "2XX":
+          description: Done; JSON, or no body for a deletion
+        default:
+          $ref: "#/components/responses/Error"
   /tenants:
     get:
       summary: "List the tenants the caller may see"

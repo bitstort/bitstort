@@ -1,0 +1,37 @@
+{{define "content"}}
+{{$u := .Data.usage}}
+<h1>Usage</h1>
+<p class="hint">What each tenant uses of this server. Only people of the provider see this page; nobody of a tenant does.</p>
+<div class="cards">
+  <div class="card"><b>{{n $u.total.devices}}</b><span>devices, {{n $u.total.devices_seen_30_days}} seen in 30 days</span></div>
+  <div class="card"><b>{{bytes $u.total.storage_bytes}}</b><span>uploaded files</span></div>
+  <div class="card"><b>{{bytes $u.total.download_bytes_this_month}}</b><span>downloaded in {{$u.month}}</span></div>
+  <div class="card"><b>{{bytes $u.total.download_bytes_last_month}}</b><span>downloaded in {{$u.last_month}}</span></div>
+  <div class="card"><b>{{n $u.total.installed_this_month}}</b><span>updates installed in {{$u.month}}</span></div>
+</div>
+{{if $u.tenants}}
+<table>
+<thead><tr><th>Tenant</th><th>Devices</th><th>Seen in 30 days</th><th>Releases</th><th>Uploaded files</th><th>Downloaded in {{$u.month}}</th><th>in {{$u.last_month}}</th><th>Installed in {{$u.month}}</th></tr></thead>
+<tbody>
+{{range $u.tenants}}<tr>
+  <td><a href="/ui/t/{{.tenant}}/">{{.tenant}}</a>{{if .display_name}} <span class="hint">{{.display_name}}</span>{{end}}{{if ne .status "active"}} <span class="state {{.status}}">{{.status}}</span>{{end}}</td>
+  <td>{{n .devices}}{{if has .max_devices}} of {{n .max_devices}}{{end}}</td>
+  <td>{{n .devices_seen_30_days}}</td>
+  <td>{{n .releases}}</td>
+  <td>{{bytes .storage_bytes}}{{if has .max_storage_bytes}} of {{bytes .max_storage_bytes}}{{end}}</td>
+  <td>{{bytes .download_bytes_this_month}}</td>
+  <td>{{bytes .download_bytes_last_month}}</td>
+  <td>{{n .installed_this_month}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+<h2>Downloads by month</h2>
+<table>
+<thead><tr><th>Tenant</th>{{range (index $u.tenants 0).downloads}}<th>{{.month}}</th>{{end}}</tr></thead>
+<tbody>
+{{range $u.tenants}}<tr><td>{{.tenant}}</td>{{range .downloads}}<td>{{if .download_bytes}}{{bytes .download_bytes}}{{else}}–{{end}}</td>{{end}}</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No tenant yet.</p>{{end}}
+<p class="hint">Months are those of UTC. A download is what the server sent to a device, counted since this was introduced; it is kept for two years. Uploaded files are counted once, also when several releases have the same file. “of” names the limit of a tenant, where it has one: <code>max_devices</code> and <code>max_storage_bytes</code>, which the provider sets with <code>bitstort settings</code>. The same figures are at <code>/api/v1/usage</code>, with a token of the provider.</p>
+{{end}}
