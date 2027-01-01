@@ -1,0 +1,38 @@
+{{define "content"}}
+{{$t := .Tenant}}
+<p class="crumb"><a href="/ui/t/{{$t}}/releases">Releases</a></p>
+<h1>Open vulnerabilities</h1>
+{{if not .Data.tenant.cve_check}}
+<p>The releases of this tenant are not checked for vulnerabilities that became known after they were built.</p>
+<p class="hint">{{if .Data.tenant.cve_check_available}}An admin switches the check on in the settings: “Check the releases for vulnerabilities”.{{else}}This server does not check; whoever runs it can switch that on.{{end}} What a build itself recorded is on the page of each release.</p>
+{{else}}
+<form method="get" action="/ui/t/{{$t}}/vulnerabilities" class="row">
+  <label>Search <input name="q" value="{{.Data.q}}" size="34" placeholder="openssl, CVE-2026, or !linux to leave software out"></label>
+  <label>In the description <input name="text" value="{{.Data.text}}" size="24" placeholder="bluetooth, or !nfs"></label>
+  <label>Severity <select name="severity">
+    <option value="">any</option>
+    <option value="critical"{{if eq .Data.severity "critical"}} selected{{end}}>critical</option>
+    <option value="critical,high"{{if eq .Data.severity "critical,high"}} selected{{end}}>critical and high</option>
+    <option value="medium,low"{{if eq .Data.severity "medium,low"}} selected{{end}}>medium and low</option>
+  </select></label>
+  <label class="check"><input type="checkbox" name="installed" value="true"{{if .Data.installed}} checked{{end}}> Only in releases that devices run</label>
+  <button>Show</button>
+</form>
+{{if .Data.cves}}
+<table>
+<thead><tr><th>Vulnerability</th><th>Severity</th><th>Software</th><th>Releases that have it</th><th class="num">Devices</th><th>What it is</th></tr></thead>
+<tbody>{{range .Data.cves}}{{$id := .id}}<tr>
+  <td><a href="https://nvd.nist.gov/vuln/detail/{{.id}}" rel="noreferrer noopener" target="_blank">{{.id}}</a></td>
+  <td>{{if .severity}}<span class="state {{if or (eq .severity "CRITICAL") (eq .severity "HIGH")}}error{{else}}pending{{end}}">{{.severity}}</span> {{printf "%.1f" .score}}{{end}}</td>
+  <td>{{range $i, $c := .components}}{{if $i}}, {{end}}{{$c}}{{end}}</td>
+  <td>{{range $i, $r := .releases}}{{if $i}}<br>{{end}}<a href="/ui/t/{{$t}}/releases/{{n $r.id}}?show=cves&amp;q={{$id}}">{{$r.name}} {{$r.version}}</a>{{if $r.devices}} <span class="muted">(<a href="/ui/t/{{$t}}/devices?release={{n $r.id}}">{{n $r.devices}} devices</a>)</span>{{end}}{{end}}</td>
+  <td class="num">{{n .devices}}</td>
+  <td>{{.summary}}</td>
+</tr>{{end}}</tbody>
+</table>
+{{else}}<p class="muted">{{if or .Data.q .Data.text .Data.severity .Data.installed}}None with that.{{else}}None: the check found no open vulnerability in a release, or has not come to the releases yet.{{end}}</p>{{end}}
+{{template "pager" .Data.pager}}
+<p class="hint">The open vulnerabilities of all releases that have an SBOM, the worst first; one line for each, with every release that has it. A device counts for the release it last installed through this server. To put one away, follow the link to the release: a decision there holds for all releases. What was put away, and what a build recorded as fixed, is not listed.</p>
+<p class="hint">This product uses the NVD API but is not endorsed or certified by the NVD.</p>
+{{end}}
+{{end}}

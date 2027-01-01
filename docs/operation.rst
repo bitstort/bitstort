@@ -967,7 +967,10 @@ What it does:
 
 The page of a release says how many open vulnerabilities it has, how
 many of them are critical or high, and lists them with severity, score
-and the text of the NVD. The command line has the same, and the open
+and the text of the NVD. "Open vulnerabilities" on the page "Releases"
+lists them over all releases, one line for each vulnerability with the
+releases that have it and the devices that run those; "Only in releases
+that devices run" leaves what is in the field now. The command line has the same, and the open
 vulnerabilities of all releases with the devices that run them::
 
     bitstort release cves 12

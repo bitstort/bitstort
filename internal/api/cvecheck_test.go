@@ -344,6 +344,14 @@ func TestCVECheckOff(t *testing.T) {
 	if s := e.want(200, "GET", "/api/v1/tenants/acme", api, nil).json(t); s["cve_check"] != false || s["cve_check_available"] != false {
 		t.Fatalf("settings: %v", s)
 	}
+	// The page says so, and lists nothing.
+	idp := newFakeIDP(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
+	e.want(201, "POST", "/api/v1/tenants/acme/users", api, map[string]any{"email": "ada@example.com", "role": "viewer"})
+	idp.email, idp.subject = "ada@example.com", "sub-ada"
+	if body := e.browser().mustGet("/ui/t/acme/vulnerabilities", "This server does not check"); strings.Contains(body, "<table") {
+		t.Fatal("a page with a list on a server that does not check")
+	}
 }
 
 // People put findings away, for all releases, and take them back.
@@ -532,6 +540,26 @@ func TestCVEDecisions(t *testing.T) {
 	if ids(p+"/cves") != "CVE-2026-1001" || ids(p2+"/cves") != "CVE-2026-1001" {
 		t.Fatalf("after opening again: %s, %s", ids(p+"/cves"), ids(p2+"/cves"))
 	}
+	// The page over all releases.
+	all := "/ui/t/acme/vulnerabilities"
+	b.mustGet("/ui/t/acme/releases", `href="`+all+`"`)
+	body = b.mustGet(all, `<a href="https://nvd.nist.gov/vuln/detail/CVE-2026-1001"`)
+	for _, want := range []string{`<span class="state error">CRITICAL</span> 9.8`, "<td>openssl</td>",
+		`href="` + page + `?show=cves&amp;q=CVE-2026-1001">image 1.0</a>`, `?show=cves&amp;q=CVE-2026-1001">image 2.0</a>`, "1 to 1 of 1"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the page over all releases lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "CVE-2026-2001") {
+		t.Fatal("the page over all releases lists what was put away")
+	}
+	// No device runs a release; and the filters are kept in the form.
+	body = b.mustGet(all+"?installed=true&severity=critical&text=about", "None with that.")
+	if !strings.Contains(body, `name="installed" value="true" checked`) || !strings.Contains(body, `value="critical" selected`) {
+		t.Fatalf("the filters of the page:\n%s", body)
+	}
+	b.mustGet(all+"?q=!openssl", "None with that.")
+
 	// A viewer sees the list and cannot decide.
 	idp.email, idp.subject = "vic@example.com", "sub-vic"
 	v := e.browser()

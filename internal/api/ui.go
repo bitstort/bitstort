@@ -73,7 +73,7 @@ var uiTemplates = func() map[string]*template.Template {
 		},
 	}
 	out := map[string]*template.Template{}
-	for _, name := range []string{"message", "landing", "secret", "home", "server", "usage", "overview", "devices", "device", "releases", "software", "channels", "groups", "group", "alerts", "enrolments",
+	for _, name := range []string{"message", "landing", "secret", "home", "server", "usage", "overview", "devices", "device", "releases", "software", "vulnerabilities", "channels", "groups", "group", "alerts", "enrolments",
 		"release", "deployment", "rollouts", "rollout", "audit", "settings"} {
 		out[name] = template.Must(template.New(name).Funcs(funcs).ParseFS(uiFS, "ui/layout.html", "ui/"+name+".html"))
 	}
@@ -360,6 +360,18 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 			return "Release", l.paged("vulnerabilities", s.listSBOMVulnerabilities)
 		}
 		return "Release", l.paged("packages", s.listSBOMPackages)
+	}))
+	mux.HandleFunc("GET "+t+"/vulnerabilities", s.uiTenantPage("vulnerabilities", "releases", func(l *uiLoader) (string, error) {
+		if err := l.get("tenant", s.getTenant); err != nil {
+			return "", err
+		}
+		if tenant, _ := l.data["tenant"].(map[string]any); tenant["cve_check"] != true {
+			return "Open vulnerabilities", nil
+		}
+		q := l.r.URL.Query()
+		l.data["q"], l.data["text"], l.data["severity"] = q.Get("q"), q.Get("text"), q.Get("severity")
+		l.data["installed"] = q.Get("installed") == "true"
+		return "Open vulnerabilities", l.paged("cves", s.listCVEs)
 	}))
 	mux.HandleFunc("GET "+t+"/software", s.uiTenantPage("software", "releases", func(l *uiLoader) (string, error) {
 		l.data["q"], l.data["version"] = l.r.URL.Query().Get("q"), l.r.URL.Query().Get("version")
