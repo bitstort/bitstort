@@ -49,6 +49,9 @@ func (s *Server) exportAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	var body bytes.Buffer
 	_, _, err := s.runMgmt(r, "viewer", func(m *mgmtCtx) (int, any, error) {
+		if err := m.wholeTenant(); err != nil {
+			return 0, nil, err
+		}
 		if format != "csv" && format != "jsonl" {
 			return 0, nil, errf(http.StatusBadRequest, "format is csv or jsonl")
 		}

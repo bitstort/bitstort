@@ -23,8 +23,8 @@
     <a href="/ui/t/{{.Tenant}}/releases"{{if eq .Nav "releases"}} aria-current="page"{{end}}>Releases</a>
     <a href="/ui/t/{{.Tenant}}/rollouts"{{if eq .Nav "rollouts"}} aria-current="page"{{end}}>Rollouts</a>
     <a href="/ui/t/{{.Tenant}}/channels"{{if eq .Nav "channels"}} aria-current="page"{{end}}>Channels</a>
-    <a href="/ui/t/{{.Tenant}}/enrolments"{{if eq .Nav "enrolments"}} aria-current="page"{{end}}>Device keys</a>
-    <a href="/ui/t/{{.Tenant}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit log</a>
+    {{if not .Limited}}<a href="/ui/t/{{.Tenant}}/enrolments"{{if eq .Nav "enrolments"}} aria-current="page"{{end}}>Device keys</a>
+    <a href="/ui/t/{{.Tenant}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit log</a>{{end}}
     {{if .IsAdmin}}<a href="/ui/t/{{.Tenant}}/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
   </nav>
   {{else}}
@@ -48,6 +48,7 @@
 </header>
 {{end}}
 <main>
+{{if .Limited}}<p class="hint">You see the devices of {{if .Groups}}the group{{if gt (len .Groups) 1}}s{{end}} {{range $i, $g := .Groups}}{{if $i}}, {{end}}<a href="/ui/t/{{$.Tenant}}/groups/{{$g}}">{{$g}}</a>{{end}}{{else}}no group{{end}}, not all devices of this tenant.</p>{{end}}
 {{if .Err}}<p class="banner err" role="alert">{{.Err}}</p>{{end}}
 {{if .Msg}}<p class="banner ok" role="status">{{.Msg}}</p>{{end}}
 {{template "content" .}}

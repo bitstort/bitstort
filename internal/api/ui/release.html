@@ -11,7 +11,7 @@
 <tbody>{{range $r.artifacts}}<tr><td>{{.filename}}</td><td>{{.kind}}</td><td class="num">{{bytes .size}}</td><td><code>{{.sha256}}</code></td></tr>{{end}}</tbody>
 </table>
 {{else}}<p class="muted">No file yet.</p>{{end}}
-{{if and .CanEdit (not $r.deleted_at)}}
+{{if and .CanEditAll (not $r.deleted_at)}}
 <h2>Upload a file</h2>
 <form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/upload" enctype="multipart/form-data" class="row" data-upload="upload-progress">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -85,7 +85,7 @@
   </select></label>
   <button>Show</button>
 </form>
-{{$decide := and .CanEdit (or (eq $state "") (eq $state "decided"))}}
+{{$decide := and .CanEditAll (or (eq $state "") (eq $state "decided"))}}
 {{if .Data.cves}}
 {{if $decide}}<form method="post" action="/ui/t/{{$t}}/do/cve-decide" id="decide">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Data.here}}">
@@ -141,7 +141,7 @@
 {{template "pager" .Data.pager}}
 {{end}}
 {{end}}
-{{if and .CanEdit (not $r.deleted_at)}}
+{{if and .CanEditAll (not $r.deleted_at)}}
 <h3>{{if $r.sbom}}Replace the SBOM{{else}}Upload an SBOM{{end}}</h3>
 <form method="post" action="/ui/t/{{$t}}/releases/{{n $r.id}}/sbom" enctype="multipart/form-data" class="row" data-upload="sbom-progress">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

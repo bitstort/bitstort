@@ -180,15 +180,15 @@ paths:
       - {name: tenant, in: path, required: true, schema: {type: string}}
     get:
       summary: "People who may log in to the tenant"
-      description: "Role: admin."
+      description: "Role: admin. groups is null for somebody who works with all devices of the tenant, and otherwise the names of the groups of devices the person is limited to, which may be none."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
     post:
-      summary: "Add a person by e-mail address, or change the role"
-      description: "Role: admin."
+      summary: "Add a person by e-mail address, or change the role and the groups"
+      description: "Role: admin. With groups, a viewer or operator is limited to the devices of these groups and to what belongs to them, and changes only deployments and rollouts of these devices; an empty list is no device at all. Without groups, or with null, the person is not limited. The call replaces what was set before."
       requestBody:
         content:
           application/json:
@@ -197,6 +197,7 @@ paths:
               properties:
                 email: {type: string}
                 role: {type: string}
+                groups: {type: array, nullable: true, items: {type: string}, description: "Names of groups of devices"}
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion

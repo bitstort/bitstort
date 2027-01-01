@@ -1,5 +1,5 @@
 {{define "content"}}
-{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}{{$back := printf "/ui/t/%s/alerts" .Tenant}}
+{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}{{$all := .CanEditAll}}{{$back := printf "/ui/t/%s/alerts" .Tenant}}
 <h1>Alerts</h1>
 <p class="hint">A rule names a metric and a limit. A device whose sample is beyond the limit has an alert, until a sample is within the limit again or somebody clears the alert. Rules are looked at when a sample arrives: a device that sends nothing raises and clears nothing.</p>
 
@@ -27,14 +27,14 @@
 <h2>Rules</h2>
 {{if .Data.rules}}
 <table>
-<thead><tr><th>Metric</th><th>Alert when</th><th>Devices</th><th class="num">Open alerts</th>{{if $edit}}<th></th>{{end}}</tr></thead>
+<thead><tr><th>Metric</th><th>Alert when</th><th>Devices</th><th class="num">Open alerts</th>{{if $all}}<th></th>{{end}}</tr></thead>
 <tbody>
 {{range .Data.rules}}<tr>
   <td>{{.metric}}</td>
   <td>{{.op}} {{n .threshold}}</td>
   <td>{{if .group}}<a href="/ui/t/{{$t}}/groups/{{.group}}">{{.group}}</a>{{else}}all{{end}}</td>
   <td class="num{{if .open_alerts}} bad{{end}}">{{n .open_alerts}}</td>
-  {{if $edit}}<td><form method="post" action="/ui/t/{{$t}}/do/alert-rule-delete">
+  {{if $all}}<td><form method="post" action="/ui/t/{{$t}}/do/alert-rule-delete">
     <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">
     <input type="hidden" name="rule" value="{{n .id}}"><button class="link danger">Delete</button>
   </form></td>{{end}}
@@ -43,7 +43,7 @@
 </table>
 <p class="hint">Deleting a rule also removes its alerts, open and cleared.</p>
 {{else}}<p class="muted">No rule yet.</p>{{end}}
-{{if $edit}}
+{{if $all}}
 <h2>New rule</h2>
 <form method="post" action="/ui/t/{{$t}}/do/alert-rule-create" class="stack">
   <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="{{$back}}">

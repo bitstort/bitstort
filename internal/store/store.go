@@ -32,7 +32,18 @@ type Store struct {
 }
 
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	// The server's queries are short. The row policies carry sub-queries
+	// that mostly never run, but their estimated cost makes Postgres
+	// compile a query before running it, which takes far longer than the
+	// query itself: some 180 ms for one of 10 ms.
+	if _, set := cfg.ConnConfig.RuntimeParams["jit"]; !set {
+		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +128,24 @@ func (s *Store) RoleBypassesIsolation(ctx context.Context) (bool, error) {
 // InTenant runs fn in a transaction that sees only the rows of one tenant.
 func (s *Store) InTenant(ctx context.Context, tenantID int64, fn func(tx pgx.Tx) error) error {
 	return s.in(ctx, "app.tenant_id", strconv.FormatInt(tenantID, 10), fn)
+}
+
+// InTenantGroups is InTenant for a person who is limited to groups of
+// devices: the transaction sees only the devices of the groups with these
+// ids, and what belongs to them. No id at all is no device, not all of
+// them; for somebody who is not limited there is InTenant.
+func (s *Store) InTenantGroups(ctx context.Context, tenantID int64, groups []int64, fn func(tx pgx.Tx) error) error {
+	// No group has the id 0.
+	scope := "0"
+	for _, id := range groups {
+		scope += "," + strconv.FormatInt(id, 10)
+	}
+	return s.in(ctx, "app.tenant_id", strconv.FormatInt(tenantID, 10), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.groups', $1, true)`, scope); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }
 
 // InProvider runs fn in a transaction that sees the rows of all tenants.

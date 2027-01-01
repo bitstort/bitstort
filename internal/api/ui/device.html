@@ -7,7 +7,7 @@
   <a href="{{$here}}?tab=deployments"{{if eq $tab "deployments"}} aria-current="page"{{end}}>Deployments</a>
   <a href="{{$here}}?tab=attributes"{{if eq $tab "attributes"}} aria-current="page"{{end}}>Attributes</a>
   <a href="{{$here}}?tab=metrics"{{if eq $tab "metrics"}} aria-current="page"{{end}}>Metrics</a>
-  {{if .CanEdit}}<a href="{{$here}}?tab=settings"{{if eq $tab "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
+  {{if .CanEditAll}}<a href="{{$here}}?tab=settings"{{if eq $tab "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}
 </nav>
 
 {{if eq $tab "metrics"}}
@@ -80,11 +80,11 @@
 </div>
 <div>
 <section class="panel">
-<h2>Tags{{if .CanEdit}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
+<h2>Tags{{if .CanEditAll}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
 <p>{{range $d.tags}}<span class="tag">{{.}}</span> {{else}}<span class="muted">No tags.</span>{{end}}</p>
 </section>
 <section class="panel">
-<h2>Description{{if .CanEdit}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
+<h2>Description{{if .CanEditAll}} <a href="{{$here}}?tab=settings">Edit</a>{{end}}</h2>
 {{if $d.description}}<p class="prose">{{$d.description}}</p>{{else}}<p class="muted">No description.</p>{{end}}
 </section>
 <section class="panel">
@@ -153,7 +153,7 @@
 {{end}}
 {{end}}
 
-{{if and .CanEdit (eq $tab "settings")}}
+{{if and .CanEditAll (eq $tab "settings")}}
 <h2>Edit</h2>
 <form method="post" action="/ui/t/{{$t}}/do/device-edit" class="stack">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{$back}}">

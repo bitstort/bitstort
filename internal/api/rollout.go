@@ -33,19 +33,19 @@ import (
 func (s *Server) registerRollouts(mux *http.ServeMux) {
 	const t = "/api/v1/tenants/{tenant}"
 	mux.HandleFunc("GET "+t+"/rollouts", s.mgmt(s.listRollouts))
-	mux.HandleFunc("POST "+t+"/rollouts", s.mgmt(s.createRollout))
+	mux.HandleFunc("POST "+t+"/rollouts", s.limited(s.createRollout))
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}", s.mgmt(s.getRollout))
-	mux.HandleFunc("DELETE "+t+"/rollouts/{rollout}", s.mgmt(s.deleteRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/start", s.mgmt(s.startRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/again", s.mgmt(s.againRollout))
+	mux.HandleFunc("DELETE "+t+"/rollouts/{rollout}", s.limited(s.deleteRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/start", s.limited(s.startRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/again", s.limited(s.againRollout))
 	mux.HandleFunc("GET "+t+"/rollouts/{rollout}/record", s.getRolloutRecord)
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/approve", s.admin(s.approveRollout))
 	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/deny", s.admin(s.denyRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/pause", s.mgmt(s.pauseRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/resume", s.mgmt(s.resumeRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/stop", s.mgmt(s.stopRollout))
-	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/rollback", s.mgmt(s.rollbackRollout))
-	mux.HandleFunc("POST "+t+"/devices/{cid}/rollback", s.mgmt(s.rollbackDevice))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/pause", s.limited(s.pauseRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/resume", s.limited(s.resumeRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/stop", s.limited(s.stopRollout))
+	mux.HandleFunc("POST "+t+"/rollouts/{rollout}/rollback", s.limited(s.rollbackRollout))
+	mux.HandleFunc("POST "+t+"/devices/{cid}/rollback", s.limited(s.rollbackDevice))
 }
 
 // deviceFilter selects devices. Every member that is set must match; an
@@ -138,6 +138,11 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	}{}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
+	}
+	// Somebody limited to groups makes a rollout for one of them: said
+	// here in words, and kept by the database.
+	if m.caller.Limited && in.Filter.Group == "" {
+		return 0, nil, errf(http.StatusBadRequest, "name the group the rollout is for: one of the groups you are limited to")
 	}
 	health, err := newRolloutHealth(in.MetricConditions, in.MetricFailPercent, in.MetricWaitSeconds, m.tenant.MetricsSeconds)
 	if err != nil {

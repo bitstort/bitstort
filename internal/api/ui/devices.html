@@ -33,7 +33,7 @@
 {{else}}<p>{{if .Data.shown}}No device matches.{{else}}No device yet.{{end}}</p>{{end}}
 </div>
 <script src="/ui/static/live.js" defer></script>
-{{if .CanEdit}}
+{{if .CanEditAll}}
 <h2>New device</h2>
 <form method="post" action="/ui/t/{{$t}}/do/device-create" class="row">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

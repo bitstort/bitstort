@@ -1,5 +1,5 @@
 {{define "content"}}
-{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}
+{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEditAll}}
 <h1>Groups</h1>
 <p class="hint">A group is a name for the devices that match its conditions: a hardware type, a location, tags. A device is in the group while it matches; nobody has to put it there. A rollout can be made for a group.</p>
 {{if .Data.groups}}

@@ -1,5 +1,5 @@
 {{define "content"}}
-{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}{{$releases := .Data.releases}}
+{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEditAll}}{{$releases := .Data.releases}}
 <h1>Channels</h1>
 <p class="hint">A device follows one channel. The release published to a channel is deployed to its devices, also to those that join later.</p>
 {{if .Data.channels}}

@@ -240,6 +240,68 @@ admin
     also changes the tenant's settings, people, tokens and certificate
     authorities.
 
+People limited to groups of devices
+-----------------------------------
+
+A viewer or an operator can be limited to one or more groups of devices:
+a service partner who looks after the machines of one plant, a team that
+owns one product line. An admin sets it under Settings, People, with
+"Only the devices of the groups" and the names of the groups, or with::
+
+    bitstort user set -groups plant-north,lab nora@example.com operator
+    bitstort user set -groups none nora@example.com viewer
+    bitstort user set nora@example.com operator
+
+The first limits the person to the devices of two groups, the second to
+no device at all, and the third takes the limit away. The list of people
+shows for each of them the groups, or "all".
+
+Such a person
+
+- sees the devices that are in one of these groups, and of them
+  everything: deployments with their history and logs, metrics, alerts.
+  Of any other device the person sees nothing: not in a list, not in a
+  number on the overview, not by asking for it by name, which answers
+  "not found" as for a device that does not exist;
+- sees these groups and no other, and the rollouts that were made for one
+  of these groups;
+- reads releases, channels, software lists and vulnerabilities as
+  everybody else: they are the tenant's, not a device's. How many devices
+  run a release counts the person's own devices;
+- does not see the audit log, and not the keys of devices that wait to be
+  accepted: such a device is in no group yet.
+
+As an operator the person deploys a release to these devices, cancels
+their deployments, deploys their previous release again, clears their
+alerts, and makes, starts, pauses, stops, rolls back and deletes rollouts
+for one of these groups; a rollout must name the group. Everything else
+that changes something stays with the people who are not limited: releases
+and their files, channels, groups, rules for alerts, decisions about
+vulnerabilities, creating and deleting devices, and the properties of a
+device. The last is on purpose: tags, location and hardware type are what
+puts a device into a group, and whoever changes them moves the device
+into or out of somebody's sight.
+
+What is to know:
+
+- A device is in a group while it matches the group's conditions, so what
+  a limited person sees follows the devices by itself. A device that
+  leaves the group leaves the person's sight together with its history.
+- A group that is deleted is taken from the people limited to it. Who was
+  limited to that group alone sees no device afterwards, and not all of
+  them.
+- An admin cannot be limited, and neither can an API token or somebody of
+  the provider: a token always works in the whole tenant.
+- What a limited person does is in the audit log under the person's name,
+  like everything else.
+- The limit is kept by the database and not by each page: a request of
+  such a person runs with row policies that hide what belongs to other
+  devices, so a list, a search, a count or an export cannot show more
+  than the pages do. Devices, the rollout engine and people without a
+  limit are not affected. For a limited person the database checks every
+  device it looks at against the groups, which takes some 80 ms for a
+  tenant of 20 000 devices on each list.
+
 API tokens
 ----------
 

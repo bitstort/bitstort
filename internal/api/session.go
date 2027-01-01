@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -494,7 +495,8 @@ func (s *Server) sessionCaller(r *http.Request) (caller, error) {
 	c.memberships = map[int64]string{}
 	// Looked up at every request: what a session reaches follows the
 	// tenants' login settings as they are now.
-	rows, err := s.Store.Pool.Query(r.Context(), `SELECT coalesce(tenant_id, 0), role FROM users
+	rows, err := s.Store.Pool.Query(r.Context(), `SELECT coalesce(tenant_id, 0), role, limited,
+		(SELECT coalesce(array_agg(g.group_id), '{}') FROM user_groups g WHERE g.user_id = users.id) FROM users
 		WHERE email = $1 AND subject = $2 AND `+loginReach, sess.Email, sess.Subject, sess.Tenant)
 	if err != nil {
 		return c, err
@@ -503,10 +505,18 @@ func (s *Server) sessionCaller(r *http.Request) (caller, error) {
 	for rows.Next() {
 		var tenantID int64
 		var role string
-		if err := rows.Scan(&tenantID, &role); err != nil {
+		var limited bool
+		var groups []int64
+		if err := rows.Scan(&tenantID, &role, &limited, &groups); err != nil {
 			return c, err
 		}
 		c.memberships[tenantID] = role
+		if limited {
+			if c.limits == nil {
+				c.limits = map[int64][]int64{}
+			}
+			c.limits[tenantID] = groups
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return c, err
@@ -520,7 +530,9 @@ func (s *Server) sessionCaller(r *http.Request) (caller, error) {
 // People of a tenant.
 
 func (s *Server) listUsers(m *mgmtCtx) (int, any, error) {
-	rows, err := m.tx.Query(m.ctx(), `SELECT email, name, role, subject IS NOT NULL, created_at, last_login
+	rows, err := m.tx.Query(m.ctx(), `SELECT email, name, role, subject IS NOT NULL, created_at, last_login, limited,
+		(SELECT coalesce(array_agg(g.name ORDER BY g.name), '{}') FROM user_groups ug
+			JOIN device_groups g ON g.id = ug.group_id WHERE ug.user_id = users.id)
 		FROM users WHERE tenant_id = $1 ORDER BY email`, m.tenant.ID)
 	if err != nil {
 		return 0, nil, err
@@ -532,21 +544,32 @@ func (s *Server) listUsers(m *mgmtCtx) (int, any, error) {
 		var bound bool
 		var created time.Time
 		var lastLogin *time.Time
-		if err := rows.Scan(&email, &name, &role, &bound, &created, &lastLogin); err != nil {
+		var limited bool
+		var groups []string
+		if err := rows.Scan(&email, &name, &role, &bound, &created, &lastLogin, &limited, &groups); err != nil {
 			return 0, nil, err
 		}
-		out = append(out, map[string]any{"email": email, "name": name, "role": role,
-			"has_logged_in": bound, "created_at": created, "last_login": lastLogin})
+		u := map[string]any{"email": email, "name": name, "role": role,
+			"has_logged_in": bound, "created_at": created, "last_login": lastLogin,
+			// null: all devices of the tenant. A list: only the devices
+			// of these groups, and none if it is empty.
+			"groups": nil}
+		if limited {
+			u["groups"] = groups
+		}
+		out = append(out, u)
 	}
 	return http.StatusOK, out, rows.Err()
 }
 
 // createUser gives the person with this e-mail address a role in the
-// tenant, or changes the role.
+// tenant, or changes the role. With groups the person is limited to the
+// devices of these groups; without, or with null, to none.
 func (s *Server) createUser(m *mgmtCtx) (int, any, error) {
 	var in struct {
-		Email string `json:"email"`
-		Role  string `json:"role"`
+		Email  string    `json:"email"`
+		Role   string    `json:"role"`
+		Groups *[]string `json:"groups"`
 	}
 	if err := m.decode(&in); err != nil {
 		return 0, nil, err
@@ -555,18 +578,55 @@ func (s *Server) createUser(m *mgmtCtx) (int, any, error) {
 	if roleRank[in.Role] == 0 {
 		return 0, nil, errf(http.StatusBadRequest, "role must be admin, operator or viewer")
 	}
-	_, err := m.tx.Exec(m.ctx(), `INSERT INTO users (tenant_id, email, role) VALUES ($1, $2, $3)
-		ON CONFLICT (tenant_id, email) DO UPDATE SET role = EXCLUDED.role`, m.tenant.ID, in.Email, in.Role)
+	limited := in.Groups != nil
+	if limited && in.Role == "admin" {
+		return 0, nil, errf(http.StatusBadRequest, "an admin cannot be limited to groups of devices")
+	}
+	// The groups by their names, before the person is changed.
+	var groupIDs []int64
+	names := []string{}
+	if limited {
+		for _, name := range *in.Groups {
+			var id int64
+			err := m.tx.QueryRow(m.ctx(), `SELECT id FROM device_groups WHERE name = $1`, name).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return 0, nil, errf(http.StatusBadRequest, "no such group: "+name)
+			}
+			if err != nil {
+				return 0, nil, err
+			}
+			if !slices.Contains(groupIDs, id) {
+				groupIDs, names = append(groupIDs, id), append(names, name)
+			}
+		}
+		slices.Sort(names)
+	}
+	var userID int64
+	err := m.tx.QueryRow(m.ctx(), `INSERT INTO users (tenant_id, email, role, limited) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (tenant_id, email) DO UPDATE SET role = EXCLUDED.role, limited = EXCLUDED.limited
+		RETURNING id`, m.tenant.ID, in.Email, in.Role, limited).Scan(&userID)
 	if isCheckViolation(err) {
 		return 0, nil, errf(http.StatusBadRequest, "not an e-mail address")
 	}
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := m.audit("user.set", map[string]any{"email": in.Email, "role": in.Role}); err != nil {
+	if _, err := m.tx.Exec(m.ctx(), `DELETE FROM user_groups WHERE user_id = $1`, userID); err != nil {
 		return 0, nil, err
 	}
-	return http.StatusCreated, map[string]any{"email": in.Email, "role": in.Role}, nil
+	if _, err := m.tx.Exec(m.ctx(), `INSERT INTO user_groups (tenant_id, user_id, group_id)
+		SELECT $1, $2, unnest($3::bigint[])`, m.tenant.ID, userID, groupIDs); err != nil {
+		return 0, nil, err
+	}
+	out := map[string]any{"email": in.Email, "role": in.Role, "groups": nil}
+	detail := map[string]any{"email": in.Email, "role": in.Role}
+	if limited {
+		out["groups"], detail["groups"] = names, names
+	}
+	if err := m.audit("user.set", detail); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, out, nil
 }
 
 func (s *Server) deleteUser(m *mgmtCtx) (int, any, error) {

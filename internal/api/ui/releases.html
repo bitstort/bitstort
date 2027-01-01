@@ -22,7 +22,7 @@
 </form>
 <p class="hint">Looks in the SBOMs of the releases and says which releases hold the software, in which version, and how many devices run them.</p>
 <p><a href="/ui/t/{{$t}}/vulnerabilities">Open vulnerabilities</a> of all releases, with the devices that run them.</p>
-{{if .CanEdit}}
+{{if .CanEditAll}}
 <h2>New release</h2>
 <form method="post" action="/ui/t/{{$t}}/do/release-create" class="row">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

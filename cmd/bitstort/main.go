@@ -98,7 +98,8 @@ const usage = `usage: bitstort <command>
   rollout record [-csv] ID              the record of a rollout: release and hashes, who did what,
                                         and the result on each device; -csv: the devices as a table
 
-  user list | set EMAIL ROLE | remove EMAIL
+  user list | set [-groups LIST] EMAIL ROLE | remove EMAIL
+                                        -groups a,b limits the person to the devices of these groups
   token NAME [ROLE]                     new API token for the tenant, shown once
   token list | token delete ID          the tenant's API tokens; a deleted one is refused at once
   gateway-token                         new gateway token for the tenant
@@ -664,8 +665,20 @@ func main() {
 	case "user list":
 		request("GET", tenant()+"/users", nil)
 	case "user set":
-		need(rest, 2, "user set EMAIL ROLE")
-		request("POST", tenant()+"/users", map[string]string{"email": rest[0], "role": rest[1]})
+		const usage = "user set [-groups LIST] EMAIL ROLE"
+		fs := flag.NewFlagSet("user set", flag.ExitOnError)
+		groups := fs.String("groups", "", "limit the person to the devices of these groups; \"none\" for no device")
+		fs.Parse(rest)
+		need(fs.Args(), 2, usage)
+		person := map[string]any{"email": fs.Arg(0), "role": fs.Arg(1)}
+		switch *groups {
+		case "":
+		case "none":
+			person["groups"] = []string{}
+		default:
+			person["groups"] = strings.Split(*groups, ",")
+		}
+		request("POST", tenant()+"/users", person)
 	case "user remove":
 		need(rest, 1, "user remove EMAIL")
 		request("DELETE", tenant()+"/users/"+esc(rest[0]), nil)

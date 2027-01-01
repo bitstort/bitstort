@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"bitstort/internal/store"
 	"bitstort/internal/version"
 )
@@ -180,6 +182,12 @@ type uiPage struct {
 	User, Role, CSRF string
 	Msg, Err         string
 	CanEdit, IsAdmin bool
+	// CanEditAll: may change what is about all devices of the tenant.
+	// An operator who is limited to groups of devices may not; Limited
+	// names those groups.
+	CanEditAll bool
+	Limited    bool
+	Groups     []string
 	// Provider: the person belongs to the provider, and is shown the
 	// way to the server's own pages.
 	Provider bool
@@ -243,7 +251,14 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		if err := l.get("alerts", s.listAlerts); err != nil {
 			return "", err
 		}
-		return "Overview", l.get("audit", s.listAudit)
+		// The newest of the audit log, for those who may read it:
+		// somebody limited to groups of devices may not.
+		err := l.get("audit", s.listAudit)
+		var he *httpError
+		if errors.As(err, &he) && he.code == http.StatusForbidden {
+			err = nil
+		}
+		return "Overview", err
 	}))
 	mux.HandleFunc("GET "+t+"/devices", s.uiTenantPage("devices", "devices", func(l *uiLoader) (string, error) {
 		// What the list is limited to, for the page to say.
@@ -828,9 +843,27 @@ func (s *Server) uiTenantPage(name, nav string, load func(l *uiLoader) (string, 
 			s.uiError(w, r, err)
 			return
 		}
-		s.render(w, r, http.StatusOK, name, uiPage{Title: title, Tenant: tenant.Name, Nav: nav, Logo: logoURL(tenant),
+		page := uiPage{Title: title, Tenant: tenant.Name, Nav: nav, Logo: logoURL(tenant),
 			User: sess.Email, Role: c.Role, CSRF: sess.CSRF,
-			CanEdit: roleRank[c.Role] >= roleRank["operator"], IsAdmin: c.Role == "admin", Data: l.data})
+			CanEdit: roleRank[c.Role] >= roleRank["operator"], IsAdmin: c.Role == "admin", Data: l.data}
+		page.CanEditAll, page.Limited = page.CanEdit && !c.Limited, c.Limited
+		if c.Limited {
+			// The names of the groups, for the line that says so.
+			page.Groups = []string{}
+			err := s.inTenant(r.Context(), c, tenant, func(tx pgx.Tx) error {
+				rows, err := tx.Query(r.Context(), `SELECT name FROM device_groups ORDER BY name`)
+				if err != nil {
+					return err
+				}
+				page.Groups, err = pgx.CollectRows(rows, pgx.RowTo[string])
+				return err
+			})
+			if err != nil {
+				s.uiError(w, r, err)
+				return
+			}
+		}
+		s.render(w, r, http.StatusOK, name, page)
 	}
 }
 
@@ -948,7 +981,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		_, err = s.call(r, "", s.deleteAlertRule, nil, "rule", f("rule"))
 		msg = "Rule deleted."
 	case "alert-clear":
-		_, err = s.call(r, "", s.clearAlert, nil, "alert", f("alert"))
+		_, err = s.call(r, "operator"+roleForLimited, s.clearAlert, nil, "alert", f("alert"))
 		msg = "Alert cleared."
 	case "group-delete":
 		_, err = s.call(r, "", s.deleteGroup, nil, "group", f("group"))
@@ -987,17 +1020,17 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		_, err = s.call(r, "", s.deleteDevice, nil, "cid", f("cid"))
 		msg = "Device deleted."
 	case "device-rollback":
-		_, err = s.call(r, "", s.rollbackDevice, nil, "cid", f("cid"))
+		_, err = s.call(r, "operator"+roleForLimited, s.rollbackDevice, nil, "cid", f("cid"))
 		msg = "The previous release is deployed again."
 	case "deploy":
-		_, err = s.call(r, "", s.createDeployment, map[string]any{"controller_id": f("controller_id"),
+		_, err = s.call(r, "operator"+roleForLimited, s.createDeployment, map[string]any{"controller_id": f("controller_id"),
 			"release_id": num("release_id"), "type": f("type"), "retries": num("retries"),
 			"log": f("log") == "true",
 			// Empty: a deployment by hand waits for no window.
 			"maintenance_window": strings.TrimSpace(f("maintenance_window"))})
 		msg = "Deployment created."
 	case "deployment-cancel":
-		_, err = s.call(r, "", s.cancelDeployment, nil, "action", f("action"))
+		_, err = s.call(r, "operator"+roleForLimited, s.cancelDeployment, nil, "action", f("action"))
 		msg = "Cancel requested."
 	case "release-create":
 		out, err = s.call(r, "", s.createRelease, map[string]any{"name": f("name"), "version": f("version")})
@@ -1098,7 +1131,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 				body["max_concurrent"] = num("max_concurrent")
 			}
 			if err == nil {
-				out, err = s.call(r, "", s.createRollout, body)
+				out, err = s.call(r, "operator"+roleForLimited, s.createRollout, body)
 			}
 		}
 		if err == nil {
@@ -1131,7 +1164,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err == nil {
-			out, err = s.call(r, "", s.startRollout, body, "rollout", f("rollout"))
+			out, err = s.call(r, "operator"+roleForLimited, s.startRollout, body, "rollout", f("rollout"))
 			if field(out, "status") == "waiting_approval" {
 				msg = "The start is asked for: an admin has to approve it."
 			}
@@ -1146,25 +1179,25 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		_, err = s.call(r, "admin", s.denyRollout, map[string]any{"remark": f("remark")}, "rollout", f("rollout"))
 		msg = "Rollout denied."
 	case "rollout-pause":
-		_, err = s.call(r, "", s.pauseRollout, nil, "rollout", f("rollout"))
+		_, err = s.call(r, "operator"+roleForLimited, s.pauseRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout paused."
 	case "rollout-resume":
-		_, err = s.call(r, "", s.resumeRollout, nil, "rollout", f("rollout"))
+		_, err = s.call(r, "operator"+roleForLimited, s.resumeRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout resumed."
 	case "rollout-stop":
-		_, err = s.call(r, "", s.stopRollout, nil, "rollout", f("rollout"))
+		_, err = s.call(r, "operator"+roleForLimited, s.stopRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout stopped."
 	case "rollout-rollback":
-		out, err = s.call(r, "", s.rollbackRollout, nil, "rollout", f("rollout"))
+		out, err = s.call(r, "operator"+roleForLimited, s.rollbackRollout, nil, "rollout", f("rollout"))
 		msg = "Rolled back: " + field(out, "rolled_back_devices") + " devices get their previous release."
 	case "rollout-again":
-		out, err = s.call(r, "", s.againRollout, nil, "rollout", f("rollout"))
+		out, err = s.call(r, "operator"+roleForLimited, s.againRollout, nil, "rollout", f("rollout"))
 		msg = "A new rollout for the devices that do not have the release. It starts when you start it."
 		if err == nil {
 			back = home + "/rollouts/" + field(out, "id")
 		}
 	case "rollout-delete":
-		_, err = s.call(r, "", s.deleteRollout, nil, "rollout", f("rollout"))
+		_, err = s.call(r, "operator"+roleForLimited, s.deleteRollout, nil, "rollout", f("rollout"))
 		msg = "Rollout deleted."
 		if err == nil {
 			back = home + "/rollouts"
@@ -1249,7 +1282,12 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		_, err = s.call(r, "admin", s.deleteAPIToken, nil, "token", f("token"))
 		msg = "The token is deleted: a program that uses it is refused from now on."
 	case "user-set":
-		_, err = s.call(r, "admin", s.createUser, map[string]any{"email": f("email"), "role": f("role")})
+		// Ticked: only the devices of the groups named, which may be none.
+		person := map[string]any{"email": f("email"), "role": f("role")}
+		if f("limited") != "" {
+			person["groups"] = splitList(f("groups"))
+		}
+		_, err = s.call(r, "admin", s.createUser, person)
 	case "user-delete":
 		_, err = s.call(r, "admin", s.deleteUser, nil, "email", f("email"))
 		msg = "Removed."

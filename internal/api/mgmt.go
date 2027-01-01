@@ -57,9 +57,9 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	s.registerSBOM(mux, t)
 
 	mux.HandleFunc("GET "+t+"/deployments", s.mgmt(s.listDeployments))
-	mux.HandleFunc("POST "+t+"/deployments", s.mgmt(s.createDeployment))
+	mux.HandleFunc("POST "+t+"/deployments", s.limited(s.createDeployment))
 	mux.HandleFunc("GET "+t+"/deployments/{action}", s.mgmt(s.getDeployment))
-	mux.HandleFunc("POST "+t+"/deployments/{action}/cancel", s.mgmt(s.cancelDeployment))
+	mux.HandleFunc("POST "+t+"/deployments/{action}/cancel", s.limited(s.cancelDeployment))
 
 	mux.HandleFunc("GET "+t+"/audit", s.mgmt(s.listAudit))
 	mux.HandleFunc("GET "+t+"/audit/export", s.exportAudit)
@@ -85,6 +85,13 @@ type caller struct {
 	// memberships of a person: tenant id (0: provider) to role. A token
 	// has one, from TenantID and Role.
 	memberships map[int64]string
+	// limits of a person: tenant id to the ids of the groups of devices
+	// the person is limited to there. No entry: not limited.
+	limits map[int64][]int64
+	// Limited and Groups are the limit in TenantID, once the request is
+	// authorized for that tenant.
+	Limited bool
+	Groups  []int64
 }
 
 func (c caller) actor() string {
@@ -107,6 +114,16 @@ func (c caller) roleIn(tenantID int64) string {
 }
 
 func (c caller) isProvider() bool { return c.memberships[0] != "" }
+
+// limitIn is the groups of devices the caller is limited to in a tenant.
+// The provider's people are limited nowhere, and neither is a token.
+func (c caller) limitIn(tenantID int64) (groups []int64, limited bool) {
+	if c.isProvider() {
+		return nil, false
+	}
+	groups, limited = c.limits[tenantID]
+	return groups, limited
+}
 
 func (s *Server) authenticateCaller(r *http.Request) (caller, error) {
 	var c caller
@@ -200,10 +217,39 @@ func (s *Server) authorizeTenant(r *http.Request, role string) (caller, store.Te
 		return c, tenant, err
 	}
 	c.TenantID, c.Role = tenant.ID, c.roleIn(tenant.ID)
+	c.Groups, c.Limited = c.limitIn(tenant.ID)
+	// "operator:limited": an operator, who may be limited to groups.
+	role, forLimited := strings.CutSuffix(role, roleForLimited)
 	if roleRank[c.Role] < roleRank[role] {
 		return c, tenant, errf(http.StatusForbidden, "this needs the role "+role)
 	}
+	// What changes something is not for a limited person, unless it is
+	// about devices alone and says so: a release, a channel or a group is
+	// a matter of all devices of the tenant.
+	if c.Limited && roleRank[role] > roleRank["viewer"] && !forLimited {
+		return c, tenant, errf(http.StatusForbidden, "this is not for somebody who is limited to groups of devices")
+	}
 	return c, tenant, nil
+}
+
+// roleForLimited, after a role, says that somebody who is limited to
+// groups of devices may do it too: the handler changes devices, their
+// deployments or rollouts, and the database keeps it to the own ones.
+const roleForLimited = ":limited"
+
+// limited wraps a handler that changes something, for operators, also
+// for those limited to groups of devices.
+func (s *Server) limited(fn mgmtFunc) http.HandlerFunc {
+	return s.mgmtRole("operator"+roleForLimited, fn)
+}
+
+// inTenant runs fn in the tenant's transaction as the caller sees it:
+// limited to the caller's groups of devices, if there is such a limit.
+func (s *Server) inTenant(ctx context.Context, c caller, tenant store.Tenant, fn func(tx pgx.Tx) error) error {
+	if c.Limited {
+		return s.Store.InTenantGroups(ctx, tenant.ID, c.Groups, fn)
+	}
+	return s.Store.InTenant(ctx, tenant.ID, fn)
 }
 
 // methodRole is the role a request needs by default: reading needs a
@@ -224,11 +270,17 @@ func (s *Server) runMgmt(r *http.Request, role string, fn mgmtFunc) (code int, b
 	if err != nil {
 		return 0, nil, err
 	}
-	err = s.Store.InTenant(r.Context(), tenant.ID, func(tx pgx.Tx) error {
+	err = s.inTenant(r.Context(), c, tenant, func(tx pgx.Tx) error {
 		var err error
 		code, body, err = fn(&mgmtCtx{r: r, tx: tx, caller: c, tenant: tenant})
 		return err
 	})
+	// The database refused a row: it is of a device outside the groups,
+	// or of nothing that is in a group.
+	var pgErr *pgconn.PgError
+	if c.Limited && errors.As(err, &pgErr) && pgErr.Code == "42501" {
+		err = errf(http.StatusForbidden, "this is outside the groups of devices you are limited to")
+	}
 	return code, body, err
 }
 
@@ -1706,7 +1758,19 @@ func (s *Server) cancelDeployment(m *mgmtCtx) (int, any, error) {
 	return http.StatusOK, d, err
 }
 
+// wholeTenant refuses somebody who is limited to groups of devices what
+// is about all devices of the tenant and cannot be cut to the own ones.
+func (m *mgmtCtx) wholeTenant() error {
+	if m.caller.Limited {
+		return errf(http.StatusForbidden, "this is not for somebody who is limited to groups of devices")
+	}
+	return nil
+}
+
 func (s *Server) listAudit(m *mgmtCtx) (int, any, error) {
+	if err := m.wholeTenant(); err != nil {
+		return 0, nil, err
+	}
 	// Newest first, in pages. ?q= leaves the events with that text in
 	// who did it, in the event's name or in its details.
 	limit, offset, err := m.page()

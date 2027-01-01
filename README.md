@@ -72,7 +72,8 @@ fleet with it.
 - web UI, with login at an OpenID Connect identity provider, and roles;
   a tenant can have its own identity provider, which is trusted for that
   tenant only
-  viewer, operator, admin
+  viewer, operator, admin; a viewer or operator can be limited to groups
+  of devices, and the database keeps the other devices out of sight
 - for large fleets: the lists of devices, deployments, device keys and
   the audit log come in pages, and can be searched, also by what a
   device reports about itself such as a serial number

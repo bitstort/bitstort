@@ -31,7 +31,7 @@ func (s *Server) registerAlerts(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+t+"/alert-rules", s.mgmt(s.createAlertRule))
 	mux.HandleFunc("DELETE "+t+"/alert-rules/{rule}", s.mgmt(s.deleteAlertRule))
 	mux.HandleFunc("GET "+t+"/alerts", s.mgmt(s.listAlerts))
-	mux.HandleFunc("POST "+t+"/alerts/{alert}/clear", s.mgmt(s.clearAlert))
+	mux.HandleFunc("POST "+t+"/alerts/{alert}/clear", s.limited(s.clearAlert))
 }
 
 func (s *Server) listAlertRules(m *mgmtCtx) (int, any, error) {

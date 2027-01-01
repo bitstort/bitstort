@@ -1,5 +1,5 @@
 {{define "content"}}
-{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEdit}}{{$back := printf "/ui/t/%s/enrolments" .Tenant}}
+{{$t := .Tenant}}{{$csrf := .CSRF}}{{$edit := .CanEditAll}}{{$back := printf "/ui/t/%s/enrolments" .Tenant}}
 <h1>Device keys</h1>
 <p class="hint">A device that connects with a key of its own waits here until its key is accepted. Compare the fingerprint with the one the device shows in its log before you accept.</p>
 <form method="get" class="row">
