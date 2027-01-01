@@ -82,8 +82,10 @@ func TestMaintenanceWindow(t *testing.T) {
 		t.Fatalf("deployment with a closed window: %v", d)
 	}
 	opens, err := time.Parse(time.RFC3339Nano, d["window_opens_at"].(string))
-	if err != nil || time.Until(opens) < 118*time.Minute || time.Until(opens) > 121*time.Minute {
-		t.Fatalf("the window opens at %v (%v)", d["window_opens_at"], err)
+	// Counted from when the tests began, not from now: the tests before
+	// this one take their time, more on a slow machine.
+	if want := testStart.Add(2 * time.Hour).Truncate(time.Minute); err != nil || !opens.Equal(want) {
+		t.Fatalf("the window opens at %v (%v), not at %v", d["window_opens_at"], err, want)
 	}
 	e.tick()
 	if offered("dev1") {
