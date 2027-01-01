@@ -62,6 +62,7 @@ func (s *Server) registerMgmt(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+t+"/deployments/{action}/cancel", s.mgmt(s.cancelDeployment))
 
 	mux.HandleFunc("GET "+t+"/audit", s.mgmt(s.listAudit))
+	mux.HandleFunc("GET "+t+"/audit/export", s.exportAudit)
 	s.registerRollouts(mux)
 	s.registerCAs(mux)
 	s.registerChannels(mux)

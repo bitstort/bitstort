@@ -606,6 +606,12 @@ next to &lt;the&gt; door</p>`)
 		!strings.Contains(body, "<code>https://hooks.example.com/x</code>") {
 		t.Fatalf("the settings after the choice for the webhook:\n%s", body)
 	}
+	// The page of the audit log offers it as a file, which a logged-in person gets.
+	admin.mustGet("/ui/t/acme/audit", `action="/api/v1/tenants/acme/audit/export"`)
+	if code, file := admin.get("/api/v1/tenants/acme/audit/export?format=csv&from=&to="); code != 200 ||
+		!strings.HasPrefix(file, "id,at,tenant,actor,event,detail\n") || !strings.Contains(file, ",token.deleted,") {
+		t.Fatalf("the audit log as a file: %d\n%s", code, file)
+	}
 	// The page of a rollout offers its record, which a logged-in person gets.
 	admin.mustGet("/ui/t/acme/rollouts/1", `href="/api/v1/tenants/acme/rollouts/1/record?format=csv"`)
 	if code, record := admin.get("/api/v1/tenants/acme/rollouts/1/record"); code != 200 || !strings.Contains(record, `"record": "rollout"`) ||

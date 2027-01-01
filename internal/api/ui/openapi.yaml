@@ -934,6 +934,24 @@ paths:
           description: Done; JSON, or no body for a deletion
         default:
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/audit/export:
+    parameters:
+      - {name: tenant, in: path, required: true, schema: {type: string}}
+      - {name: format, in: query, schema: {type: string, enum: [csv, jsonl], default: csv}}
+      - {name: from, in: query, description: "A day (2026-12-31, in UTC) or a time (RFC 3339): events from then on", schema: {type: string}}
+      - {name: to, in: query, description: "A day, with all of it, or a time: events before then", schema: {type: string}}
+      - {name: q, in: query, description: "As in the list: only the events with this text", schema: {type: string}}
+    get:
+      summary: "The audit log as a file, oldest first: CSV, or JSON Lines with one event a line"
+      description: "Role: viewer. Columns and fields: id, at, tenant, actor, event, detail. At most 100000 events; more is an error 413, to be asked for in parts with from and to. The export is itself in the audit log, as audit.exported."
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv: {}
+            application/x-ndjson: {}
+        default:
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/groups:
     parameters:
       - {name: tenant, in: path, required: true, schema: {type: string}}

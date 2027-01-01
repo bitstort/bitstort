@@ -30,6 +30,8 @@ const usage = `usage: bitstort <command>
   logo FILE.png | off                   the tenant's own logo in the web UI: a PNG of at most
                                         256 KiB, 32 to 512 pixels wide and high; off: Bitstort's
   metrics | audit
+  audit export [-jsonl] [-from DAY] [-to DAY] [-q TEXT]
+                                        the audit log as a file, oldest first: CSV, or JSON Lines
 
   device list [-overdue] [-not-seen DAYS] [-group NAME] [-search TEXT] [-limit N] [-offset N] [TAG]
   device show ID | create ID [NAME] | delete ID
@@ -583,6 +585,22 @@ func main() {
 		}
 		need(rest, 1, "rollout record [-csv] ID")
 		request("GET", tenant()+"/rollouts/"+esc(rest[0])+"/record"+format, nil)
+	case "audit export":
+		const usage = "audit export [-jsonl] [-from DAY] [-to DAY] [-q TEXT]"
+		query := url.Values{}
+		for len(rest) > 0 {
+			switch {
+			case rest[0] == "-jsonl":
+				query.Set("format", "jsonl")
+				rest = rest[1:]
+			case len(rest) > 1 && (rest[0] == "-from" || rest[0] == "-to" || rest[0] == "-q"):
+				query.Set(rest[0][1:], rest[1])
+				rest = rest[2:]
+			default:
+				die("usage: %s", usage)
+			}
+		}
+		request("GET", tenant()+"/audit/export?"+query.Encode(), nil)
 	case "rollout delete":
 		need(rest, 1, "rollout delete ID")
 		request("DELETE", tenant()+"/rollouts/"+esc(rest[0]), nil)

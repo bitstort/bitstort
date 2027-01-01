@@ -952,6 +952,37 @@ A device counts for the release it last installed through this server.
 A device that was never updated by it, or runs software installed some
 other way, is not found by the search.
 
+The audit log as a file
+=======================
+
+The audit log says who did what and when: people, tokens, devices and
+the server itself. To keep it outside the server, or to load it into
+another tool, it can be had as a file, on the page of the audit log
+and with::
+
+    bitstort audit export > audit.csv
+    bitstort audit export -jsonl -from 2026-12-01 -to 2026-12-31 > december.jsonl
+    bitstort audit export -q dev42
+
+- CSV is for a spreadsheet. The columns are ``id``, ``at``, ``tenant``,
+  ``actor``, ``event`` and ``detail``; the details of an event are
+  JSON in one cell.
+- JSON Lines (``-jsonl``) is one event a line, with the same fields
+  and the details as an object::
+
+      {"actor":"user:ann@example.com","at":"2026-12-28T14:03:11Z","detail":{"rollout":12},"event":"rollout.started","id":4711,"tenant":"acme"}
+
+  Log tools such as Elastic, Splunk or Loki read this as it is.
+- The events are oldest first. ``id`` grows with each event, so the
+  next export can go on where the last one ended.
+- ``-from`` and ``-to`` are days in UTC, the last day with all of it, or
+  times such as ``2026-12-31T14:00:00Z``. ``-q`` is the search of the
+  page.
+- A file has at most 100000 events. With more the server says so and
+  sends nothing: ask for the log in parts, by time.
+- A viewer may export. That somebody did is in the audit log itself,
+  as ``audit.exported``.
+
 Large fleets: pages and search
 ==============================
 

@@ -6,6 +6,14 @@
   {{if .Data.q}}<a href="?">Show all events</a>{{end}}
 </form>
 <p class="hint">Newest first.{{if .Data.q}} Showing the events with “{{.Data.q}}”.{{end}}</p>
+<form method="get" action="/api/v1/tenants/{{.Tenant}}/audit/export" class="row">
+  {{if .Data.q}}<input type="hidden" name="q" value="{{.Data.q}}">{{end}}
+  <label>From <input name="from" type="date"></label>
+  <label>To <input name="to" type="date"></label>
+  <button class="secondary" name="format" value="csv">Download as CSV</button>
+  <button class="secondary" name="format" value="jsonl">Download as JSON Lines</button>
+</form>
+<p class="hint">The download has the events of these days (UTC), all of them without days{{if .Data.q}}, with “{{.Data.q}}” only{{end}}; oldest first. CSV is for a spreadsheet; JSON Lines, one event a line, is what log tools read.</p>
 {{if .Data.audit}}
 <table>
 <thead><tr><th>Time</th><th>Who</th><th>Event</th><th>Details</th></tr></thead>

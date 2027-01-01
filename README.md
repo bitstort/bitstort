@@ -77,7 +77,8 @@ fleet with it.
 - the record of a rollout as one file: what was deployed, with the
   hashes of its files and its SBOM, who approved it, and the result on
   each device
-- audit log, figures per tenant, Prometheus metrics at `/metrics`
+- audit log, also as a file (CSV or JSON Lines), figures per tenant,
+  Prometheus metrics at `/metrics`
 - the load of the server, for whoever runs it and for no tenant: the
   machine, requests and how fast they are answered, updates under way,
   the database, with what speaks for a server that needs a bigger machine
