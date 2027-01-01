@@ -416,6 +416,16 @@ func TestCVEDecisions(t *testing.T) {
 		t.Fatalf("the tenant's high ones: %s", got)
 	}
 	e.want(400, "GET", p+"/cves?severity=awful", api, nil)
+	// By words of the description, with the other filters.
+	if got := ids(p + "/cves?text=" + url.QueryEscape("about cve-2026-1005")); got != "CVE-2026-1005" {
+		t.Fatalf("by description: %s", got)
+	}
+	if got := ids(p + "/cves?q=openssl&text=" + url.QueryEscape("!CVE-2026-1005")); got != "CVE-2026-1001" {
+		t.Fatalf("by description, left out: %s", got)
+	}
+	if got := ids(base + "/cves?text=2001"); got != "CVE-2026-2001" {
+		t.Fatalf("the tenant's, by description: %s", got)
+	}
 
 	// What is not a decision.
 	one := []map[string]string{{"id": "cve-2026-2001", "component": "busybox"}}
@@ -445,7 +455,7 @@ func TestCVEDecisions(t *testing.T) {
 	}
 	// All of a release that a filter shows.
 	done = e.want(200, "POST", decisions, api, map[string]any{"decision": "accepted", "reason": "low risk here",
-		"release": rel, "severity": "medium,low", "q": "!busybox"}).json(t)
+		"release": rel, "severity": "medium,low", "q": "!busybox", "text": "about !2001"}).json(t)
 	if done["vulnerabilities"] != float64(1) || ids(p+"/cves") != "CVE-2026-1001" || ids(p+"/cves?state=accepted") != "CVE-2026-1005" {
 		t.Fatalf("decided by a filter: %v, open %s", done, ids(p+"/cves"))
 	}
@@ -482,7 +492,8 @@ func TestCVEDecisions(t *testing.T) {
 		t.Fatalf("%d decisions in the audit log", len(logged))
 	}
 	if d := logged[0]["detail"].(map[string]any); d["decision"] != "accepted" || d["reason"] != "low risk here" ||
-		fmt.Sprint(d["ids"]) != "[CVE-2026-1005]" || fmt.Sprint(d["components"]) != "[openssl]" {
+		fmt.Sprint(d["ids"]) != "[CVE-2026-1005]" || fmt.Sprint(d["components"]) != "[openssl]" || d["text"] != "about !2001" ||
+		d["q"] != "!busybox" || d["severity"] != "medium,low" {
 		t.Fatalf("audit: %v", d)
 	}
 
@@ -496,6 +507,7 @@ func TestCVEDecisions(t *testing.T) {
 	page := "/ui/t/acme/releases/" + jsonNumber(rel)
 	b.mustGet(page, "2 were put away by people.")
 	listPage := page + "?show=cves"
+	b.mustGet(listPage+"&text=1001", `<input type="hidden" name="text" value="1001">`)
 	body := b.mustGet(listPage, `name="finding" value="CVE-2026-1001 openssl"`)
 	if !strings.Contains(body, "All 1 that this search shows") || !strings.Contains(body, ">Put away</button>") {
 		t.Fatalf("the form to decide:\n%s", body)

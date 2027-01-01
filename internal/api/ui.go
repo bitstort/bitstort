@@ -350,6 +350,7 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		// records about vulnerabilities.
 		if q.Get("show") == "cves" && rel["cve_check"] != nil {
 			l.data["show"], l.data["state"], l.data["severity"] = "cves", q.Get("state"), q.Get("severity")
+			l.data["text"] = q.Get("text")
 			// Where a decision comes back to: this list, as it is shown.
 			l.data["here"] = l.r.URL.RequestURI()
 			return "Release", l.paged("cves", s.listReleaseCVEs)
@@ -1013,6 +1014,7 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{"decision": f("decision"), "reason": f("reason")}
 		if f("every") != "" {
 			body["release"], body["q"], body["severity"] = num("release"), f("q"), f("severity")
+			body["text"] = f("text")
 		} else {
 			findings := []map[string]string{}
 			for _, v := range r.PostForm["finding"] {

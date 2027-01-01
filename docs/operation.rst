@@ -1011,16 +1011,25 @@ once, and the next image does not bring it back as news. It is not
 bound to a version: if the vulnerability matters again after a change
 in the product, open it again.
 
-On the page the list is narrowed first, by severity and with the
-search, and then either the lines that are ticked are put away or, with
+On the page the list is narrowed first, by severity, with the search,
+and with words of the description, and then either the lines that are ticked are put away or, with
 the box "All that this search shows", everything the search leaves, on
 all pages. On the command line::
 
     bitstort release cves -severity critical,high 12 '!linux'
     bitstort cve decide not_affected "no Bluetooth in the product" CVE-2026-1234 linux-raspberrypi
     bitstort cve decide -release 12 -severity medium,low accepted "reviewed 2027-01, next check in June" linux-raspberrypi
+    bitstort release cves -text bluetooth 12 linux-raspberrypi
+    bitstort cve decide -release 12 -text bluetooth not_affected "no Bluetooth in the product" linux-raspberrypi
     bitstort cve decide open "" CVE-2026-1234 linux-raspberrypi
     bitstort cve decisions
+
+The words of the description are what makes the kernel's findings
+manageable: most of them are about a subsystem, and its name is in the
+text ("bluetooth", "nfs", "xen", "btrfs"). Look at what a word finds
+before it is put away: the text is the first 500 characters of what the
+NVD writes, a word can be in it for another reason, and a word with
+``!`` before it leaves out.
 
 What the build itself recorded as fixed or as not affecting the release
 stays as the build said it; a decision neither changes nor replaces it.

@@ -67,7 +67,8 @@
 {{$state := .Data.state}}{{$sev := .Data.severity}}
 <form method="get" action="{{$back}}" class="row">
   <input type="hidden" name="show" value="cves">
-  <label>Search <input name="q" value="{{.Data.q}}" size="40" placeholder="openssl, CVE-2026, or !linux to leave software out"></label>
+  <label>Search <input name="q" value="{{.Data.q}}" size="34" placeholder="openssl, CVE-2026, or !linux to leave software out"></label>
+  <label>In the description <input name="text" value="{{.Data.text}}" size="24" placeholder="bluetooth, or !nfs"></label>
   <label>Severity <select name="severity">
     <option value="">any</option>
     <option value="critical"{{if eq $sev "critical"}} selected{{end}}>critical</option>
@@ -88,7 +89,7 @@
 {{if .Data.cves}}
 {{if $decide}}<form method="post" action="/ui/t/{{$t}}/do/cve-decide" id="decide">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Data.here}}">
-  <input type="hidden" name="release" value="{{n $r.id}}"><input type="hidden" name="q" value="{{.Data.q}}"><input type="hidden" name="severity" value="{{$sev}}">
+  <input type="hidden" name="release" value="{{n $r.id}}"><input type="hidden" name="q" value="{{.Data.q}}"><input type="hidden" name="text" value="{{.Data.text}}"><input type="hidden" name="severity" value="{{$sev}}">
 </form>{{end}}
 <table>
 <thead><tr>{{if $decide}}<th></th>{{end}}<th>Vulnerability</th><th>Severity</th><th>Software</th><th>Version</th><th>In this release</th><th>What it is</th></tr></thead>
@@ -109,7 +110,7 @@
 </div>
 <p class="hint">{{if eq $state "decided"}}A vulnerability that is opened again is open in every release that has it.{{else}}A decision is about the vulnerability in that piece of software, not about this release alone: it holds for every release with it, also the ones that come, and is in the audit log with your name and the reason. What the build itself recorded is not changed.{{end}}</p>
 {{end}}
-<p class="hint">The search takes several words, and all have to be in the identifier or the name of the software. A word with <code>!</code> before it leaves out: <code>!linux-raspberrypi</code> hides the kernel, <code>!linux !ffmpeg CVE-2026</code> shows this year's without those two.</p>
+<p class="hint">The search takes several words, and all have to be in the identifier or the name of the software. A word with <code>!</code> before it leaves out: <code>!linux-raspberrypi</code> hides the kernel, <code>!linux !ffmpeg CVE-2026</code> shows this year's without those two. “In the description” does the same with the text of the vulnerability: <code>bluetooth</code> shows what is about Bluetooth, and with the software's name in the search, the part of the kernel that can be put away in one step.</p>
 <p class="hint">Found by comparing the versions in the SBOM with the versions the database names as vulnerable, so it is as good as the names in the SBOM: a fix that the build applied as a patch without recording it shows as open, and software without a CPE name is not looked at. Where the database says a vulnerability needs a certain system or a second piece of software, that condition is not looked at, and the vulnerability is listed.</p>
 <p class="hint">This product uses the NVD API but is not endorsed or certified by the NVD.</p>
 {{else if eq .Data.show "vulnerabilities"}}

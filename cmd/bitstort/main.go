@@ -71,10 +71,10 @@ const usage = `usage: bitstort <command>
   release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, or a Yocto .spdx.tar.zst
   release packages ID [TEXT]            the packages its SBOM names
   release vulnerabilities ID [TEXT]     the vulnerabilities its SBOM records as fixed or not affecting it
-  release cves [-all] [-severity LIST] ID [TEXT]
+  release cves [-all] [-severity LIST] [-text WORDS] ID [TEXT]
                                         the vulnerabilities the check against the database found in it;
                                         TEXT is words, !WORD leaves out
-  cve decide [-release ID] [-severity LIST] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]
+  cve decide [-release ID] [-severity LIST] [-text WORDS] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]
                                         put a vulnerability in a piece of software away, with a reason,
                                         for all releases; with -release all open ones of that release
                                         that TEXT finds. "open" takes it back (REASON is "")
@@ -475,15 +475,16 @@ func main() {
 		}
 		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/vulnerabilities"+q, nil)
 	case "cve decide":
-		const usage = "cve decide [-release ID] [-severity LIST] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]"
+		const usage = "cve decide [-release ID] [-severity LIST] [-text WORDS] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]"
 		fs := flag.NewFlagSet("cve decide", flag.ExitOnError)
 		release := fs.Int64("release", 0, "all open vulnerabilities of this release that the search finds")
 		severity := fs.String("severity", "", "with -release: only these, such as medium,low")
+		text := fs.String("text", "", "with -release: only those with these words in their description")
 		fs.Parse(rest)
 		need(fs.Args(), 2, usage)
 		body := map[string]any{"decision": fs.Arg(0), "reason": fs.Arg(1)}
 		if *release != 0 {
-			body["release"], body["severity"] = *release, *severity
+			body["release"], body["severity"], body["text"] = *release, *severity, *text
 			body["q"] = strings.Join(fs.Args()[2:], " ")
 		} else {
 			need(fs.Args(), 4, usage)
@@ -500,6 +501,7 @@ func main() {
 		fs := flag.NewFlagSet("release cves", flag.ExitOnError)
 		all := fs.Bool("all", false, "also those that are fixed, do not apply or are accepted")
 		severity := fs.String("severity", "", "only these, such as critical,high")
+		text := fs.String("text", "", "only those with these words in their description; !WORD leaves out")
 		fs.Parse(rest)
 		need(fs.Args(), 1, "release cves [-all] ID [TEXT]")
 		q := url.Values{}
@@ -508,6 +510,9 @@ func main() {
 		}
 		if *severity != "" {
 			q.Set("severity", *severity)
+		}
+		if *text != "" {
+			q.Set("text", *text)
 		}
 		if fs.NArg() > 1 {
 			q.Set("q", strings.Join(fs.Args()[1:], " "))

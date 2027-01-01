@@ -672,6 +672,12 @@ func (m *mgmtCtx) cveSummary(releaseID int64) (map[string]any, error) {
 // out what has "linux" in either, so that the many entries of one piece
 // of software do not hide the rest.
 func cveSearch(text, table, where string, args []any) (string, []any) {
+	return cveWords(text, []string{table + "id", table + "component"}, where, args)
+}
+
+// cveWords is the search in the columns named: every word in one of
+// them, and no word with ! before it in any.
+func cveWords(text string, columns []string, where string, args []any) (string, []any) {
 	for _, word := range strings.Fields(text) {
 		not := ""
 		if strings.HasPrefix(word, "!") {
@@ -681,13 +687,17 @@ func cveSearch(text, table, where string, args []any) (string, []any) {
 			continue
 		}
 		args = append(args, likePattern(word))
-		where += fmt.Sprintf(` AND %[1]s(%[2]sid ILIKE $%[3]d OR %[2]scomponent ILIKE $%[3]d)`, not, table, len(args))
+		parts := make([]string, len(columns))
+		for i, column := range columns {
+			parts[i] = fmt.Sprintf(`%s ILIKE $%d`, column, len(args))
+		}
+		where += ` AND ` + not + `(` + strings.Join(parts, ` OR `) + `)`
 	}
 	return where, args
 }
 
 // listReleaseCVEs lists what the check found for a release, the worst
-// first, narrowed as cveFilter says: ?state=, ?severity=, ?q=.
+// first, narrowed as cveFilter says: ?state=, ?severity=, ?q=, ?text=.
 func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	id, _, err := m.releaseSBOM()
 	if err != nil {
@@ -698,7 +708,7 @@ func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 		return 0, nil, err
 	}
 	q := m.r.URL.Query()
-	where, args, err := cveFilter(q.Get("state"), q.Get("severity"), q.Get("q"), `c.release_id = $1`, []any{id})
+	where, args, err := cveFilter(q.Get("state"), q.Get("severity"), q.Get("q"), q.Get("text"), `c.release_id = $1`, []any{id})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -745,8 +755,9 @@ var cveStates = []string{"open", "fixed", "not_affected", "accepted"}
 // cveFilter adds what a list of findings is narrowed by to a condition
 // on release_cves c: the state (empty is open, "all" is every state, and
 // "decided" what people put away), the severities as a list ("critical,
-// high"), and the search.
-func cveFilter(state, severity, text, where string, args []any) (string, []any, error) {
+// high"), the search in identifier and software, and the search in the
+// description (about).
+func cveFilter(state, severity, text, about, where string, args []any) (string, []any, error) {
 	switch {
 	case state == "":
 		where += ` AND c.state = 'open'`
@@ -769,6 +780,9 @@ func cveFilter(state, severity, text, where string, args []any) (string, []any, 
 		where += fmt.Sprintf(` AND c.severity = ANY($%d::text[])`, len(args))
 	}
 	where, args = cveSearch(text, "c.", where, args)
+	// The same for the words of the description, by themselves: "!linux"
+	// there would leave out nearly everything a kernel has.
+	where, args = cveWords(about, []string{"c.summary"}, where, args)
 	return where, args, nil
 }
 
@@ -793,6 +807,7 @@ func (s *Server) decideCVEs(m *mgmtCtx) (int, any, error) {
 		// In place of findings: all of a release that match.
 		Release  int64  `json:"release"`
 		Q        string `json:"q"`
+		Text     string `json:"text"`
 		Severity string `json:"severity"`
 	}
 	if err := m.decode(&in); err != nil {
@@ -819,7 +834,7 @@ func (s *Server) decideCVEs(m *mgmtCtx) (int, any, error) {
 		if in.Decision == "open" {
 			state = "decided"
 		}
-		where, args, err := cveFilter(state, in.Severity, in.Q, `c.release_id = $1`, []any{in.Release})
+		where, args, err := cveFilter(state, in.Severity, in.Q, in.Text, `c.release_id = $1`, []any{in.Release})
 		if err != nil {
 			return 0, nil, err
 		}
@@ -900,7 +915,13 @@ func (s *Server) decideCVEs(m *mgmtCtx) (int, any, error) {
 		detail["reason"] = in.Reason
 	}
 	if in.Release != 0 {
+		// What chose them: the search, as it was typed.
 		detail["release"] = in.Release
+		for k, v := range map[string]string{"q": in.Q, "text": in.Text, "severity": in.Severity} {
+			if v != "" {
+				detail[k] = v
+			}
+		}
 	}
 	// vulnerabilities: how many were named; findings: in how many places
 	// of the tenant's releases the state changed.
@@ -957,7 +978,8 @@ func (s *Server) listCVEs(m *mgmtCtx) (int, any, error) {
 	if m.r.URL.Query().Get("installed") == "true" {
 		where += ` AND EXISTS (SELECT 1 FROM devices d WHERE d.installed_release_id = c.release_id)`
 	}
-	where, args, err = cveFilter("all", m.r.URL.Query().Get("severity"), m.r.URL.Query().Get("q"), where, args)
+	where, args, err = cveFilter("all", m.r.URL.Query().Get("severity"), m.r.URL.Query().Get("q"),
+		m.r.URL.Query().Get("text"), where, args)
 	if err != nil {
 		return 0, nil, err
 	}
