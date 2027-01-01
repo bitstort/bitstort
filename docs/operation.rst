@@ -982,9 +982,50 @@ as a rule the kernel: ``!linux`` hides it and shows the rest.
 
 When the check finds something new in a release, the audit log gets one
 event ``vulnerability.found`` for that release, with how many are new,
-how many of them critical and high, the first twenty identifiers and
-the number of devices that run the release. The webhook posts it if
+how many of them critical and high, the identifiers of the twenty worst
+and the number of devices that run the release. The webhook posts it if
 "Vulnerabilities" is ticked there.
+
+Putting findings away
+~~~~~~~~~~~~~~~~~~~~~
+
+A real image has many findings, and most of them are not its problem:
+the kernel alone brings hundreds, for drivers and file systems that are
+not built into it. The list is of use once what was looked at can be
+put away. An operator decides, for one finding or for many:
+
+- "does not affect the product" (``not_affected``): the code is not
+  built in, not reachable, or not used that way;
+- "accepted" (``accepted``): it does affect the product and stays as it
+  is, for a reason.
+
+Both need the reason, and the audit log keeps it with the name of who
+decided (``vulnerability.decided``). A finding that was put away is no
+longer open and no longer counted; the list shows it with its reason
+under "put away by people", and from there it can be opened again.
+
+A decision is about the vulnerability in that piece of software, not
+about one release: it holds for every release of the tenant that has
+the software, and for the ones that come. So a vulnerability is decided
+once, and the next image does not bring it back as news. It is not
+bound to a version: if the vulnerability matters again after a change
+in the product, open it again.
+
+On the page the list is narrowed first, by severity and with the
+search, and then either the lines that are ticked are put away or, with
+the box "All that this search shows", everything the search leaves, on
+all pages. On the command line::
+
+    bitstort release cves -severity critical,high 12 '!linux'
+    bitstort cve decide not_affected "no Bluetooth in the product" CVE-2026-1234 linux-raspberrypi
+    bitstort cve decide -release 12 -severity medium,low accepted "reviewed 2027-01, next check in June" linux-raspberrypi
+    bitstort cve decide open "" CVE-2026-1234 linux-raspberrypi
+    bitstort cve decisions
+
+What the build itself recorded as fixed or as not affecting the release
+stays as the build said it; a decision neither changes nor replaces it.
+A decision is a statement of the tenant's own people. The server does
+not check it.
 
 The first time is slow. Without a key the NVD allows five questions in
 thirty seconds and the server asks one every 6.5 seconds; an image of

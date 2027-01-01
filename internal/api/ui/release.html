@@ -27,7 +27,7 @@
 <p><a href="/api/v1/tenants/{{$t}}/releases/{{n $r.id}}/sbom/file">{{.filename}}</a>, {{if eq .format "cyclonedx"}}CycloneDX{{else}}SPDX{{end}} {{.spec_version}}, {{bytes .size}}: {{n .packages}} packages of {{n .components}} pieces of software. Uploaded {{ts .created_at}}.</p>
 <p class="muted">SHA-256 <code>{{.sha256}}</code></p>
 {{if .vulnerabilities}}<p>The build recorded {{n .vulnerabilities}} known vulnerabilities in this software: {{n .vulnerabilities_fixed}} fixed, {{n .vulnerabilities_not_affected}} that do not affect it. {{if eq $.Data.show "vulnerabilities"}}<a href="{{$back}}">Show the packages</a>{{else}}<a href="{{$back}}?show=vulnerabilities">Show them</a>{{end}}</p>{{end}}
-{{with $r.cve_check}}{{if .checked_at}}<p>{{if .open}}<span class="state error">{{n .open}} open</span> The database of vulnerabilities names {{n .open}} that this software has and the build did not handle{{if or .critical .high}}: {{n .critical}} critical, {{n .high}} high{{end}}.{{else}}<span class="state finished">none open</span> The database of vulnerabilities names none that this software has and the build did not handle.{{end}}{{if .handled}} {{n .handled}} more are fixed or do not affect it, by what the build recorded.{{end}} Compared {{ts .checked_at}}. {{if eq $.Data.show "cves"}}<a href="{{$back}}">Show the packages</a>{{else}}<a href="{{$back}}?show=cves">Show them</a>{{end}}</p>
+{{with $r.cve_check}}{{if .checked_at}}<p>{{if .open}}<span class="state error">{{n .open}} open</span> The database of vulnerabilities names {{n .open}} that this software has and the build did not handle{{if or .critical .high}}: {{n .critical}} critical, {{n .high}} high{{end}}.{{else}}<span class="state finished">none open</span> The database of vulnerabilities names none that this software has and the build did not handle.{{end}}{{if .handled}} {{n .handled}} more are fixed or do not affect it, by what the build recorded.{{end}}{{if .decided}} {{n .decided}} were put away by people.{{end}} Compared {{ts .checked_at}}. {{if eq $.Data.show "cves"}}<a href="{{$back}}">Show the packages</a>{{else}}<a href="{{$back}}?show=cves">Show them</a>{{end}}</p>
 {{if .components_not_checked}}<p class="muted">{{n .components_not_checked}} pieces of software cannot be checked: the SBOM gives no CPE name for them.</p>{{end}}
 {{else}}<p class="muted">The check against the database of vulnerabilities has not come to this release yet. The first time takes a while: the database allows few questions.</p>{{end}}{{end}}
 {{else}}<p class="muted">No SBOM. With one, this page lists the software of the release, compares it with another release, and the search under Releases finds the devices that run a piece of software.</p>{{end}}
@@ -64,24 +64,51 @@
 </section>
 {{end}}
 {{if eq .Data.show "cves"}}
+{{$state := .Data.state}}{{$sev := .Data.severity}}
 <form method="get" action="{{$back}}" class="row">
   <input type="hidden" name="show" value="cves">
   <label>Search <input name="q" value="{{.Data.q}}" size="40" placeholder="openssl, CVE-2026, or !linux to leave software out"></label>
+  <label>Severity <select name="severity">
+    <option value="">any</option>
+    <option value="critical"{{if eq $sev "critical"}} selected{{end}}>critical</option>
+    <option value="critical,high"{{if eq $sev "critical,high"}} selected{{end}}>critical and high</option>
+    <option value="medium,low"{{if eq $sev "medium,low"}} selected{{end}}>medium and low</option>
+  </select></label>
   <label>Show <select name="state">
-    <option value="open">open</option>
-    <option value="all"{{if eq .Data.state "all"}} selected{{end}}>all</option>
-    <option value="fixed"{{if eq .Data.state "fixed"}} selected{{end}}>fixed by the build</option>
-    <option value="not_affected"{{if eq .Data.state "not_affected"}} selected{{end}}>not affecting it</option>
+    <option value="">open</option>
+    <option value="decided"{{if eq $state "decided"}} selected{{end}}>put away by people</option>
+    <option value="not_affected"{{if eq $state "not_affected"}} selected{{end}}>not affecting it</option>
+    <option value="accepted"{{if eq $state "accepted"}} selected{{end}}>accepted</option>
+    <option value="fixed"{{if eq $state "fixed"}} selected{{end}}>fixed by the build</option>
+    <option value="all"{{if eq $state "all"}} selected{{end}}>all</option>
   </select></label>
   <button>Show</button>
 </form>
+{{$decide := and .CanEdit (or (eq $state "") (eq $state "decided"))}}
 {{if .Data.cves}}
+{{if $decide}}<form method="post" action="/ui/t/{{$t}}/do/cve-decide" id="decide">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Data.here}}">
+  <input type="hidden" name="release" value="{{n $r.id}}"><input type="hidden" name="q" value="{{.Data.q}}"><input type="hidden" name="severity" value="{{$sev}}">
+</form>{{end}}
 <table>
-<thead><tr><th>Vulnerability</th><th>Severity</th><th>Software</th><th>Version</th><th>In this release</th><th>What it is</th></tr></thead>
-<tbody>{{range .Data.cves}}<tr><td><a href="https://nvd.nist.gov/vuln/detail/{{.id}}" rel="noreferrer noopener" target="_blank">{{.id}}</a></td><td>{{if .severity}}<span class="state {{if or (eq .severity "CRITICAL") (eq .severity "HIGH")}}error{{else}}pending{{end}}">{{.severity}}</span> {{printf "%.1f" .score}}{{end}}</td><td>{{.component}}</td><td>{{.version}}</td><td>{{if eq .state "open"}}open{{else if eq .state "fixed"}}fixed{{else}}not affected{{end}}</td><td>{{.summary}}</td></tr>{{end}}</tbody>
+<thead><tr>{{if $decide}}<th></th>{{end}}<th>Vulnerability</th><th>Severity</th><th>Software</th><th>Version</th><th>In this release</th><th>What it is</th></tr></thead>
+<tbody>{{range .Data.cves}}<tr>{{if $decide}}<td><input type="checkbox" form="decide" name="finding" value="{{.id}} {{.component}}" aria-label="{{.id}} in {{.component}}"></td>{{end}}<td><a href="https://nvd.nist.gov/vuln/detail/{{.id}}" rel="noreferrer noopener" target="_blank">{{.id}}</a></td><td>{{if .severity}}<span class="state {{if or (eq .severity "CRITICAL") (eq .severity "HIGH")}}error{{else}}pending{{end}}">{{.severity}}</span> {{printf "%.1f" .score}}{{end}}</td><td>{{.component}}</td><td>{{.version}}</td><td>{{if eq .state "open"}}open{{else if eq .state "fixed"}}fixed{{else if eq .state "accepted"}}accepted{{else}}not affected{{end}}{{if .decided}}<br><span class="muted">{{.reason}} ({{.decided_by}}, {{ts .decided_at}})</span>{{end}}</td><td>{{.summary}}</td></tr>{{end}}</tbody>
 </table>
 {{else}}<p class="muted">None.</p>{{end}}
 {{template "pager" .Data.pager}}
+{{if and .Data.cves $decide}}
+<div class="row">
+  {{if eq $state "decided"}}<input type="hidden" form="decide" name="decision" value="open">
+  {{else}}<label>Decide <select form="decide" name="decision">
+    <option value="not_affected">does not affect the product</option>
+    <option value="accepted">accepted as it is</option>
+  </select></label>
+  <label>Why <input form="decide" name="reason" required maxlength="500" size="40" placeholder="the driver is not built into the image"></label>{{end}}
+  <label class="check"><input type="checkbox" form="decide" name="every" value="1"> All {{n .Data.pager.total}} that this search shows, not only those ticked</label>
+  <button form="decide"{{if eq $state "decided"}} class="secondary"{{end}}>{{if eq $state "decided"}}Open again{{else}}Put away{{end}}</button>
+</div>
+<p class="hint">{{if eq $state "decided"}}A vulnerability that is opened again is open in every release that has it.{{else}}A decision is about the vulnerability in that piece of software, not about this release alone: it holds for every release with it, also the ones that come, and is in the audit log with your name and the reason. What the build itself recorded is not changed.{{end}}</p>
+{{end}}
 <p class="hint">The search takes several words, and all have to be in the identifier or the name of the software. A word with <code>!</code> before it leaves out: <code>!linux-raspberrypi</code> hides the kernel, <code>!linux !ffmpeg CVE-2026</code> shows this year's without those two.</p>
 <p class="hint">Found by comparing the versions in the SBOM with the versions the database names as vulnerable, so it is as good as the names in the SBOM: a fix that the build applied as a patch without recording it shows as open, and software without a CPE name is not looked at. Where the database says a vulnerability needs a certain system or a second piece of software, that condition is not looked at, and the vulnerability is listed.</p>
 <p class="hint">This product uses the NVD API but is not endorsed or certified by the NVD.</p>

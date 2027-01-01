@@ -41,7 +41,8 @@ fleet with it.
   vulnerabilities the build recorded as fixed or not applying
 - optional, and off by default: a check of the releases against the
   National Vulnerability Database, for the vulnerabilities that became
-  known after a release was built, with the devices that run it
+  known after a release was built, with the devices that run it, and
+  a way to put a finding away with a reason, once for all releases
 - groups of devices by hardware type, location and tags, and rollouts
   for a group
 - deployments to one device, and rollouts to many: in steps by percent,

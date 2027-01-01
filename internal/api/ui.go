@@ -349,7 +349,9 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 		// One long list at a time: the packages, or what the SBOM
 		// records about vulnerabilities.
 		if q.Get("show") == "cves" && rel["cve_check"] != nil {
-			l.data["show"], l.data["state"] = "cves", q.Get("state")
+			l.data["show"], l.data["state"], l.data["severity"] = "cves", q.Get("state"), q.Get("severity")
+			// Where a decision comes back to: this list, as it is shown.
+			l.data["here"] = l.r.URL.RequestURI()
 			return "Release", l.paged("cves", s.listReleaseCVEs)
 		}
 		if q.Get("show") == "vulnerabilities" {
@@ -1004,6 +1006,33 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		msg = "Release deleted."
 		if err != nil {
 			back = uiBack(r, "onerror", back)
+		}
+	case "cve-decide":
+		// The findings that are ticked, each "id component"; or with
+		// "every" all that the list shows with its search.
+		body := map[string]any{"decision": f("decision"), "reason": f("reason")}
+		if f("every") != "" {
+			body["release"], body["q"], body["severity"] = num("release"), f("q"), f("severity")
+		} else {
+			findings := []map[string]string{}
+			for _, v := range r.PostForm["finding"] {
+				if id, component, ok := strings.Cut(v, " "); ok {
+					findings = append(findings, map[string]string{"id": id, "component": component})
+				}
+			}
+			if len(findings) == 0 {
+				err = errf(http.StatusBadRequest, "tick the vulnerabilities the decision is about, or the box for all that are shown")
+				break
+			}
+			body["findings"] = findings
+		}
+		var out any
+		if out, err = s.call(r, "", s.decideCVEs, body); err == nil {
+			done, _ := out.(map[string]any)
+			msg = fmt.Sprintf("Decided for %v vulnerabilities.", done["vulnerabilities"])
+			if f("decision") == "open" {
+				msg = fmt.Sprintf("%v vulnerabilities are open again.", done["vulnerabilities"])
+			}
 		}
 	case "sbom-delete":
 		back = home + "/releases/" + url.PathEscape(f("release"))

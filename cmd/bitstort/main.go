@@ -71,8 +71,14 @@ const usage = `usage: bitstort <command>
   release sbom ID FILE | off            the SBOM of the release: SPDX or CycloneDX, or a Yocto .spdx.tar.zst
   release packages ID [TEXT]            the packages its SBOM names
   release vulnerabilities ID [TEXT]     the vulnerabilities its SBOM records as fixed or not affecting it
-  release cves [-all] ID [TEXT]         the vulnerabilities the check against the database found in it;
+  release cves [-all] [-severity LIST] ID [TEXT]
+                                        the vulnerabilities the check against the database found in it;
                                         TEXT is words, !WORD leaves out
+  cve decide [-release ID] [-severity LIST] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]
+                                        put a vulnerability in a piece of software away, with a reason,
+                                        for all releases; with -release all open ones of that release
+                                        that TEXT finds. "open" takes it back (REASON is "")
+  cve decisions [TEXT]                  what was decided, by whom and why
   cves [-installed] [TEXT]              the open vulnerabilities of all releases, with the devices that run them
   release compare OLD NEW               what changes in the software from one release to another
   software find TEXT [VERSION]          the releases that hold a piece of software, and the devices on them;
@@ -468,17 +474,43 @@ func main() {
 			q = "?q=" + url.QueryEscape(rest[1])
 		}
 		request("GET", tenant()+"/releases/"+esc(rest[0])+"/sbom/vulnerabilities"+q, nil)
+	case "cve decide":
+		const usage = "cve decide [-release ID] [-severity LIST] not_affected|accepted|open REASON [CVE COMPONENT | TEXT]"
+		fs := flag.NewFlagSet("cve decide", flag.ExitOnError)
+		release := fs.Int64("release", 0, "all open vulnerabilities of this release that the search finds")
+		severity := fs.String("severity", "", "with -release: only these, such as medium,low")
+		fs.Parse(rest)
+		need(fs.Args(), 2, usage)
+		body := map[string]any{"decision": fs.Arg(0), "reason": fs.Arg(1)}
+		if *release != 0 {
+			body["release"], body["severity"] = *release, *severity
+			body["q"] = strings.Join(fs.Args()[2:], " ")
+		} else {
+			need(fs.Args(), 4, usage)
+			body["findings"] = []map[string]string{{"id": fs.Arg(2), "component": fs.Arg(3)}}
+		}
+		request("POST", tenant()+"/cve-decisions", body)
+	case "cve decisions":
+		q := ""
+		if len(rest) > 0 {
+			q = "?q=" + url.QueryEscape(strings.Join(rest, " "))
+		}
+		request("GET", tenant()+"/cve-decisions"+q, nil)
 	case "release cves":
 		fs := flag.NewFlagSet("release cves", flag.ExitOnError)
-		all := fs.Bool("all", false, "also those the build fixed or holds not to apply")
+		all := fs.Bool("all", false, "also those that are fixed, do not apply or are accepted")
+		severity := fs.String("severity", "", "only these, such as critical,high")
 		fs.Parse(rest)
 		need(fs.Args(), 1, "release cves [-all] ID [TEXT]")
 		q := url.Values{}
 		if *all {
 			q.Set("state", "all")
 		}
+		if *severity != "" {
+			q.Set("severity", *severity)
+		}
 		if fs.NArg() > 1 {
-			q.Set("q", fs.Arg(1))
+			q.Set("q", strings.Join(fs.Args()[1:], " "))
 		}
 		request("GET", tenant()+"/releases/"+esc(fs.Arg(0))+"/cves?"+q.Encode(), nil)
 	case "release compare":

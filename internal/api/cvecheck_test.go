@@ -345,3 +345,197 @@ func TestCVECheckOff(t *testing.T) {
 		t.Fatalf("settings: %v", s)
 	}
 }
+
+// People put findings away, for all releases, and take them back.
+func TestCVEDecisions(t *testing.T) {
+	nvd := newFakeNVD(t)
+	e := newEnv(t, func(c *config.Config) { c.CVECheck, c.NVDURL = "nvd", nvd.srv.URL })
+	e.api.cveNoPause = true
+	api := e.tenant("acme")
+	other := e.tenant("other")
+	base := "/api/v1/tenants/acme"
+	const ssl = "cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"
+	nvd.all["openssl"] = strings.Join([]string{
+		nvdEntry("CVE-2026-1001", "CRITICAL", 9.8, "Analyzed", ssl, `"versionEndExcluding": "3.0.7"`),
+		nvdEntry("CVE-2026-1005", "MEDIUM", 5.3, "Analyzed", ssl, `"versionEndIncluding": "3.0.1"`),
+	}, ",")
+	nvd.all["busybox"] = nvdEntry("CVE-2026-2001", "HIGH", 7.8, "Analyzed", "cpe:2.3:a:busybox:busybox:1.36.1:*:*:*:*:*:*:*", "")
+	cdx := []byte(`{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+		{"type": "library", "name": "openssl", "version": "3.0.1", "cpe": "cpe:2.3:a:openssl:openssl:3.0.1:*:*:*:*:*:*:*"},
+		{"type": "application", "name": "busybox", "version": "1.36.1", "cpe": "cpe:2.3:*:*:busybox:1.36.1:*:*:*:*:*:*:*"}]}`)
+	rel, _ := e.release("acme", api, "1.0")
+	p := base + "/releases/" + jsonNumber(rel)
+	e.want(201, "PUT", p+"/sbom", api, cdx)
+	e.want(200, "PATCH", base, api, map[string]any{"cve_check": true})
+	steps := func() {
+		t.Helper()
+		for i := 0; ; i++ {
+			worked, err := e.api.CVECheckStep(t.Context())
+			if err != nil || i > 20 {
+				t.Fatalf("step %d: %v", i, err)
+			}
+			if !worked {
+				return
+			}
+		}
+	}
+	ids := func(path string) string {
+		t.Helper()
+		out := []string{}
+		for _, c := range e.list(path, api) {
+			out = append(out, c["id"].(string))
+		}
+		return strings.Join(out, " ")
+	}
+	found := func() map[string]any {
+		t.Helper()
+		var last map[string]any
+		for _, a := range e.list(base+"/audit?q=vulnerability.found", api) {
+			if last == nil {
+				last = a["detail"].(map[string]any)
+			}
+		}
+		return last
+	}
+	steps()
+	if got := ids(p + "/cves"); got != "CVE-2026-1001 CVE-2026-2001 CVE-2026-1005" {
+		t.Fatalf("open: %s", got)
+	}
+	// The event names the worst first.
+	if ev := found(); fmt.Sprint(ev["ids"]) != "[CVE-2026-1001 CVE-2026-2001 CVE-2026-1005]" || ev["new"] != float64(3) {
+		t.Fatalf("event: %v", ev)
+	}
+	// By severity.
+	if got := ids(p + "/cves?severity=critical"); got != "CVE-2026-1001" {
+		t.Fatalf("critical: %s", got)
+	}
+	if got := ids(p + "/cves?severity=medium,low"); got != "CVE-2026-1005" {
+		t.Fatalf("medium and low: %s", got)
+	}
+	if got := ids(base + "/cves?severity=high"); got != "CVE-2026-2001" {
+		t.Fatalf("the tenant's high ones: %s", got)
+	}
+	e.want(400, "GET", p+"/cves?severity=awful", api, nil)
+
+	// What is not a decision.
+	one := []map[string]string{{"id": "cve-2026-2001", "component": "busybox"}}
+	decisions := base + "/cve-decisions"
+	e.want(400, "POST", decisions, api, map[string]any{"decision": "not_affected", "findings": one})
+	e.want(400, "POST", decisions, api, map[string]any{"decision": "ignored", "reason": "so", "findings": one})
+	e.want(400, "POST", decisions, api, map[string]any{"decision": "accepted", "reason": "so", "findings": one, "release": rel})
+	e.want(400, "POST", decisions, api, map[string]any{"decision": "accepted", "reason": "so", "findings": []map[string]string{{"id": "CVE-1"}}})
+	e.want(404, "POST", decisions, api, map[string]any{"decision": "accepted", "reason": "so",
+		"findings": []map[string]string{{"id": "CVE-2026-2001", "component": "zlib"}}})
+	// Not in another tenant.
+	e.want(404, "POST", "/api/v1/tenants/other/cve-decisions", other, map[string]any{"decision": "accepted", "reason": "so", "findings": one})
+
+	// One, by name.
+	done := e.want(200, "POST", decisions, api, map[string]any{"decision": "not_affected", "reason": " the applet is  not built ",
+		"findings": one}).json(t)
+	if done["vulnerabilities"] != float64(1) || done["findings"] != float64(1) {
+		t.Fatalf("decided: %v", done)
+	}
+	if got := ids(p + "/cves"); got != "CVE-2026-1001 CVE-2026-1005" {
+		t.Fatalf("open after a decision: %s", got)
+	}
+	put := e.list(p+"/cves?state=decided", api)
+	if len(put) != 1 || put[0]["id"] != "CVE-2026-2001" || put[0]["state"] != "not_affected" || put[0]["decided"] != true ||
+		put[0]["reason"] != "the applet is not built" || put[0]["decided_by"] == "" || put[0]["decided_at"] == nil {
+		t.Fatalf("put away: %v", put)
+	}
+	// All of a release that a filter shows.
+	done = e.want(200, "POST", decisions, api, map[string]any{"decision": "accepted", "reason": "low risk here",
+		"release": rel, "severity": "medium,low", "q": "!busybox"}).json(t)
+	if done["vulnerabilities"] != float64(1) || ids(p+"/cves") != "CVE-2026-1001" || ids(p+"/cves?state=accepted") != "CVE-2026-1005" {
+		t.Fatalf("decided by a filter: %v, open %s", done, ids(p+"/cves"))
+	}
+	sum := e.want(200, "GET", p, api, nil).json(t)["cve_check"].(map[string]any)
+	if sum["open"] != float64(1) || sum["decided"] != float64(2) || sum["handled"] != float64(0) {
+		t.Fatalf("summary: %v", sum)
+	}
+	if got := ids(base + "/cves"); got != "CVE-2026-1001" {
+		t.Fatalf("the tenant's open ones: %s", got)
+	}
+
+	// A later release with the same software: decided already, and not news.
+	rel2, _ := e.release("acme", api, "2.0")
+	p2 := base + "/releases/" + jsonNumber(rel2)
+	e.want(201, "PUT", p2+"/sbom", api, cdx)
+	steps()
+	if got := ids(p2 + "/cves"); got != "CVE-2026-1001" {
+		t.Fatalf("open in the later release: %s", got)
+	}
+	if ev := found(); ev["version"] != "2.0" || ev["new"] != float64(1) || fmt.Sprint(ev["ids"]) != "[CVE-2026-1001]" {
+		t.Fatalf("event of the later release: %v", ev)
+	}
+	if got := ids(p2 + "/cves?state=decided"); got != "CVE-2026-2001 CVE-2026-1005" {
+		t.Fatalf("decided in the later release: %s", got)
+	}
+
+	// The list of decisions, and the audit log.
+	list := e.list(decisions, api)
+	if len(list) != 2 || len(e.list(decisions+"?q=busybox", api)) != 1 || len(e.list("/api/v1/tenants/other/cve-decisions", other)) != 0 {
+		t.Fatalf("decisions: %v", list)
+	}
+	logged := e.list(base+"/audit?q=vulnerability.decided", api)
+	if len(logged) != 2 {
+		t.Fatalf("%d decisions in the audit log", len(logged))
+	}
+	if d := logged[0]["detail"].(map[string]any); d["decision"] != "accepted" || d["reason"] != "low risk here" ||
+		fmt.Sprint(d["ids"]) != "[CVE-2026-1005]" || fmt.Sprint(d["components"]) != "[openssl]" {
+		t.Fatalf("audit: %v", d)
+	}
+
+	// The page: tick one and put it away, then open it again.
+	idp := newFakeIDP(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
+	e.want(201, "POST", base+"/users", api, map[string]any{"email": "ada@example.com", "role": "operator"})
+	e.want(201, "POST", base+"/users", api, map[string]any{"email": "vic@example.com", "role": "viewer"})
+	idp.email, idp.subject = "ada@example.com", "sub-ada"
+	b := e.browser()
+	page := "/ui/t/acme/releases/" + jsonNumber(rel)
+	b.mustGet(page, "2 were put away by people.")
+	listPage := page + "?show=cves"
+	body := b.mustGet(listPage, `name="finding" value="CVE-2026-1001 openssl"`)
+	if !strings.Contains(body, "All 1 that this search shows") || !strings.Contains(body, ">Put away</button>") {
+		t.Fatalf("the form to decide:\n%s", body)
+	}
+	csrf := b.csrf(listPage)
+	if _, body := b.post("/ui/t/acme/do/cve-decide", url.Values{"csrf": {csrf}, "back": {listPage}, "decision": {"accepted"},
+		"reason": {"fixed in the next release"}}); !strings.Contains(body, "Tick the vulnerabilities") {
+		t.Fatalf("a decision about nothing:\n%s", body)
+	}
+	if _, body := b.post("/ui/t/acme/do/cve-decide", url.Values{"csrf": {csrf}, "back": {listPage}, "decision": {"accepted"},
+		"reason": {"fixed in the next release"}, "finding": {"CVE-2026-1001 openssl"}}); !strings.Contains(body, "Decided for 1 vulnerabilities.") {
+		t.Fatalf("a decision on the page:\n%s", body)
+	}
+	body = b.mustGet(listPage+"&state=decided", "fixed in the next release (user:ada@example.com,")
+	if !strings.Contains(body, ">Open again</button>") || ids(p2+"/cves") != "" {
+		t.Fatalf("the decided ones:\n%s", body)
+	}
+	if _, body := b.post("/ui/t/acme/do/cve-decide", url.Values{"csrf": {csrf}, "back": {listPage}, "decision": {"open"},
+		"every": {"1"}, "release": {jsonNumber(rel)}, "q": {"CVE-2026-1001"}}); !strings.Contains(body, "1 vulnerabilities are open again.") {
+		t.Fatalf("opening again on the page:\n%s", body)
+	}
+	if ids(p+"/cves") != "CVE-2026-1001" || ids(p2+"/cves") != "CVE-2026-1001" {
+		t.Fatalf("after opening again: %s, %s", ids(p+"/cves"), ids(p2+"/cves"))
+	}
+	// A viewer sees the list and cannot decide.
+	idp.email, idp.subject = "vic@example.com", "sub-vic"
+	v := e.browser()
+	if body := v.mustGet(listPage, "CVE-2026-1001"); strings.Contains(body, `name="finding"`) {
+		t.Fatal("a viewer is given the form to decide")
+	}
+	if _, body := v.post("/ui/t/acme/do/cve-decide", url.Values{"csrf": {v.csrf(listPage)}, "decision": {"accepted"},
+		"reason": {"so"}, "finding": {"CVE-2026-1001 openssl"}}); strings.Contains(body, "Decided for") {
+		t.Fatal("a viewer decided")
+	}
+
+	// Taken back by name: open again in every release, and a comparison keeps it so.
+	e.want(200, "POST", decisions, api, map[string]any{"decision": "open", "findings": one})
+	e.sql(`UPDATE cve_products SET next_try = now(), synced_to = NULL`)
+	steps()
+	if ids(p+"/cves") != "CVE-2026-1001 CVE-2026-2001" || ids(p2+"/cves?state=decided") != "CVE-2026-1005" || len(e.list(decisions, api)) != 1 {
+		t.Fatalf("after taking one back: %s; decided %s", ids(p+"/cves"), ids(p2+"/cves?state=decided"))
+	}
+}

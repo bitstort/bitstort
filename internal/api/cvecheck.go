@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -485,9 +486,29 @@ func cveCompare(ctx context.Context, tx pgx.Tx, tenantID, releaseID int64, like 
 		return err
 	}
 	type key struct{ id, component string }
+	// What people decided, for all releases of the tenant.
+	decided := map[key]string{}
+	rows, err = tx.Query(ctx, `SELECT id, component, decision FROM cve_decisions WHERE tenant_id = $1`, tenantID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var k key
+		var decision string
+		if err := rows.Scan(&k.id, &k.component, &decision); err != nil {
+			rows.Close()
+			return err
+		}
+		decided[k] = decision
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	type finding struct {
 		product, version, severity, summary, state string
 		score                                      float64
+		decided                                    bool
 	}
 	found := map[key]finding{}
 	for _, p := range packages {
@@ -498,11 +519,16 @@ func cveCompare(ctx context.Context, tx pgx.Tx, tenantID, releaseID int64, like 
 			if !e.Affects(p.product) {
 				continue
 			}
-			state := "open"
+			// What the build records comes first: it is a fact of the
+			// release. Then what people decided.
+			k := key{e.ID, p.component}
+			state, byPeople := "open", false
 			if s := said[e.ID]; s != "" {
 				state = s
+			} else if d := decided[k]; d != "" {
+				state, byPeople = d, true
 			}
-			found[key{e.ID, p.component}] = finding{p.product.Key(), p.product.Version, e.Severity, e.Summary, state, e.Score}
+			found[k] = finding{p.product.Key(), p.product.Version, e.Severity, e.Summary, state, e.Score, byPeople}
 		}
 	}
 	// What was there before, of these products.
@@ -533,18 +559,24 @@ func cveCompare(ctx context.Context, tx pgx.Tx, tenantID, releaseID int64, like 
 			}
 		}
 	}
-	var fresh []string
+	// The new ones, with their scores: the event names the worst.
+	scores := map[string]float64{}
 	critical, high := 0, 0
 	for k, f := range found {
 		if _, err := tx.Exec(ctx, `INSERT INTO release_cves (tenant_id, release_id, id, product, component, version,
-			severity, score, summary, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			severity, score, summary, state, decided) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (release_id, id, component) DO UPDATE SET product = EXCLUDED.product, version = EXCLUDED.version,
-				severity = EXCLUDED.severity, score = EXCLUDED.score, summary = EXCLUDED.summary, state = EXCLUDED.state`,
-			tenantID, releaseID, k.id, f.product, k.component, f.version, f.severity, f.score, f.summary, f.state); err != nil {
+				severity = EXCLUDED.severity, score = EXCLUDED.score, summary = EXCLUDED.summary, state = EXCLUDED.state,
+				decided = EXCLUDED.decided`,
+			tenantID, releaseID, k.id, f.product, k.component, f.version, f.severity, f.score, f.summary, f.state,
+			f.decided); err != nil {
 			return err
 		}
 		if was, had := before[k]; f.state == "open" && (!had || was != "open") {
-			fresh = append(fresh, k.id)
+			if _, twice := scores[k.id]; twice {
+				continue
+			}
+			scores[k.id] = f.score
 			switch f.severity {
 			case "CRITICAL":
 				critical++
@@ -553,11 +585,19 @@ func cveCompare(ctx context.Context, tx pgx.Tx, tenantID, releaseID int64, like 
 			}
 		}
 	}
-	if len(fresh) == 0 {
+	if len(scores) == 0 {
 		return nil
 	}
-	slices.Sort(fresh)
-	fresh = slices.Compact(fresh)
+	fresh := make([]string, 0, len(scores))
+	for id := range scores {
+		fresh = append(fresh, id)
+	}
+	slices.SortFunc(fresh, func(a, b string) int {
+		if scores[a] != scores[b] {
+			return cmp.Compare(scores[b], scores[a])
+		}
+		return strings.Compare(b, a)
+	})
 	n := len(fresh)
 	if len(fresh) > cveEventIDs {
 		fresh = fresh[:cveEventIDs]
@@ -571,7 +611,7 @@ func cveCompare(ctx context.Context, tx pgx.Tx, tenantID, releaseID int64, like 
 	return store.Audit(ctx, tx, tenantID, "server", "vulnerability.found", map[string]any{
 		"release": releaseID, "name": name, "version": version,
 		// How many vulnerabilities are new for the release, and the
-		// first of them by name; how many devices run the release.
+		// worst of them by name; how many devices run the release.
 		"new": n, "critical": critical, "high": high, "ids": fresh, "devices": devices})
 }
 
@@ -594,15 +634,16 @@ func (m *mgmtCtx) cveSummary(releaseID int64) (map[string]any, error) {
 		return nil, nil
 	}
 	var checked *time.Time
-	var open, critical, high, handled, unnamed int
+	var open, critical, high, handled, people, unnamed int
 	err := m.tx.QueryRow(m.ctx(), `SELECT s.cve_checked_at,
 		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.state = 'open'),
 		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.state = 'open' AND c.severity = 'CRITICAL'),
 		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.state = 'open' AND c.severity = 'HIGH'),
-		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.state <> 'open'),
+		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.state <> 'open' AND NOT c.decided),
+		(SELECT count(DISTINCT id) FROM release_cves c WHERE c.release_id = s.release_id AND c.decided),
 		(SELECT count(DISTINCT component) - count(DISTINCT component) FILTER (WHERE cpe <> '')
 			FROM sbom_packages p WHERE p.release_id = s.release_id)
-		FROM sboms s WHERE s.release_id = $1`, releaseID).Scan(&checked, &open, &critical, &high, &handled, &unnamed)
+		FROM sboms s WHERE s.release_id = $1`, releaseID).Scan(&checked, &open, &critical, &high, &handled, &people, &unnamed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -616,6 +657,9 @@ func (m *mgmtCtx) cveSummary(releaseID int64) (map[string]any, error) {
 		// Found by the database, but fixed or not affecting the software
 		// by what the SBOM says.
 		"handled": handled,
+		// Put away by people: it does not affect the product, or it is
+		// accepted.
+		"decided": people,
 		// Pieces of software the SBOM gives no CPE name for: they cannot
 		// be looked up.
 		"components_not_checked": unnamed,
@@ -643,8 +687,7 @@ func cveSearch(text, table, where string, args []any) (string, []any) {
 }
 
 // listReleaseCVEs lists what the check found for a release, the worst
-// first: ?state= open (the default), fixed, not_affected or all, ?q=
-// searches in the identifier and the name of the software: see cveSearch.
+// first, narrowed as cveFilter says: ?state=, ?severity=, ?q=.
 func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	id, _, err := m.releaseSBOM()
 	if err != nil {
@@ -654,24 +697,20 @@ func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	where, args := `release_id = $1`, []any{id}
-	switch state := m.r.URL.Query().Get("state"); state {
-	case "", "open":
-		where += ` AND state = 'open'`
-	case "fixed", "not_affected":
-		args = append(args, state)
-		where += ` AND state = $2`
-	case "all":
-	default:
-		return 0, nil, errf(http.StatusBadRequest, "state is open, fixed, not_affected or all")
+	q := m.r.URL.Query()
+	where, args, err := cveFilter(q.Get("state"), q.Get("severity"), q.Get("q"), `c.release_id = $1`, []any{id})
+	if err != nil {
+		return 0, nil, err
 	}
-	where, args = cveSearch(m.r.URL.Query().Get("q"), "", where, args)
-	if err := m.count(`SELECT 1 FROM release_cves WHERE `+where, args...); err != nil {
+	if err := m.count(`SELECT 1 FROM release_cves c WHERE `+where, args...); err != nil {
 		return 0, nil, err
 	}
 	args = append(args, limit, offset)
-	rows, err := m.tx.Query(m.ctx(), `SELECT id, component, version, severity, score, summary, state, found_at
-		FROM release_cves WHERE `+where+fmt.Sprintf(` ORDER BY score DESC, id DESC, component LIMIT $%d OFFSET $%d`,
+	rows, err := m.tx.Query(m.ctx(), `SELECT c.id, c.component, c.version, c.severity, c.score, c.summary, c.state, c.found_at,
+		c.decided, coalesce(d.reason, ''), coalesce(d.decided_by, ''), d.decided_at
+		FROM release_cves c LEFT JOIN cve_decisions d ON c.decided AND d.tenant_id = c.tenant_id AND d.id = c.id
+			AND d.component = c.component
+		WHERE `+where+fmt.Sprintf(` ORDER BY c.score DESC, c.id DESC, c.component LIMIT $%d OFFSET $%d`,
 		len(args)-1, len(args)), args...)
 	if err != nil {
 		return 0, nil, err
@@ -679,14 +718,223 @@ func (s *Server) listReleaseCVEs(m *mgmtCtx) (int, any, error) {
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var vid, component, version, severity, summary, state string
+		var vid, component, version, severity, summary, state, reason, by string
 		var score float32
 		var found time.Time
-		if err := rows.Scan(&vid, &component, &version, &severity, &score, &summary, &state, &found); err != nil {
+		var decided bool
+		var at *time.Time
+		if err := rows.Scan(&vid, &component, &version, &severity, &score, &summary, &state, &found, &decided, &reason,
+			&by, &at); err != nil {
 			return 0, nil, err
 		}
-		out = append(out, map[string]any{"id": vid, "component": component, "version": version, "severity": severity,
-			"score": cveScore(score), "summary": summary, "state": state, "found_at": found})
+		item := map[string]any{"id": vid, "component": component, "version": version, "severity": severity,
+			"score": cveScore(score), "summary": summary, "state": state, "found_at": found,
+			// The state is a decision of people, and not what the SBOM says.
+			"decided": decided}
+		if decided {
+			item["reason"], item["decided_by"], item["decided_at"] = reason, by, at
+		}
+		out = append(out, item)
+	}
+	return http.StatusOK, out, rows.Err()
+}
+
+// cveStates are the states a finding can have.
+var cveStates = []string{"open", "fixed", "not_affected", "accepted"}
+
+// cveFilter adds what a list of findings is narrowed by to a condition
+// on release_cves c: the state (empty is open, "all" is every state, and
+// "decided" what people put away), the severities as a list ("critical,
+// high"), and the search.
+func cveFilter(state, severity, text, where string, args []any) (string, []any, error) {
+	switch {
+	case state == "":
+		where += ` AND c.state = 'open'`
+	case state == "all":
+	case state == "decided":
+		where += ` AND c.decided`
+	case slices.Contains(cveStates, state):
+		args = append(args, state)
+		where += fmt.Sprintf(` AND c.state = $%d`, len(args))
+	default:
+		return "", nil, errf(http.StatusBadRequest, "state is open, fixed, not_affected, accepted, decided or all")
+	}
+	if list := splitList(strings.ToUpper(severity)); len(list) > 0 {
+		for _, sev := range list {
+			if !slices.Contains([]string{"CRITICAL", "HIGH", "MEDIUM", "LOW"}, sev) {
+				return "", nil, errf(http.StatusBadRequest, "severity is a list of critical, high, medium, low")
+			}
+		}
+		args = append(args, list)
+		where += fmt.Sprintf(` AND c.severity = ANY($%d::text[])`, len(args))
+	}
+	where, args = cveSearch(text, "c.", where, args)
+	return where, args, nil
+}
+
+// maxCVEDecide is how many findings one decision can be about.
+const maxCVEDecide = 20000
+
+// decideCVEs puts findings away, or takes them back: "not_affected" (the
+// vulnerability does not affect the product) and "accepted" need a
+// reason, "open" takes a decision back. The findings are named one by
+// one, or they are all that a release has with a search, as its list
+// shows them. A decision is about a vulnerability in a piece of
+// software and holds for every release that has it, also later ones.
+// What the SBOM itself records is not changed by it.
+func (s *Server) decideCVEs(m *mgmtCtx) (int, any, error) {
+	var in struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+		Findings []struct {
+			ID        string `json:"id"`
+			Component string `json:"component"`
+		} `json:"findings"`
+		// In place of findings: all of a release that match.
+		Release  int64  `json:"release"`
+		Q        string `json:"q"`
+		Severity string `json:"severity"`
+	}
+	if err := m.decode(&in); err != nil {
+		return 0, nil, err
+	}
+	in.Reason = strings.Join(strings.Fields(in.Reason), " ")
+	switch in.Decision {
+	case "not_affected", "accepted":
+		if in.Reason == "" || len(in.Reason) > 500 {
+			return 0, nil, errf(http.StatusBadRequest, "a decision needs a reason, of at most 500 characters")
+		}
+	case "open":
+	default:
+		return 0, nil, errf(http.StatusBadRequest, "decision is not_affected, accepted or open")
+	}
+	var ids, components []string
+	switch {
+	case in.Release != 0 && len(in.Findings) > 0:
+		return 0, nil, errf(http.StatusBadRequest, "name the findings, or a release with a search, not both")
+	case in.Release != 0:
+		// What the list of the release shows: the open ones to put away,
+		// the decided ones to take back.
+		state := ""
+		if in.Decision == "open" {
+			state = "decided"
+		}
+		where, args, err := cveFilter(state, in.Severity, in.Q, `c.release_id = $1`, []any{in.Release})
+		if err != nil {
+			return 0, nil, err
+		}
+		rows, err := m.tx.Query(m.ctx(), `SELECT DISTINCT c.id, c.component FROM release_cves c WHERE `+where, args...)
+		if err != nil {
+			return 0, nil, err
+		}
+		for rows.Next() {
+			var id, component string
+			if err := rows.Scan(&id, &component); err != nil {
+				rows.Close()
+				return 0, nil, err
+			}
+			ids, components = append(ids, id), append(components, component)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, nil, err
+		}
+	default:
+		for _, f := range in.Findings {
+			if f.ID == "" || f.Component == "" {
+				return 0, nil, errf(http.StatusBadRequest, "a finding is an id and a component")
+			}
+			ids, components = append(ids, strings.ToUpper(f.ID)), append(components, f.Component)
+		}
+	}
+	if len(ids) > maxCVEDecide {
+		return 0, nil, errf(http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("at most %d findings in one decision", maxCVEDecide))
+	}
+	const named = `(SELECT * FROM unnest($1::text[], $2::text[]) AS f (id, component))`
+	var changed int
+	if in.Decision == "open" {
+		if _, err := m.tx.Exec(m.ctx(), `DELETE FROM cve_decisions d USING `+named+` f
+			WHERE d.id = f.id AND d.component = f.component`, ids, components); err != nil {
+			return 0, nil, err
+		}
+		tag, err := m.tx.Exec(m.ctx(), `UPDATE release_cves c SET state = 'open', decided = false FROM `+named+` f
+			WHERE c.decided AND c.id = f.id AND c.component = f.component`, ids, components)
+		if err != nil {
+			return 0, nil, err
+		}
+		changed = int(tag.RowsAffected())
+	} else {
+		// Only what the check found somewhere, and not what the SBOM of
+		// every release with it has already put away.
+		tag, err := m.tx.Exec(m.ctx(), `UPDATE release_cves c SET state = $3, decided = true FROM `+named+` f
+			WHERE (c.state = 'open' OR c.decided) AND c.id = f.id AND c.component = f.component`,
+			ids, components, in.Decision)
+		if err != nil {
+			return 0, nil, err
+		}
+		changed = int(tag.RowsAffected())
+		if _, err := m.tx.Exec(m.ctx(), `INSERT INTO cve_decisions (tenant_id, id, component, decision, reason, decided_by)
+			SELECT DISTINCT $3::bigint, f.id, f.component, $4, $5, $6 FROM `+named+` f
+			WHERE EXISTS (SELECT 1 FROM release_cves c WHERE c.decided AND c.id = f.id AND c.component = f.component)
+			ON CONFLICT (tenant_id, id, component) DO UPDATE SET decision = EXCLUDED.decision, reason = EXCLUDED.reason,
+				decided_by = EXCLUDED.decided_by, decided_at = now()`,
+			ids, components, m.tenant.ID, in.Decision, in.Reason, m.caller.actor()); err != nil {
+			return 0, nil, err
+		}
+	}
+	if changed == 0 {
+		return 0, nil, errf(http.StatusNotFound, "no such finding to decide")
+	}
+	first, software := []string{}, []string{}
+	for i := range ids {
+		if len(first) < cveEventIDs && !slices.Contains(first, ids[i]) {
+			first = append(first, ids[i])
+		}
+		if len(software) < cveEventIDs && !slices.Contains(software, components[i]) {
+			software = append(software, components[i])
+		}
+	}
+	detail := map[string]any{"decision": in.Decision, "vulnerabilities": len(ids), "ids": first, "components": software}
+	if in.Reason != "" {
+		detail["reason"] = in.Reason
+	}
+	if in.Release != 0 {
+		detail["release"] = in.Release
+	}
+	// vulnerabilities: how many were named; findings: in how many places
+	// of the tenant's releases the state changed.
+	return http.StatusOK, map[string]any{"decision": in.Decision, "vulnerabilities": len(ids), "findings": changed},
+		m.audit("vulnerability.decided", detail)
+}
+
+// listCVEDecisions lists what people decided, the newest first.
+func (s *Server) listCVEDecisions(m *mgmtCtx) (int, any, error) {
+	limit, offset, err := m.page()
+	if err != nil {
+		return 0, nil, err
+	}
+	where, args := cveSearch(m.r.URL.Query().Get("q"), "c.", `true`, nil)
+	if err := m.count(`SELECT 1 FROM cve_decisions c WHERE `+where, args...); err != nil {
+		return 0, nil, err
+	}
+	args = append(args, limit, offset)
+	rows, err := m.tx.Query(m.ctx(), `SELECT c.id, c.component, c.decision, c.reason, c.decided_by, c.decided_at
+		FROM cve_decisions c WHERE `+where+fmt.Sprintf(` ORDER BY c.decided_at DESC, c.id DESC, c.component
+		LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, component, decision, reason, by string
+		var at time.Time
+		if err := rows.Scan(&id, &component, &decision, &reason, &by, &at); err != nil {
+			return 0, nil, err
+		}
+		out = append(out, map[string]any{"id": id, "component": component, "decision": decision, "reason": reason,
+			"decided_by": by, "decided_at": at})
 	}
 	return http.StatusOK, out, rows.Err()
 }
@@ -709,7 +957,10 @@ func (s *Server) listCVEs(m *mgmtCtx) (int, any, error) {
 	if m.r.URL.Query().Get("installed") == "true" {
 		where += ` AND EXISTS (SELECT 1 FROM devices d WHERE d.installed_release_id = c.release_id)`
 	}
-	where, args = cveSearch(m.r.URL.Query().Get("q"), "c.", where, args)
+	where, args, err = cveFilter("all", m.r.URL.Query().Get("severity"), m.r.URL.Query().Get("q"), where, args)
+	if err != nil {
+		return 0, nil, err
+	}
 	from := ` FROM release_cves c JOIN releases r ON r.id = c.release_id WHERE ` + where
 	if err := m.count(`SELECT 1`+from+` GROUP BY c.id`, args...); err != nil {
 		return 0, nil, err
