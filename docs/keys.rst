@@ -191,9 +191,10 @@ The value is the SHA-256 of the key::
     openssl x509 -in server.crt -pubkey -noout | openssl pkey -pubin -outform DER |
         openssl dgst -sha256 -binary | openssl base64
 
-This needs a SWUpdate that knows the setting ``pinnedpubkey``; the
-patches that add it were sent to SWUpdate's mailing list in December
-2026. A SWUpdate without it ignores the line and gives no protection,
+This needs a SWUpdate that knows the setting ``pinnedpubkey``: it is in
+SWUpdate's master since January 2027 and in the releases after that,
+for the native protocol; its documentation describes it under
+"suricatta". An older SWUpdate ignores the line and gives no protection,
 so check with a wrong value that the device refuses to connect. The pin is
 checked for the connection to the server and for the download.
 

@@ -10,7 +10,8 @@
 # SWUpdate needs CONFIG_SURICATTA_HAWKBIT, CONFIG_RAW and CONFIG_BOOTLOADER_NONE,
 # and no CONFIG_SIGNED_IMAGES or CONFIG_HW_COMPATIBILITY. With SWUPDATE_TLS=1
 # the test also runs over HTTPS with a device certificate; that needs
-# CONFIG_SURICATTA_SSL and openssl. With SWUPDATE_DELTA=1 it also runs a delta
+# CONFIG_SURICATTA_SSL and openssl, and checks there that the native protocol
+# keeps to a pinned key of the server. With SWUPDATE_DELTA=1 it also runs a delta
 # update; that needs CONFIG_DELTA and CONFIG_ZSTD, and the zchunk tools. Downloads
 # are also cut off on the way, by the proxy in test/cutproxy. The database is
 # migrated and gets one new tenant per run. Needs curl, jq and cpio.
@@ -958,6 +959,48 @@ EOF
 		fail "after the retry the device shows $("$WORK/bitstort" device show native1 | jq -c '{installed: .installed.version, ustate}')"
 	stop_swupdate
 	NATIVE_CFG="$KEEP_CFG"
+
+	# A SWUpdate that does not know the setting ignores it, so the step
+	# is for one that does; the pin needs HTTPS.
+	if [ -n "${SWUPDATE_TLS:-}" ] && grep -aq pinnedpubkey "$SWUPDATE"; then
+		step "native protocol: the device talks only to a server with the pinned key"
+		PIN="$(openssl x509 -in "$WORK/pki/server.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
+			openssl dgst -sha256 -binary | openssl base64)"
+		OTHER="$(printf 'another key' | openssl dgst -sha256 -binary | openssl base64)"
+		pin_cfg() {
+			{
+				cat "$WORK/swupdate.cfg"
+				printf 'bitstort :\n{\n\tpinnedpubkey = "%s";\n};\n' "$1"
+			} >"$WORK/swupdate-pin.cfg"
+		}
+		KEEP_CFG="$NATIVE_CFG"
+		NATIVE_CFG="-f $WORK/swupdate-pin.cfg"
+		# The key of somebody else: the certificate is good, the
+		# authority is trusted, and the device still does not connect.
+		pin_cfg "sha256//$OTHER"
+		SEEN="$(connections)"
+		start_native
+		sleep 6
+		[ "$(connections)" = "$SEEN" ] || fail "the device connected to a server whose key is not the pinned one"
+		kill -0 "$SWUPDATE_PID" 2>/dev/null || fail "SWUpdate ended on a key that is not the pinned one"
+		stop_swupdate
+		# The server's key, as the second of two: it connects, and the
+		# download, which libcurl makes, passes the same pin.
+		pin_cfg "sha256//$OTHER;sha256//$PIN"
+		start_native
+		wait_for 20 "the device to connect with the pinned key" more_connections "$SEEN"
+		make_swu 6.9.7
+		RELEASE="$("$WORK/bitstort" release create image 6.9.7 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-6.9.7.swu" >/dev/null
+		ACTION="$("$WORK/bitstort" deploy native1 "$RELEASE" | jq -r .id)"
+		wait_for 30 "release 6.9.7 on the device" grep -q "release 6.9.7" "$WORK/target/hello.txt"
+		wait_for 10 "the device to report the install" reported_installed
+		stop_swupdate
+		start_native "-c 2"
+		wait_for 20 "the deployment to finish" deployment_now finished
+		stop_swupdate
+		NATIVE_CFG="$KEEP_CFG"
+	fi
 
 	if "$SWUPDATE" --help 2>&1 | grep -q -- "--keyfile"; then
 		step "native protocol: a device enrols with a key it created"
