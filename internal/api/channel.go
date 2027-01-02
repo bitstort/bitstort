@@ -32,11 +32,13 @@ func (s *Server) registerChannels(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+t+"/channels/{channel}/publish", s.mgmt(s.publishChannel))
 }
 
-const channelSelect = `SELECT c.name, c.kind, c.published_at, c.published_by, c.created_at, r.id, r.name, r.version,
+var channelSelect = `SELECT c.name, c.kind, c.published_at, c.published_by, c.created_at, r.id, r.name, r.version,
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id),
 	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND d.installed_release_id = c.release_id),
 	(SELECT count(DISTINCT a.device_id) FROM actions a JOIN devices d ON d.id = a.device_id
 		WHERE d.channel_id = c.id AND a.release_id = c.release_id AND a.status IN ` + store.ActiveStatuses + `),
+	(SELECT count(*) FROM devices d WHERE d.channel_id = c.id AND c.release_id IS NOT NULL
+		AND NOT ` + fitsRelease("c.release_id", "d") + `),
 	c.retries, c.retry_wait_seconds, c.window_mode,
 	CASE c.window_mode WHEN 'own' THEN c.maintenance_window
 		WHEN 'tenant' THEN (SELECT t.maintenance_window FROM tenants t WHERE t.id = c.tenant_id) END
@@ -48,11 +50,11 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	var created time.Time
 	var relID *int64
 	var relName, relVersion *string
-	var devices, upToDate, updating, retries, retryWait int
+	var devices, upToDate, updating, unfit, retries, retryWait int
 	var windowMode string
 	var rawWindow []byte
 	if err := row.Scan(&name, &kind, &publishedAt, &publishedBy, &created, &relID, &relName, &relVersion,
-		&devices, &upToDate, &updating, &retries, &retryWait, &windowMode, &rawWindow); err != nil {
+		&devices, &upToDate, &updating, &unfit, &retries, &retryWait, &windowMode, &rawWindow); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, store.ErrNotFound
 		}
@@ -60,7 +62,10 @@ func scanChannel(row pgx.Row) (map[string]any, error) {
 	}
 	out := map[string]any{"name": name, "type": kind, "published_at": publishedAt, "published_by": publishedBy,
 		"created_at": created, "release": nil, "devices": devices, "up_to_date": upToDate, "updating": updating,
-		"retries": retries, "retry_wait_seconds": retryWait,
+		// Devices on the channel that do not get its release, because
+		// it is not made for their hardware.
+		"left_out": unfit,
+		"retries":  retries, "retry_wait_seconds": retryWait,
 		// window_from: tenant, none or own; maintenance_window is the
 		// window that holds now.
 		"window_from": windowMode, "maintenance_window": windowJSON(storedWindow(rawWindow))}
@@ -245,6 +250,7 @@ func channelSync(ctx context.Context, tx pgx.Tx, tenantID int64, channelID, devi
 		AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.device_id = d.id AND a.release_id = c.release_id
 			AND (a.status IN `+store.ActiveStatuses+` OR (NOT $3 AND a.created_at >= c.published_at)))
 		AND ($1::bigint IS NULL OR c.id = $1) AND ($2::bigint IS NULL OR d.id = $2)
+		AND `+fitsRelease("c.release_id", "d")+`
 		ORDER BY d.id`, channelID, deviceID, retry)
 	if err != nil {
 		return 0, err

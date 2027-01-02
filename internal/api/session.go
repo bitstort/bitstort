@@ -645,6 +645,9 @@ func (s *Server) deleteUser(m *mgmtCtx) (int, any, error) {
 func (s *Server) RunHousekeeping(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
+	if err := s.ReadStoredHardware(ctx); err != nil && ctx.Err() == nil {
+		s.Log.Error("reading the hardware of stored releases", "err", err)
+	}
 	for {
 		if _, err := s.Store.Pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil && ctx.Err() == nil {
 			s.Log.Error("housekeeping", "err", err)

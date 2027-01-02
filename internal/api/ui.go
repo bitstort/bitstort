@@ -1006,6 +1006,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		}
 		out, err = s.call(r, "", s.publishChannel, body, "channel", f("channel"))
 		msg = "Published: " + field(out, "deployed_devices") + " devices get the release."
+		if n := field(out, "left_out"); err == nil && n != "0" && n != "" {
+			msg += " " + n + " on the channel are left out: the release is not made for their hardware."
+		}
 		if f("release_id") == "" {
 			msg = "The channel has no release now."
 		}
@@ -1137,6 +1140,9 @@ func (s *Server) uiDo(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			back += "/" + field(out, "id")
 			msg = "Rollout created. It starts when you start it."
+			if n := field(out, "left_out"); n != "0" && n != "" {
+				msg += " " + n + " devices of the filter are left out: the release is not made for their hardware."
+			}
 		}
 	case "rollout-start":
 		var body any

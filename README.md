@@ -67,6 +67,9 @@ fleet with it.
 - enrolment with a device key (native protocol): the device creates an
   ECDSA key (P-384 or P-256), somebody accepts it at
   the server or makes it known beforehand; the device can change its key
+- a release goes only to hardware it is made for: the server reads
+  `hardware-compatibility` from the `.swu`, also of one made for
+  several boards, and leaves other devices out of a deployment
 - channels: a release published to a channel is deployed to the devices
   that follow it, also to those that join later
 - web UI, with login at an OpenID Connect identity provider, and roles;

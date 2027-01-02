@@ -4,6 +4,7 @@
 <h1>{{$r.name}} {{$r.version}}</h1>
 {{if $r.deleted_at}}<p>Created {{ts $r.created_at}}, <span class="state error">deleted</span> {{ts $r.deleted_at}}. Its files are gone; it is kept because deployments refer to it.</p>
 {{else}}<p>Created {{ts $r.created_at}}.{{if not $r.deployable}} It cannot be deployed until it has a <code>.swu</code>.{{end}}</p>{{end}}
+{{with $r.hardware}}<p>Made for: {{.text}}. <span class="muted">Read from <code>hardware-compatibility</code> in the <code>.swu</code>; a device that says it is another board or revision is not sent this release.</span></p>{{end}}
 <h2>Files</h2>
 {{if $r.artifacts}}
 <table>

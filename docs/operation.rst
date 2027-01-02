@@ -642,6 +642,102 @@ arrives after it restarted into the new software and SWUpdate confirmed
 it. What the server shows is what the device last reported at a poll, so
 it can be as old as the polling interval.
 
+The hardware a release is made for
+----------------------------------
+
+A ``.swu`` says in its ``sw-description`` on which hardware it runs, with
+``hardware-compatibility``, and SWUpdate on a device refuses one that is
+not for it. Nothing is installed then, but the deployment is a failed
+one: in a rollout it counts against the step, and with retries the
+device is asked again. The server reads the same lines when the ``.swu``
+is uploaded and does not send a release to a device it is not made for.
+
+The page of a release says what was read, "Made for: ...", and
+``hardware`` of the release in the API holds it.
+
+A device says what it is with two attributes: ``hardware``, the name of
+its board, and ``hwrevision``, its revision. The server compares these
+strings, as they are, with what the ``.swu`` says, so they must be the
+very values SWUpdate on the device compares: what it was started with
+(``-H <board>:<revision>``) or read from its hardware revision file,
+``/etc/hwrevision``.
+
+Over the native protocol SWUpdate sends the two by itself, from the
+values it works with, whether or not ``identify`` is set, and an entry of
+``identify`` with one of these names is replaced by them: the integrator
+has nothing to do, and cannot tell the server anything else than what the
+device checks. This is in SWUpdate's master since January 2027; an older
+SWUpdate sends only what ``identify`` holds.
+
+A device that speaks DDI sends what ``identify`` holds. For the check
+both must be set there, with exactly these values::
+
+    identify : (
+        { name = "hardware";   value = "myboard"; },
+        { name = "hwrevision"; value = "1.0"; }
+    );
+
+``hardware`` is also the hardware type of the device in groups and
+filters, so with SWUpdate sending it the hardware type is the name of the
+board. An operator can still set another hardware type for a device on
+its page, for groups; the check goes by what the device says.
+
+With both known,
+
+- a deployment made by hand is refused, with what the device is and what
+  the ``.swu`` accepts;
+- a rollout leaves such devices out when it is made, and its page says
+  how many of the filter were left out. A rollout whose filter matches
+  only such devices is refused;
+- a channel does not deploy its release to such devices. The list of
+  channels shows how many are left out, and they get the release at the
+  next publish after they report a revision that fits.
+
+One ``.swu`` can be made for several boards. Each board then has a
+section of its own in ``sw-description``, named after the board, and may
+have its own list of revisions there; a board without one, or without a
+section, is judged by the list that is common::
+
+    software = {
+        version = "2.0";
+        hardware-compatibility = [ "3.0" ];
+        boardA = {
+            hardware-compatibility = [ "1.0", "#RE:^1\.[2-4]$" ];
+            images: ( ... );
+        };
+        boardB = {
+            hardware-compatibility = [ "2.0" ];
+            images: ( ... );
+        };
+    }
+
+The server keeps the list of each board and the common one, "board
+boardA revision 1.0, ...; board boardB revision 2.0; other boards
+revision 3.0", and judges a device by the list of its board, as SWUpdate
+does: here a boardA of revision 1.3 fits, a boardA of revision 2.0 does
+not, and any other board fits with revision 3.0 only. Without a common
+list no other board fits at all. An entry is a revision, or after
+``#RE:`` a regular expression. A section that refers to another with
+``ref`` is followed.
+
+The server holds nothing back that a device could take:
+
+- A ``.swu`` that says nothing, or whose ``sw-description`` the server
+  cannot read, because it is encrypted or read by a program on the
+  device, is sent to every device, as before. So is every release to a
+  device that does not send both ``hardware`` and ``hwrevision``.
+- SWUpdate also looks for the list inside the software set and mode the
+  device runs with (``-e stable,copy1``), which the server does not
+  know. Every list that some set and mode has counts for the server, so
+  it may accept a device that then refuses; it never refuses one that
+  would accept.
+- The check is the server's help against a mistake, and not what keeps
+  a wrong image off a device: that stays SWUpdate's check on the device,
+  which a device should have switched on.
+
+Files uploaded with an older server are read once when the server
+starts.
+
 Times
 -----
 
@@ -1511,6 +1607,10 @@ information on the overview of a device::
 ``board`` is shown as well. The server shows what the device sends and
 does not find anything out by itself; what is not set is not shown.
 ``hardware`` is also the hardware type of the device, see `Groups`_.
+``hardware`` and ``hwrevision``, the board and its revision as SWUpdate
+has them, are what the server compares with the hardware a release is
+made for, see `The hardware a release is made for`_; over the native
+protocol SWUpdate sends them by itself.
 
 An operator can add a name, a location, tags and a free description to
 a device; a device does not send these.

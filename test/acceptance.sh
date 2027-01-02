@@ -8,7 +8,9 @@
 #   SWUPDATE=/path/to/swupdate BITSTORT_DATABASE_URL=postgres://... test/acceptance.sh
 #
 # SWUpdate needs CONFIG_SURICATTA_HAWKBIT, CONFIG_RAW and CONFIG_BOOTLOADER_NONE,
-# and no CONFIG_SIGNED_IMAGES or CONFIG_HW_COMPATIBILITY. With SWUPDATE_TLS=1
+# and no CONFIG_SIGNED_IMAGES. With CONFIG_HW_COMPATIBILITY, and a backend for
+# the native protocol that sends board and revision, the test also checks that
+# a release goes only to the hardware it is made for. With SWUPDATE_TLS=1
 # the test also runs over HTTPS with a device certificate; that needs
 # CONFIG_SURICATTA_SSL and openssl, and checks there that the native protocol
 # keeps to a pinned key of the server. With SWUPDATE_DELTA=1 it also runs a delta
@@ -28,6 +30,12 @@ WORK="$(mktemp -d)"
 SERVER_PID=""
 CURL_CA=""
 SWUPDATE_PID=""
+# Board and revision of the devices here, for a SWUpdate that checks the
+# hardware: every .swu of the test accepts the revision.
+HW_OPT=""
+if "$SWUPDATE" --help 2>&1 | grep -q -- "--hwrevision"; then
+	HW_OPT="-H accboard:2.1"
+fi
 PROXY_PID=""
 SENDER_PID=""
 # Where the device finds the server; the scenarios with a network that
@@ -108,6 +116,7 @@ make_swu() {
 software =
 {
 	version = "$1";
+	hardware-compatibility = [ "2.1" ];
 	files: (
 		{
 			filename = "hello.txt";
@@ -136,6 +145,7 @@ make_delta() {
 	cat >"$dir/sw-description" <<EOF
 software = {
 	version = "$1";
+	hardware-compatibility = [ "2.1" ];
 	images: (
 		{
 			filename = "rootfs.zck.header";
@@ -180,7 +190,7 @@ delta_was_partial() {
 }
 
 start_swupdate() {
-	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -u \
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v $HW_OPT -u \
 		"-S hawkbit -t $TENANT -u ${DEVICE_URL:-$URL} -i dev1 -k $DEVICE_TOKEN -p 1 --identify board acceptance --identify hardware accbox $*" \
 		>>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
@@ -233,6 +243,7 @@ cat >"$WORK/swu-bad/sw-description" <<EOF
 software =
 {
 	version = "1.0.1";
+	hardware-compatibility = [ "2.1" ];
 	files: (
 		{
 			filename = "hello.txt";
@@ -356,6 +367,7 @@ make_big_swu() {
 software =
 {
 	version = "$1";
+	hardware-compatibility = [ "2.1" ];
 	files: (
 		{
 			filename = "blob.bin";
@@ -564,7 +576,7 @@ delta :
 };
 EOF
 	# The first poll registers the device by its certificate.
-	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -f "$WORK/swupdate.cfg" -u "" >>"$WORK/swupdate.log" 2>&1 &
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v $HW_OPT -f "$WORK/swupdate.cfg" -u "" >>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
 	wait_for 30 "the device to register by its certificate" "$WORK/bitstort" device show certdev
 	ACTION="$("$WORK/bitstort" deploy certdev "$RELEASE" | jq -r .id)"
@@ -573,7 +585,7 @@ EOF
 	wait_for 20 "progress feedback over HTTPS" deployment_tls_is running
 	stop_swupdate
 	"$WORK/bitstort" device disable certdev >/dev/null
-	TMPDIR="$WORK/tmp" "$SWUPDATE" -v -f "$WORK/swupdate.cfg" -u "-c 2" >>"$WORK/swupdate.log" 2>&1 &
+	TMPDIR="$WORK/tmp" "$SWUPDATE" -v $HW_OPT -f "$WORK/swupdate.cfg" -u "-c 2" >>"$WORK/swupdate.log" 2>&1 &
 	SWUPDATE_PID=$!
 	sleep 3
 	deployment_tls_is running || fail "a disabled device closed its deployment"
@@ -606,7 +618,7 @@ if "$SWUPDATE" --help 2>&1 | grep -q "module 'bitstort'"; then
 	NATIVE_TOKEN="$("$WORK/bitstort" device create native1 | jq -r .target_token)"
 	"$WORK/bitstort" settings polling_seconds=3600 >/dev/null # nothing here relies on polling
 	start_native() {
-		TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG -u \
+		TMPDIR="$WORK/tmp" "$SWUPDATE" -v $HW_OPT $NATIVE_CFG -u \
 			"-S bitstort -t $TENANT -u ${NATIVE_URL:-$URL} -i native1 -k $NATIVE_TOKEN --identify board acceptance $*" \
 			>>"$WORK/swupdate.log" 2>&1 &
 		SWUPDATE_PID=$!
@@ -915,6 +927,7 @@ EOF
 software =
 {
 	version = "6.9.5";
+	hardware-compatibility = [ "2.1" ];
 	files: (
 		{
 			filename = "hello.txt";
@@ -1006,7 +1019,7 @@ EOF
 		step "native protocol: a device enrols with a key it created"
 		"$WORK/bitstort" settings auth_device_key=true >/dev/null
 		start_key() {
-			TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG -u \
+			TMPDIR="$WORK/tmp" "$SWUPDATE" -v $HW_OPT $NATIVE_CFG -u \
 				"-S bitstort -t $TENANT -u $URL -i key1 -K $WORK/device.key $*" \
 				>>"$WORK/swupdate.log" 2>&1 &
 			SWUPDATE_PID=$!
@@ -1069,6 +1082,71 @@ EOF
 		wait_for 10 "the device to be disconnected" more_refusals "$SEEN"
 		stop_swupdate
 	fi
+
+	step "native protocol: a release goes only to the hardware it is made for"
+	# SWUpdate knows its board and revision, here from -H as in every
+	# step, and compares them with sw-description. The backend sends the same two values,
+	# whatever identify says, and the server compares the same strings.
+	HW_TOKEN="$("$WORK/bitstort" device create hw1 | jq -r .target_token)"
+	start_hw() {
+		TMPDIR="$WORK/tmp" "$SWUPDATE" -v $NATIVE_CFG $HW_OPT -u \
+			"-S bitstort -t $TENANT -u ${NATIVE_URL:-$URL} -i hw1 -k $HW_TOKEN --identify hardware a-label $*" \
+			>>"$WORK/swupdate.log" 2>&1 &
+		SWUPDATE_PID=$!
+	}
+	hw_is() { [ "$("$WORK/bitstort" device show hw1 | jq -r "$1")" = "$2" ]; }
+	start_hw
+	wait_for 20 "the device to say hello" hw_is .protocol native
+	if [ -n "$HW_OPT" ] && hw_is .attributes.hwrevision 2.1; then
+		hw_is .attributes.hardware accboard || fail "hardware is not the board SWUpdate runs with: $("$WORK/bitstort" device show hw1 | jq -c .attributes)"
+		# make_hw_swu VERSION LIST: one .swu for two boards, each with its
+		# own files and revisions; LIST is what it accepts of accboard.
+		make_hw_swu() {
+			dir="$WORK/swu-$1"
+			mkdir -p "$dir"
+			echo "installed by release $1" >"$dir/hello.txt"
+			cat >"$dir/sw-description" <<EOF
+software =
+{
+	version = "$1";
+	hardware-compatibility = [ "9.9" ];
+	otherboard = {
+		hardware-compatibility = [ "2.1" ];
+		files: ( { filename = "hello.txt"; path = "$WORK/target/other.txt"; } );
+	};
+	accboard = {
+		hardware-compatibility = [ $2 ];
+		files: ( { filename = "hello.txt"; path = "$WORK/target/hello.txt"; } );
+	};
+}
+EOF
+			(cd "$dir" && printf 'sw-description\nhello.txt\n' | cpio -o -H crc --quiet >"$WORK/image-$1.swu")
+		}
+		# Revision 2.1 is accepted of the other board, and not of this one.
+		make_hw_swu 7.1.0 '"1.0", "#RE:^3\\."'
+		RELEASE="$("$WORK/bitstort" release create image 7.1.0 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-7.1.0.swu" >/dev/null
+		"$WORK/bitstort" release show "$RELEASE" | jq -e '.hardware.boards.accboard == ["#RE:^3\\.", "1.0"] and .hardware.boards.otherboard == ["2.1"] and .hardware.others == ["9.9"]' >/dev/null ||
+			fail "the hardware of the release is not what the .swu says: $("$WORK/bitstort" release show "$RELEASE" | jq -c .hardware)"
+		REFUSED="$("$WORK/bitstort" deploy hw1 "$RELEASE" 2>&1)" && fail "a release for another revision was deployed"
+		echo "$REFUSED" | grep -q "not made for this device: the device is board accboard revision 2.1" ||
+			fail "the refusal does not say why: $REFUSED"
+		# One that accepts it is deployed, and SWUpdate installs what is
+		# in the section of its board.
+		make_hw_swu 7.2.0 '"1.0", "#RE:^2\\.[0-5]$"'
+		RELEASE="$("$WORK/bitstort" release create image 7.2.0 | jq -r .id)"
+		"$WORK/bitstort" release upload "$RELEASE" "$WORK/image-7.2.0.swu" >/dev/null
+		ACTION="$("$WORK/bitstort" deploy hw1 "$RELEASE" | jq -r .id)"
+		wait_for 15 "release 7.2.0 on the device" grep -q "release 7.2.0" "$WORK/target/hello.txt"
+		[ -e "$WORK/target/other.txt" ] && fail "SWUpdate installed the files of another board"
+		wait_for 10 "the device to report the install" reported_installed
+		stop_swupdate
+		start_hw "-c 2"
+		wait_for 20 "the deployment to finish" deployment_now finished
+	else
+		echo "NOTE: this SWUpdate does not send its board and revision: the check of the hardware is left out" >&2
+	fi
+	stop_swupdate
 fi
 
 echo "PASS"

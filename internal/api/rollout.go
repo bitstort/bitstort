@@ -232,15 +232,31 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	args = append(args, strconv.FormatInt(id, 10))
-	rows, err := m.tx.Query(m.ctx(), fmt.Sprintf(`SELECT id FROM devices WHERE %s
-		ORDER BY md5(id::text || '/' || $%d::text)`, cond, len(args)), args...)
+	// Devices the release is not made for are left out: they would
+	// refuse it, and count as failed in their step.
+	args = append(args, strconv.FormatInt(id, 10), in.ReleaseID)
+	rows, err := m.tx.Query(m.ctx(), fmt.Sprintf(`SELECT id, %s FROM devices WHERE %s
+		ORDER BY md5(id::text || '/' || $%d::text)`, fitsRelease(fmt.Sprintf("$%d", len(args)), "devices"),
+		cond, len(args)-1), args...)
 	if err != nil {
 		return 0, nil, err
 	}
-	devices, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
+	var devices []int64
+	leftOut := 0
+	var deviceID int64
+	var fits bool
+	if _, err := pgx.ForEachRow(rows, []any{&deviceID, &fits}, func() error {
+		if fits {
+			devices = append(devices, deviceID)
+		} else {
+			leftOut++
+		}
+		return nil
+	}); err != nil {
 		return 0, nil, err
+	}
+	if len(devices) == 0 && leftOut > 0 {
+		return 0, nil, errf(http.StatusBadRequest, "the release is not made for the hardware of any device the filter matches")
 	}
 	if len(devices) == 0 {
 		return 0, nil, errf(http.StatusBadRequest, "the filter matches no device")
@@ -262,7 +278,10 @@ func (s *Server) createRollout(m *mgmtCtx) (int, any, error) {
 		}
 	}
 	if err := m.audit("rollout.created", map[string]any{"rollout": id, "name": in.Name,
-		"release": in.ReleaseID, "devices": len(devices)}); err != nil {
+		"release": in.ReleaseID, "devices": len(devices), "left_out": leftOut}); err != nil {
+		return 0, nil, err
+	}
+	if _, err := m.tx.Exec(m.ctx(), `UPDATE rollouts SET left_out = $2 WHERE id = $1`, id, leftOut); err != nil {
 		return 0, nil, err
 	}
 	out, err := rolloutJSON(m.ctx(), m.tx, id, true)
@@ -371,6 +390,13 @@ func rolloutJSON(ctx context.Context, tx pgx.Tx, id int64, withGroups bool) (map
 		"release":        map[string]any{"id": relID, "name": relName, "version": relVersion}}
 	// The approval of the start: null for a rollout whose start was never
 	// asked for with the tenant's approval on.
+	// Devices of the filter that were left out when the rollout was made:
+	// the release is not made for their hardware.
+	var leftOut int
+	if err := tx.QueryRow(ctx, `SELECT left_out FROM rollouts WHERE id = $1`, id).Scan(&leftOut); err != nil {
+		return nil, err
+	}
+	out["left_out"] = leftOut
 	out["approval"] = nil
 	if requestedAt != nil {
 		approval := map[string]any{"requested_by": requestedBy, "requested_at": requestedAt,

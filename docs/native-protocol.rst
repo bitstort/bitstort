@@ -78,7 +78,14 @@ Messages of the device
     ``testing``, ``failed``, ``not_available``, ``error``, ``wait``,
     ``in_progress``. ``slot`` and ``bootcount`` are left out by a device
     that has none. ``attributes`` are what ``--identify`` and the
-    ``identify`` section give, as with DDI's configData.
+    ``identify`` section give, as with DDI's configData. Two are always
+    among them, and are not the integrator's to set: ``hardware`` and
+    ``hwrevision``, the name of the board and the revision SWUpdate runs
+    with (``-H`` or its hardware revision file). They are the values
+    SWUpdate compares with ``hardware-compatibility`` in sw-description;
+    the server compares the same strings to send a release only to
+    hardware it is made for. A device that knows neither leaves both
+    out.
 
 ``status``
     Progress and result of a deployment. ::

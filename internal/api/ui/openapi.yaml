@@ -526,7 +526,7 @@ paths:
       - {name: release, in: path, required: true, schema: {type: string}}
     get:
       summary: "One release with its files"
-      description: "Role: viewer."
+      description: "Role: viewer. hardware is what the .swu says in sw-description about the hardware it is made for: boards, the revisions accepted of each board that has a section of its own; others, those accepted of any other board; text, the same in words. Null if the .swu does not say, or not in a way the server reads."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -738,7 +738,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       summary: "Deploy a release to one device"
-      description: "Role: operator."
+      description: "Role: operator. 409 if the release is not made for the device: the device says what it is with the attributes hardware (the board) and hwrevision, and the .swu accepts other ones."
       requestBody:
         content:
           application/json:
@@ -794,7 +794,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       summary: "Create a rollout; devices and steps are fixed now"
-      description: "Role: operator."
+      description: "Role: operator. Devices of the filter that the release is not made for, by their attributes hardware and hwrevision, are left out; left_out says how many. 400 if that is all of them."
       requestBody:
         content:
           application/json:
@@ -1127,7 +1127,7 @@ paths:
       - {name: channel, in: path, required: true, schema: {type: string}}
     post:
       summary: "Set the channel's release and deploy it to the channel's devices that do not run it; release_id null takes the release away"
-      description: "Role: operator."
+      description: "Role: operator. Devices on the channel that the release is not made for are not given it; left_out says how many."
       requestBody:
         content:
           application/json:

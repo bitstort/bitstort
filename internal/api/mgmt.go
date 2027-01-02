@@ -22,6 +22,7 @@ import (
 
 	"bitstort/internal/artifact"
 	"bitstort/internal/store"
+	"bitstort/internal/swdesc"
 	"bitstort/internal/window"
 )
 
@@ -1135,7 +1136,7 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 			"sha1": sha1, "md5": md5, "sha256": sha256})
 	}
 	out := map[string]any{"id": id, "name": name, "version": version, "created_at": created,
-		"artifacts": artifacts, "deployable": deployable}
+		"artifacts": artifacts, "deployable": deployable, "hardware": nil}
 	// A deleted release is still there for the deployments it had.
 	if deleted != nil {
 		out["deleted_at"] = *deleted
@@ -1144,6 +1145,14 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 		return nil, err
 	}
 	rows.Close()
+	// The hardware the .swu is made for; null if it does not say.
+	hw, err := releaseHardware(m.ctx(), m.tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if hw != nil {
+		out["hardware"] = map[string]any{"boards": hw.Boards, "others": hw.Others, "text": hw.String()}
+	}
 	sb, err := m.sbomJSON(id)
 	if err != nil {
 		return nil, err
@@ -1426,9 +1435,14 @@ func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, 
 				return errf(http.StatusForbidden, "storage quota of the tenant is reached")
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO artifacts (tenant_id, release_id, filename, kind, size, sha1, md5, sha256)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			tenant.ID, releaseID, filename, kind, info.Size, info.SHA1, info.MD5, info.SHA256)
+		// What hardware the .swu is made for, as far as it says.
+		var hardware []byte
+		if kind == "swu" {
+			hardware = s.readHardware(tenant.ID, info.SHA256)
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO artifacts (tenant_id, release_id, filename, kind, size, sha1, md5, sha256,
+			hardware, hardware_read) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, true)`,
+			tenant.ID, releaseID, filename, kind, info.Size, info.SHA1, info.MD5, info.SHA256, nullJSON(hardware))
 		if isUniqueViolation(err) {
 			return errf(http.StatusConflict, "the release has this file already, or already has a .swu")
 		}
@@ -1658,6 +1672,22 @@ func (s *Server) createDeployment(m *mgmtCtx) (int, any, error) {
 	if !hasSWU {
 		return 0, nil, errf(http.StatusBadRequest, "no such release, or it has no .swu yet")
 	}
+	// The device would refuse it: say so here, and ask it nothing.
+	var fits bool
+	var board, revision *string
+	if err := m.tx.QueryRow(m.ctx(), `SELECT `+fitsRelease("$2", "d")+`, d.attributes->>'hardware',
+		d.attributes->>'hwrevision' FROM devices d WHERE d.id = $1`, deviceID, in.ReleaseID).Scan(&fits, &board, &revision); err != nil {
+		return 0, nil, err
+	}
+	if !fits {
+		hw, err := releaseHardware(m.ctx(), m.tx, in.ReleaseID)
+		if err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, errf(http.StatusConflict, fmt.Sprintf(
+			"the release is not made for this device: the device is board %s revision %s, and the .swu accepts %s",
+			*board, *revision, hw))
+	}
 
 	win, err := resolveWindow(m.ctx(), m.tx, m.tenant.ID, mode, own)
 	if err != nil {
@@ -1803,4 +1833,91 @@ func (s *Server) listAudit(m *mgmtCtx) (int, any, error) {
 			"detail": json.RawMessage(detail)})
 	}
 	return http.StatusOK, out, rows.Err()
+}
+
+// Hardware a release is made for
+
+// fitsRelease is the condition that a device is one the release is made
+// for: release is the release's id in the query, device the name the
+// table of devices has there. The device is what it says it is, in the
+// attributes hardware and hwrevision; the hardware type an operator set
+// for a device is for groups and does not count here.
+func fitsRelease(release, device string) string {
+	return `hardware_fits((SELECT h.hardware FROM artifacts h WHERE h.release_id = ` + release +
+		` AND h.kind = 'swu'), ` + device + `.attributes->>'hardware', ` + device + `.attributes->>'hwrevision')`
+}
+
+// readHardware reads from a stored .swu what hardware it is made for, as
+// JSON; nil if the file does not say, or not in a way the server reads.
+func (s *Server) readHardware(tenantID int64, sha256hex string) []byte {
+	f, err := s.Artifacts.Open(tenantID, sha256hex)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	hw, err := swdesc.Read(f)
+	if err != nil {
+		return nil
+	}
+	raw, err := json.Marshal(hw)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// nullJSON is the parameter for a column that is NULL without a value.
+func nullJSON(raw []byte) any {
+	if raw == nil {
+		return nil
+	}
+	return string(raw)
+}
+
+// releaseHardware is the hardware a release is made for; nil if its .swu
+// does not say.
+func releaseHardware(ctx context.Context, tx pgx.Tx, releaseID int64) (*swdesc.Hardware, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT hardware FROM artifacts WHERE release_id = $1 AND kind = 'swu'`, releaseID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && raw == nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var hw swdesc.Hardware
+	if err := json.Unmarshal(raw, &hw); err != nil {
+		return nil, err
+	}
+	return &hw, nil
+}
+
+// ReadStoredHardware reads the .swu files that were uploaded before the
+// server read what hardware a release is made for. Once for each file.
+func (s *Server) ReadStoredHardware(ctx context.Context) error {
+	type file struct {
+		ID, Tenant int64
+		SHA256     string
+	}
+	var files []file
+	err := s.Store.InProvider(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, tenant_id, sha256 FROM artifacts WHERE NOT hardware_read ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		files, err = pgx.CollectRows(rows, pgx.RowToStructByPos[file])
+		return err
+	})
+	for _, f := range files {
+		if err != nil {
+			break
+		}
+		hardware := s.readHardware(f.Tenant, f.SHA256)
+		err = s.Store.InProvider(ctx, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE artifacts SET hardware_read = true,
+				hardware = CASE WHEN kind = 'swu' THEN $2::jsonb END WHERE id = $1`, f.ID, nullJSON(hardware))
+			return err
+		})
+	}
+	return err
 }
