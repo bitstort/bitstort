@@ -153,3 +153,24 @@ func TestHardwareCompatibility(t *testing.T) {
 		t.Fatalf("read again, the silent one is made for %v", r["hardware"])
 	}
 }
+
+// The overview of a device shows the revision SWUpdate sends, and only
+// one line says "Hardware revision".
+func TestSystemInfoRevision(t *testing.T) {
+	show := func(attrs map[string]any) string {
+		parts := []string{}
+		for _, p := range uiSystemInfo(attrs) {
+			parts = append(parts, p.Label+"="+p.Value)
+		}
+		return strings.Join(parts, "; ")
+	}
+	for want, attrs := range map[string]map[string]any{
+		"Hardware type=nablabox-400; Hardware revision=1.0":        {"hardware": "nablabox-400", "hwrevision": "1.0", "VENDOR": "x"},
+		"Hardware type=gw; Hardware revision=1.0; Serial number=7": {"hardware": "gw", "hwrevision": "1.0", "hw_revision": "C", "serial": "7"},
+		"Hardware type=gw; Hardware revision=C":                    {"hardware": "gw", "hw_revision": "C"},
+	} {
+		if got := show(attrs); got != want {
+			t.Errorf("shown: %q, not %q", got, want)
+		}
+	}
+}

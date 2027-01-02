@@ -153,9 +153,11 @@ func uiJoin(v any) string {
 
 // systemKeys are the attributes of a device that the UI shows as system
 // information, under a label, in this order. A device has them if the
-// integrator set them as "identify" in SWUpdate.
+// integrator set them as "identify" in SWUpdate; hardware and hwrevision
+// are the board and its revision, which SWUpdate sends by itself.
 var systemKeys = []struct{ Key, Label string }{
-	{"hardware", "Hardware type"}, {"board", "Board"}, {"hw_revision", "Hardware revision"},
+	{"hardware", "Hardware type"}, {"hwrevision", "Hardware revision"}, {"board", "Board"},
+	{"hw_revision", "Hardware revision"},
 	{"serial", "Serial number"}, {"os", "Operating system"}, {"os_version", "OS version"},
 	{"kernel", "Kernel"}, {"arch", "Architecture"}, {"bootloader", "Bootloader"},
 	{"hostname", "Host name"}, {"mac", "MAC address"}, {"ip", "IP address"},
@@ -168,6 +170,11 @@ func uiSystemInfo(attributes any) []uiPair {
 	m, _ := attributes.(map[string]any)
 	var out []uiPair
 	for _, k := range systemKeys {
+		// The integrator's own revision gives way to SWUpdate's: one
+		// line says "Hardware revision".
+		if k.Key == "hw_revision" && m["hwrevision"] != nil && fmt.Sprint(m["hwrevision"]) != "" {
+			continue
+		}
 		if v, ok := m[k.Key]; ok && fmt.Sprint(v) != "" {
 			out = append(out, uiPair{k.Label, fmt.Sprint(v)})
 		}
