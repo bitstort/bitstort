@@ -50,7 +50,8 @@
   <tr><th>Last contact</th><td>{{if $d.last_poll}}{{ts $d.last_poll}}{{if $d.address}} from {{$d.address}}{{end}}{{else}}never{{end}}</td></tr>
   <tr><th>Protocol</th><td>{{if eq $d.protocol "native"}}native (WebSocket){{else if $d.protocol}}hawkBit DDI{{else}}—{{end}}</td></tr>
   <tr><th>Installed release</th><td>{{if $d.installed}}<a href="/ui/t/{{$t}}/releases/{{n $d.installed.id}}">{{$d.installed.name}} {{$d.installed.version}}</a>{{else}}unknown{{end}}</td></tr>
-  <tr><th>Hardware type</th><td>{{or $d.hardware "—"}}{{if and $d.hardware (not $d.hardware_set)}} <span class="muted">(reported by the device)</span>{{end}}</td></tr>
+  {{$rev := attr $d.attributes "hwrevision"}}{{$own := attr $d.attributes "hardware"}}
+  <tr><th>Hardware type</th><td>{{or $d.hardware "—"}}{{if and $d.hardware_set $own (ne $own $d.hardware)}} <span class="muted">(set here; the device reports {{$own}}{{if $rev}} revision {{$rev}}{{end}})</span>{{else if $rev}} revision {{$rev}}{{end}}</td></tr>
   <tr><th>Location</th><td>{{or $d.location "—"}}</td></tr>
   <tr><th>Channel</th><td>{{if $d.channel}}<a href="/ui/t/{{$t}}/devices?channel={{$d.channel}}">{{$d.channel}}</a>{{else}}—{{end}}</td></tr>
   {{if eq $d.protocol "native"}}
@@ -107,7 +108,7 @@
 {{else}}<p class="muted">None yet.</p>{{end}}
 </div>
 <script src="/ui/static/live.js" defer></script>
-<p class="hint">These are the name and value pairs set as <code>identify</code> in SWUpdate on the device. The overview shows some of them as system information: <code>hardware</code>, <code>hwrevision</code>, <code>board</code>, <code>hw_revision</code>, <code>serial</code>, <code>os</code>, <code>os_version</code>, <code>kernel</code>, <code>arch</code>, <code>bootloader</code>, <code>hostname</code>, <code>mac</code>, <code>ip</code>.</p>
+<p class="hint">These are the name and value pairs set as <code>identify</code> in SWUpdate on the device. The overview shows some of them as system information: <code>board</code>, <code>hw_revision</code>, <code>serial</code>, <code>os</code>, <code>os_version</code>, <code>kernel</code>, <code>arch</code>, <code>bootloader</code>, <code>hostname</code>, <code>mac</code>, <code>ip</code>.</p>
 {{end}}
 
 {{if eq $tab "deployments"}}

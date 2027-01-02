@@ -154,8 +154,9 @@ func TestHardwareCompatibility(t *testing.T) {
 	}
 }
 
-// The overview of a device shows the revision SWUpdate sends, and only
-// one line says "Hardware revision".
+// The revision SWUpdate sends is shown with the device, in the line of its
+// hardware type; the system information has the integrator's own one
+// only when that is not there, so that one line says "Hardware revision".
 func TestSystemInfoRevision(t *testing.T) {
 	show := func(attrs map[string]any) string {
 		parts := []string{}
@@ -165,12 +166,38 @@ func TestSystemInfoRevision(t *testing.T) {
 		return strings.Join(parts, "; ")
 	}
 	for want, attrs := range map[string]map[string]any{
-		"Hardware type=nablabox-400; Hardware revision=1.0":        {"hardware": "nablabox-400", "hwrevision": "1.0", "VENDOR": "x"},
-		"Hardware type=gw; Hardware revision=1.0; Serial number=7": {"hardware": "gw", "hwrevision": "1.0", "hw_revision": "C", "serial": "7"},
-		"Hardware type=gw; Hardware revision=C":                    {"hardware": "gw", "hw_revision": "C"},
+		"":                    {"hardware": "nablabox-400", "hwrevision": "1.0", "VENDOR": "x"},
+		"Serial number=7":     {"hardware": "gw", "hwrevision": "1.0", "hw_revision": "C", "serial": "7"},
+		"Hardware revision=C": {"hardware": "gw", "hw_revision": "C"},
 	} {
 		if got := show(attrs); got != want {
 			t.Errorf("shown: %q, not %q", got, want)
 		}
 	}
+	if uiAttribute(map[string]any{"hwrevision": "1.0"}, "hwrevision") != "1.0" || uiAttribute(nil, "hwrevision") != "" {
+		t.Error("the revision of a device is not read from its attributes")
+	}
+}
+
+// The page of a device has hardware and revision in one line, and says
+// when an operator set another hardware type than the device reports.
+func TestHardwareTypeLine(t *testing.T) {
+	idp := newFakeIDP(t)
+	e := newEnv(t)
+	e.api.Cfg.OIDCIssuer, e.api.Cfg.OIDCClientID, e.api.Cfg.PublicURL = idp.srv.URL, "bitstort", e.srv.URL
+	api := e.tenant("acme")
+	base := "/api/v1/tenants/acme"
+	e.want(201, "POST", base+"/users", api, map[string]any{"email": "ada@example.com", "role": "operator"})
+	token := e.device("acme", api, "d1")
+	e.device("acme", api, "d2")
+	e.want(200, "PUT", "/acme/controller/v1/d1/configData", token, map[string]any{"mode": "replace",
+		"data": map[string]string{"hardware": "nablabox-400", "hwrevision": "1.0"}})
+	ada := e.person(idp, "ada@example.com")
+	ada.mustGet("/ui/t/acme/devices/d1", `<tr><th>Hardware type</th><td>nablabox-400 revision 1.0</td></tr>`)
+	ada.mustGet("/ui/t/acme/devices/d2", `<tr><th>Hardware type</th><td>—</td></tr>`)
+	e.want(200, "PATCH", base+"/devices/d1", api, map[string]any{"hardware": "prototype"})
+	ada.mustGet("/ui/t/acme/devices/d1", `<tr><th>Hardware type</th><td>prototype <span class="muted">(set here; the device reports nablabox-400 revision 1.0)</span></td></tr>`)
+	// Set to what the device says anyway: nothing to remark.
+	e.want(200, "PATCH", base+"/devices/d1", api, map[string]any{"hardware": "nablabox-400"})
+	ada.mustGet("/ui/t/acme/devices/d1", `<tr><th>Hardware type</th><td>nablabox-400 revision 1.0</td></tr>`)
 }

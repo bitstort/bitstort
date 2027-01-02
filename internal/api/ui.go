@@ -49,6 +49,7 @@ var uiTemplates = func() map[string]*template.Template {
 			return strings.ReplaceAll(text, "_", " ")
 		},
 		"sysinfo": uiSystemInfo,
+		"attr":    uiAttribute,
 		// has: a value was given, even if it is 0.
 		"has": func(v any) bool { return v != nil },
 		// in says whether a list of the API has a value.
@@ -153,17 +154,27 @@ func uiJoin(v any) string {
 
 // systemKeys are the attributes of a device that the UI shows as system
 // information, under a label, in this order. A device has them if the
-// integrator set them as "identify" in SWUpdate; hardware and hwrevision
-// are the board and its revision, which SWUpdate sends by itself.
+// integrator set them as "identify" in SWUpdate. The hardware type and
+// the revision SWUpdate sends by itself, hwrevision, are not among them:
+// they are in the device's own panel, beside what the server knows.
 var systemKeys = []struct{ Key, Label string }{
-	{"hardware", "Hardware type"}, {"hwrevision", "Hardware revision"}, {"board", "Board"},
-	{"hw_revision", "Hardware revision"},
+	{"board", "Board"}, {"hw_revision", "Hardware revision"},
 	{"serial", "Serial number"}, {"os", "Operating system"}, {"os_version", "OS version"},
 	{"kernel", "Kernel"}, {"arch", "Architecture"}, {"bootloader", "Bootloader"},
 	{"hostname", "Host name"}, {"mac", "MAC address"}, {"ip", "IP address"},
 }
 
 type uiPair struct{ Label, Value string }
+
+// uiAttribute is one attribute of a device as text; empty if the device
+// has not sent it.
+func uiAttribute(attributes any, key string) string {
+	m, _ := attributes.(map[string]any)
+	if v, ok := m[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
+}
 
 // uiSystemInfo picks the system information out of a device's attributes.
 func uiSystemInfo(attributes any) []uiPair {

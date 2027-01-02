@@ -1604,9 +1604,10 @@ information on the overview of a device::
         { name = "ip";          value = "10.1.2.3"; }
     );
 
-``board`` and ``hwrevision`` are shown as well; with ``hwrevision``, which
-SWUpdate sends by itself, ``hw_revision`` is not shown beside it. The
-server shows what the device sends and
+``board`` is shown as well. ``hardware`` and ``hwrevision`` are shown with
+the device itself, in one line as its hardware type, "myboard revision
+1.0"; with ``hwrevision``, which SWUpdate sends by itself, ``hw_revision``
+is not shown beside it. The server shows what the device sends and
 does not find anything out by itself; what is not set is not shown.
 ``hardware`` is also the hardware type of the device, see `Groups`_.
 ``hardware`` and ``hwrevision``, the board and its revision as SWUpdate
