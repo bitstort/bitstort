@@ -35,7 +35,7 @@ func (e *env) dial(tenant, cid, auth string, protocols ...string) (*websocket.Co
 	if protocols == nil {
 		protocols = []string{nativeSubprotocol}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), wsWait)
 	defer cancel()
 	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/"+tenant+"/device/v1/"+cid,
 		&websocket.DialOptions{Subprotocols: protocols, HTTPHeader: http.Header{"Authorization": {auth}}})
@@ -58,10 +58,16 @@ func (e *env) connect(tenant, cid, token string, hello map[string]any) (*wsDevic
 	return d, d.recv("welcome")
 }
 
+// wsWait is how long a test waits for the server on the WebSocket. What
+// it waits for comes in a fraction of a second; on a machine that is
+// busy with something else, with the race detector, 5 seconds were not
+// always enough.
+const wsWait = 20 * time.Second
+
 func (d *wsDevice) send(m map[string]any) {
 	d.t.Helper()
 	raw, _ := json.Marshal(m)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), wsWait)
 	defer cancel()
 	if err := d.ws.Write(ctx, websocket.MessageText, raw); err != nil {
 		d.t.Fatalf("send %v: %v", m["type"], err)
@@ -71,7 +77,7 @@ func (d *wsDevice) send(m map[string]any) {
 // recv reads the next message and checks its type.
 func (d *wsDevice) recv(want string) map[string]any {
 	d.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), wsWait)
 	defer cancel()
 	_, raw, err := d.ws.Read(ctx)
 	if err != nil {
@@ -89,7 +95,7 @@ func (d *wsDevice) recv(want string) map[string]any {
 // close code.
 func (d *wsDevice) closed() websocket.StatusCode {
 	d.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), wsWait)
 	defer cancel()
 	_, raw, err := d.ws.Read(ctx)
 	if err == nil {
