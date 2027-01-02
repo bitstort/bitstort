@@ -1015,6 +1015,59 @@ looks nothing up. It can: see "Vulnerabilities that became known
 later", which is off unless it is switched on. The file the server
 gives back is also the input for other tools that do.
 
+SBOMs listed in a .swu
+----------------------
+
+An SBOM is not inside the ``.swu``: it is kept beside the release. To
+bind the two, ``sw-description`` can list the SHA-256 of the SBOMs of the
+release, with ``sbom``: one hash, or a list when the release is
+made of several, such as the root file system, the firmware of a
+microcontroller and containers::
+
+    software = {
+        version = "2.0";
+        sbom = [ "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                 "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752" ];
+        ...
+    }
+
+The hash is that of the SBOM file exactly as it was published, the
+``.spdx.json`` or the ``.spdx.tar.zst``; the build fills it in. There is
+no name: the hash says which file it is. ``sw-description`` is signed, so
+the hashes are, and a device checks that signature.
+
+The server reads the hashes when the ``.swu`` is uploaded and compares.
+A ``.swu`` with an entry that is not a SHA-256, 64 hexadecimal digits, is
+refused at the upload: SWUpdate would refuse it on every device.
+
+- An SBOM sent for the release must have one of these hashes. Another
+  file is refused, with the hash it has and the ones the ``.swu`` lists:
+  the SBOM of another build, or of another product, does not end up
+  beside this release by mistake.
+- The other way round, a ``.swu`` that lists SBOMs is refused if the
+  release has an SBOM already and it is not one of them. Delete that
+  SBOM, or upload the ``.swu`` that belongs to it.
+- The server keeps the file unchanged, and gives back the very bytes it
+  got: the hash of what is downloaded is the one in the ``.swu``.
+
+The page of a release says "listed in the .swu" beside the hash of its
+SBOM, and a release without an SBOM shows the hashes its ``.swu`` asks
+for. In the API the release has ``sbom_hashes``, and its SBOM
+``listed_in_swu``.
+
+What is to know:
+
+- A ``.swu`` that lists no SBOM takes any, as before.
+- The server keeps one SBOM for a release. If the ``.swu`` lists several,
+  each of them is accepted, and the one sent last is kept.
+- The server compares hashes; it has no key and does not check the
+  signature of ``sw-description``. That the hashes are the signer's is
+  what the device verifies when it installs.
+- A ``.swu`` that was uploaded to an older server is read when the server
+  starts. An SBOM that is there and turns out not to be listed stays, and
+  is marked "not listed in the .swu" on the page of the release.
+- SWUpdate must know the field: an older one ignores it.
+
 Formats
 -------
 

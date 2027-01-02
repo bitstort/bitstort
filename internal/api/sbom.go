@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,6 +166,15 @@ func (s *Server) storeSBOM(r *http.Request, filename string, body io.Reader) (ma
 		if err := live(ctx, tx); err != nil {
 			return err
 		}
+		// The .swu lists the sha256 of its SBOMs: another file is
+		// not an SBOM of this release, whatever it is called.
+		listed, err := swuSBOMs(ctx, tx, releaseID)
+		if err != nil {
+			return err
+		}
+		if listed != nil && !slices.Contains(listed, sum) {
+			return errf(http.StatusConflict, "this is not an SBOM of the release: "+sbomMismatch(sum, listed))
+		}
 		var replaced bool
 		if err := tx.QueryRow(ctx, `WITH gone AS (DELETE FROM sboms WHERE release_id = $1 RETURNING 1)
 			SELECT EXISTS (SELECT 1 FROM gone)`, releaseID).Scan(&replaced); err != nil {
@@ -216,8 +226,18 @@ func (m *mgmtCtx) sbomJSON(releaseID int64) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Whether the .swu lists the hash of this file: true or false, and
+	// null if the .swu lists no SBOM or is not there yet.
+	var listed any
+	hashes, err := swuSBOMs(m.ctx(), m.tx, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	if hashes != nil {
+		listed = slices.Contains(hashes, sum)
+	}
 	return map[string]any{"filename": filename, "format": format, "spec_version": spec, "name": name,
-		"size": size, "sha256": sum, "packages": packages, "components": components,
+		"size": size, "sha256": sum, "packages": packages, "components": components, "listed_in_swu": listed,
 		// What the document itself records about known vulnerabilities.
 		"vulnerabilities": vulnerabilities, "vulnerabilities_fixed": fixed, "vulnerabilities_not_affected": notAffected,
 		"created_at": created, "created_by": by}, nil
@@ -416,7 +436,7 @@ func (m *mgmtCtx) sbomContent(releaseID int64) (sbomContent, error) {
 	return c, rows.Err()
 }
 
-// compareSBOM says what changes from the release named by ?with= to the
+// compareSBOM says what changes from the release listed by ?with= to the
 // release in the URL: software that is new, gone, or in another version,
 // and packages that came or went while their software stayed as it was.
 func (s *Server) compareSBOM(m *mgmtCtx) (int, any, error) {

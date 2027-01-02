@@ -5,6 +5,7 @@ package swdesc
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -136,5 +137,53 @@ func TestNothingKnown(t *testing.T) {
 	// Nested without end: refused, not followed.
 	if _, err := Parse([]byte("software = " + strings.Repeat("{ a = ", 100000))); err != ErrNone {
 		t.Errorf("deep nesting: %v", err)
+	}
+}
+
+// The SBOMs a .swu lists: one hash or a list, at the top or for a board.
+func TestSBOMHashes(t *testing.T) {
+	const a, b, c = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+		"ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"one":      {`software = { version = "1"; sbom = "` + strings.ToUpper(b) + `"; }`, []string{b}},
+		"a list":   {`software = { version = "1"; sbom = [ "` + b + `", "` + a + `", "` + b + `" ]; hardware-compatibility = [ "1.0" ]; }`, []string{a, b}},
+		"a board":  {`software = { sbom = "` + a + `"; boardA = { sbom = [ "` + b + `" ]; stable = { copy1 = { sbom = "` + c + `"; }; }; }; }`, []string{a, c, b}},
+		"JSON":     {`{"software": {"sbom": ["` + a + `"], "boardA": {"sbom": "` + b + `"}}}`, []string{a, b}},
+		"none":     {`software = { version = "1"; }`, []string{}},
+		"too deep": {`software = { b = { s = { m = { x = { sbom = "` + a + `"; }; }; }; }; }`, []string{}},
+	} {
+		d, err := Describe(bytes.NewReader(cpio(c.text)))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if fmt.Sprint(d.SBOM) != fmt.Sprint(c.want) {
+			t.Errorf("%s: %v, not %v", name, d.SBOM, c.want)
+		}
+		if (d.Hardware != nil) != (name == "a list") {
+			t.Errorf("%s: hardware %v", name, d.Hardware)
+		}
+	}
+	if _, err := Describe(bytes.NewReader([]byte("not a cpio"))); err != ErrNone {
+		t.Errorf("no .swu: %v", err)
+	}
+	// What is not a sha256 is refused, as SWUpdate refuses it.
+	for name, text := range map[string]string{
+		"short":         `software = { sbom = "0102"; }`,
+		"no digit":      `software = { sbom = [ "` + a + `", "` + a[:63] + `g" ]; }`,
+		"a number":      `software = { sbom = [ 7 ]; }`,
+		"an empty list": `software = { sbom = [ ]; }`,
+		"a section":     `software = { sbom = { sha256 = "` + a + `"; }; }`,
+		"for one board": `software = { sbom = "` + a + `"; boardA = { sbom = "abc"; }; }`,
+		"JSON":          `{"software": {"sbom": ["` + a + `", 12]}}`,
+	} {
+		var bad *BadHashError
+		if d, err := Describe(bytes.NewReader(cpio(text))); !errors.As(err, &bad) {
+			t.Errorf("%s: %v, %v", name, d, err)
+		}
 	}
 }

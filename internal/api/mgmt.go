@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -177,7 +178,7 @@ func (s *Server) provider(fn func(r *http.Request, c caller) (int, any, error)) 
 }
 
 // mgmtCtx is one authorized management request inside the transaction of
-// the tenant named in the URL.
+// the tenant listed in the URL.
 type mgmtCtx struct {
 	r      *http.Request
 	tx     pgx.Tx
@@ -203,7 +204,7 @@ func (m *mgmtCtx) decode(v any) error {
 }
 
 // authorizeTenant authenticates the caller and checks that it has at
-// least the role in the tenant named in the URL. Without any role there,
+// least the role in the tenant listed in the URL. Without any role there,
 // the answer is the same as for a tenant that does not exist.
 func (s *Server) authorizeTenant(r *http.Request, role string) (caller, store.Tenant, error) {
 	c, err := s.authenticateCaller(r)
@@ -701,7 +702,7 @@ func (s *Server) createAPIToken(m *mgmtCtx) (int, any, error) {
 
 // listAPITokens lists the tenant's API tokens: not the tokens themselves,
 // of which only a hash is kept. The table has no row-level security, so
-// the tenant is named in each query.
+// the tenant is listed in each query.
 func (s *Server) listAPITokens(m *mgmtCtx) (int, any, error) {
 	rows, err := m.tx.Query(m.ctx(), `SELECT id, name, role, created_at, last_used FROM api_tokens
 		WHERE tenant_id = $1 ORDER BY id`, m.tenant.ID)
@@ -1137,6 +1138,15 @@ func (m *mgmtCtx) releaseJSON(id int64) (map[string]any, error) {
 	}
 	out := map[string]any{"id": id, "name": name, "version": version, "created_at": created,
 		"artifacts": artifacts, "deployable": deployable, "hardware": nil}
+	// The sha256 of the SBOMs the .swu lists; null if it lists none.
+	listed, err := swuSBOMs(m.ctx(), m.tx, id)
+	if err != nil {
+		return nil, err
+	}
+	out["sbom_hashes"] = nil
+	if listed != nil {
+		out["sbom_hashes"] = listed
+	}
 	// A deleted release is still there for the deployments it had.
 	if deleted != nil {
 		out["deleted_at"] = *deleted
@@ -1435,14 +1445,34 @@ func (s *Server) recordArtifact(r *http.Request, c caller, tenant store.Tenant, 
 				return errf(http.StatusForbidden, "storage quota of the tenant is reached")
 			}
 		}
-		// What hardware the .swu is made for, as far as it says.
+		// What hardware the .swu is made for and which SBOMs it lists,
+		// as far as it says.
 		var hardware []byte
+		var sboms []string
 		if kind == "swu" {
-			hardware = s.readHardware(tenant.ID, info.SHA256)
+			var err error
+			hardware, sboms, err = s.readDescription(tenant.ID, info.SHA256)
+			// SWUpdate would refuse the .swu on every device.
+			var bad *swdesc.BadHashError
+			if errors.As(err, &bad) {
+				return errf(http.StatusBadRequest, bad.Error()+"; SWUpdate refuses this .swu")
+			}
+		}
+		// An SBOM that is there already must be one the .swu lists.
+		if sboms != nil {
+			var have string
+			err := tx.QueryRow(ctx, `SELECT sha256 FROM sboms WHERE release_id = $1`, releaseID).Scan(&have)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && !slices.Contains(sboms, have) {
+				return errf(http.StatusConflict, "the SBOM of the release is not one this .swu lists: "+sbomMismatch(have, sboms)+
+					"; delete the SBOM, or upload the .swu that belongs to it")
+			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO artifacts (tenant_id, release_id, filename, kind, size, sha1, md5, sha256,
-			hardware, hardware_read) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, true)`,
-			tenant.ID, releaseID, filename, kind, info.Size, info.SHA1, info.MD5, info.SHA256, nullJSON(hardware))
+			hardware, hardware_read, sbom_hashes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, true, $10)`,
+			tenant.ID, releaseID, filename, kind, info.Size, info.SHA1, info.MD5, info.SHA256, nullJSON(hardware), sboms)
 		if isUniqueViolation(err) {
 			return errf(http.StatusConflict, "the release has this file already, or already has a .swu")
 		}
@@ -1847,23 +1877,48 @@ func fitsRelease(release, device string) string {
 		` AND h.kind = 'swu'), ` + device + `.attributes->>'hardware', ` + device + `.attributes->>'hwrevision')`
 }
 
-// readHardware reads from a stored .swu what hardware it is made for, as
-// JSON; nil if the file does not say, or not in a way the server reads.
-func (s *Server) readHardware(tenantID int64, sha256hex string) []byte {
+// readDescription reads from a stored .swu what hardware it is made for,
+// as JSON, and the sha256 of the SBOMs it lists. Each is nil if the file
+// does not say, or not in a way the server reads. The error is for a
+// sw-description that is read and is wrong.
+func (s *Server) readDescription(tenantID int64, sha256hex string) (hardware []byte, sboms []string, err error) {
 	f, err := s.Artifacts.Open(tenantID, sha256hex)
 	if err != nil {
-		return nil
+		return nil, nil, nil
 	}
 	defer f.Close()
-	hw, err := swdesc.Read(f)
-	if err != nil {
-		return nil
+	d, err := swdesc.Describe(f)
+	if errors.Is(err, swdesc.ErrNone) {
+		return nil, nil, nil
 	}
-	raw, err := json.Marshal(hw)
 	if err != nil {
-		return nil
+		return nil, nil, err
 	}
-	return raw
+	if d.Hardware != nil {
+		if raw, err := json.Marshal(d.Hardware); err == nil {
+			hardware = raw
+		}
+	}
+	if len(d.SBOM) > 0 {
+		sboms = d.SBOM
+	}
+	return hardware, sboms, nil
+}
+
+// swuSBOMs is the sha256 of the SBOMs the .swu of a release lists; nil if
+// it lists none, or the release has no .swu.
+func swuSBOMs(ctx context.Context, tx pgx.Tx, releaseID int64) ([]string, error) {
+	var listed []string
+	err := tx.QueryRow(ctx, `SELECT sbom_hashes FROM artifacts WHERE release_id = $1 AND kind = 'swu'`, releaseID).Scan(&listed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return listed, err
+}
+
+// sbomMismatch says what a file is and what the .swu lists, for a refusal.
+func sbomMismatch(have string, listed []string) string {
+	return "the file has sha256 " + have + ", and the .swu lists " + strings.Join(listed, ", ")
 }
 
 // nullJSON is the parameter for a column that is NULL without a value.
@@ -1893,7 +1948,10 @@ func releaseHardware(ctx context.Context, tx pgx.Tx, releaseID int64) (*swdesc.H
 }
 
 // ReadStoredHardware reads the .swu files that were uploaded before the
-// server read what hardware a release is made for. Once for each file.
+// server read what it reads now from sw-description: the hardware a
+// release is made for, and the SBOMs it lists. Once for each file. An
+// SBOM that is there and turns out not to be listed stays: it was taken
+// when nothing was known, and the page of the release says so.
 func (s *Server) ReadStoredHardware(ctx context.Context) error {
 	type file struct {
 		ID, Tenant int64
@@ -1912,10 +1970,12 @@ func (s *Server) ReadStoredHardware(ctx context.Context) error {
 		if err != nil {
 			break
 		}
-		hardware := s.readHardware(f.Tenant, f.SHA256)
+		// A file that is there stays, also with an entry that is wrong.
+		hardware, sboms, _ := s.readDescription(f.Tenant, f.SHA256)
 		err = s.Store.InProvider(ctx, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE artifacts SET hardware_read = true,
-				hardware = CASE WHEN kind = 'swu' THEN $2::jsonb END WHERE id = $1`, f.ID, nullJSON(hardware))
+				hardware = CASE WHEN kind = 'swu' THEN $2::jsonb END,
+				sbom_hashes = CASE WHEN kind = 'swu' THEN $3::text[] END WHERE id = $1`, f.ID, nullJSON(hardware), sboms)
 			return err
 		})
 	}

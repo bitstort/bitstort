@@ -38,7 +38,8 @@ fleet with it.
 - an SBOM beside a release, as SPDX (from a Yocto build, old or new) or
   CycloneDX: the software in a release, what changes from one release
   to the next, which devices run a given piece of software, and the
-  vulnerabilities the build recorded as fixed or not applying
+  vulnerabilities the build recorded as fixed or not applying; a `.swu`
+  can list the hashes of its SBOMs, and the server then takes no other
 - optional, and off by default: a check of the releases against the
   National Vulnerability Database, for the vulnerabilities that became
   known after a release was built, with the devices that run it, and

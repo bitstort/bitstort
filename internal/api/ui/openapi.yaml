@@ -526,7 +526,7 @@ paths:
       - {name: release, in: path, required: true, schema: {type: string}}
     get:
       summary: "One release with its files"
-      description: "Role: viewer. hardware is what the .swu says in sw-description about the hardware it is made for: boards, the revisions accepted of each board that has a section of its own; others, those accepted of any other board; text, the same in words. Null if the .swu does not say, or not in a way the server reads."
+      description: "Role: viewer. hardware is what the .swu says in sw-description about the hardware it is made for: boards, the revisions accepted of each board that has a section of its own; others, those accepted of any other board; text, the same in words. Null if the .swu does not say, or not in a way the server reads. sbom_hashes: the sha256 of the SBOMs the .swu lists with sbom in sw-description; null if it lists none."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -556,7 +556,7 @@ paths:
       - {name: release, in: path, required: true, schema: {type: string}}
     put:
       summary: "Send the SBOM of the release, in place of the one it had; the request body is the file"
-      description: "Role: operator. The file is SPDX 3 in JSON (as a Yocto build writes it), SPDX 2.2 or 2.3 in JSON, CycloneDX in JSON, any of them compressed with zstd or gzip, or the .spdx.tar.zst archive of SPDX 2.2 documents that older Yocto releases write; at most 256 MiB. ?filename= is the name it is given back under. Allowed after the release was deployed too. Answers as GET does."
+      description: "Role: operator. The file is SPDX 3 in JSON (as a Yocto build writes it), SPDX 2.2 or 2.3 in JSON, CycloneDX in JSON, any of them compressed with zstd or gzip, or the .spdx.tar.zst archive of SPDX 2.2 documents that older Yocto releases write; at most 256 MiB. ?filename= is the name it is given back under. Allowed after the release was deployed too. Answers as GET does. 409 if the .swu of the release lists the sha256 of its SBOMs (sbom in sw-description) and the file has none of these hashes."
       requestBody:
         required: true
         content:
@@ -569,7 +569,7 @@ paths:
           $ref: "#/components/responses/Error"
     get:
       summary: "The SBOM of the release: filename, format (spdx or cyclonedx), spec_version, name, size, sha256, packages, components, vulnerabilities (how many the document records, with vulnerabilities_fixed and vulnerabilities_not_affected), created_at, created_by"
-      description: "Role: viewer. 404 without an SBOM. The same is in the release as sbom."
+      description: "Role: viewer. 404 without an SBOM. The same is in the release as sbom. listed_in_swu: true if the .swu lists the sha256 of this file, false if it lists others, null if it lists none."
       responses:
         "2XX":
           description: Done; JSON, or no body for a deletion
@@ -714,7 +714,7 @@ paths:
       - {name: file, in: path, required: true, schema: {type: string}}
     put:
       summary: "Upload a .swu or .zck file; the request body is the file"
-      description: "Role: operator."
+      description: "Role: operator. 400 for a .swu whose sbom in sw-description has an entry that is not a sha256. 409 for a .swu that lists the sha256 of its SBOMs when the release has an SBOM that is none of them."
       requestBody:
         required: true
         content:

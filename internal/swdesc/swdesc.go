@@ -53,6 +53,37 @@ func Read(r io.Reader) (*Hardware, error) {
 	return Parse(text)
 }
 
+// Description is what the server reads from a sw-description.
+type Description struct {
+	// Hardware the .swu is made for; nil if it does not say.
+	Hardware *Hardware
+	// SBOM holds the sha256 of each SBOM the release is made of, as the
+	// .swu lists them with "sbom", in small letters and sorted. The
+	// SBOMs are not in the .swu: the hashes bind them to it.
+	SBOM []string
+}
+
+// Describe reads the start of a .swu. ErrNone: its sw-description cannot
+// be read at all.
+func Describe(r io.Reader) (*Description, error) {
+	text, err := description(r)
+	if err != nil {
+		return nil, err
+	}
+	root, err := parseText(text)
+	if err != nil {
+		return nil, err
+	}
+	d := &Description{}
+	if d.SBOM, err = (tree{root}).hashes("sbom"); err != nil {
+		return nil, err
+	}
+	if hw, err := Parse(text); err == nil {
+		d.Hardware = hw
+	}
+	return d, nil
+}
+
 // description returns the first file of a cpio archive, which must be
 // sw-description, in the format SWUpdate takes: "new ASCII", with or
 // without checksum.
@@ -93,21 +124,9 @@ func description(r io.Reader) ([]byte, error) {
 // of its two formats: libconfig or JSON. One that is encrypted, or that a
 // program on the device reads in its own way, is not understood: ErrNone.
 func Parse(text []byte) (*Hardware, error) {
-	var root map[string]any
-	if trimmed := strings.TrimSpace(string(text)); strings.HasPrefix(trimmed, "{") {
-		if err := json.Unmarshal([]byte(trimmed), &root); err != nil {
-			return nil, ErrNone
-		}
-	} else {
-		p := &parser{text: text}
-		var err error
-		if root, err = p.settings(0, false); err != nil {
-			return nil, ErrNone
-		}
-	}
-	software, ok := root["software"].(map[string]any)
-	if !ok {
-		return nil, ErrNone
+	software, err := parseText(text)
+	if err != nil {
+		return nil, err
 	}
 	t := tree{software}
 	// Every section at the top can be that of a board.
@@ -125,6 +144,96 @@ func Parse(text []byte) (*Hardware, error) {
 		return nil, ErrNone
 	}
 	return hw, nil
+}
+
+// parseText returns what is under "software" in a sw-description.
+func parseText(text []byte) (map[string]any, error) {
+	var root map[string]any
+	if trimmed := strings.TrimSpace(string(text)); strings.HasPrefix(trimmed, "{") {
+		if err := json.Unmarshal([]byte(trimmed), &root); err != nil {
+			return nil, ErrNone
+		}
+	} else {
+		p := &parser{text: text}
+		var err error
+		if root, err = p.settings(0, false); err != nil {
+			return nil, ErrNone
+		}
+	}
+	software, ok := root["software"].(map[string]any)
+	if !ok {
+		return nil, ErrNone
+	}
+	return software, nil
+}
+
+// BadHashError: an entry that must be a sha256 is something else.
+// SWUpdate refuses such a .swu on every device that reads the entry.
+type BadHashError struct{ Field, Entry string }
+
+func (e *BadHashError) Error() string {
+	return fmt.Sprintf("%s in sw-description: %s is not a sha256, which is 64 hexadecimal digits", e.Field, e.Entry)
+}
+
+// hashes returns the sha256 values a field holds, a string or a list of
+// strings, wherever SWUpdate could look for the field: at the top, in the
+// section of a board, and in a software set and mode. A release can list
+// other SBOMs for another board, so all of them are the release's. As
+// in SWUpdate, the field must hold hashes and nothing else, and a list
+// is not empty.
+func (t tree) hashes(field string) ([]string, error) {
+	out := []string{}
+	add := func(v any) error {
+		s, ok := v.(string)
+		if !ok {
+			return &BadHashError{field, fmt.Sprintf("%v", v)}
+		}
+		if len(s) != 64 || strings.Trim(s, "0123456789abcdefABCDEF") != "" {
+			return &BadHashError{field, `"` + s + `"`}
+		}
+		if s = strings.ToLower(s); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+		return nil
+	}
+	var walk func(path []string, depth int) error
+	walk = func(path []string, depth int) error {
+		section, at := t.find(path)
+		if section == nil {
+			return nil
+		}
+		switch v := section[field].(type) {
+		case nil:
+		case []any:
+			if len(v) == 0 {
+				return &BadHashError{field, "an empty list"}
+			}
+			for _, e := range v {
+				if err := add(e); err != nil {
+					return err
+				}
+			}
+		default:
+			if err := add(v); err != nil {
+				return err
+			}
+		}
+		// <board>.<set>.<mode> is as deep as SWUpdate looks.
+		if depth == 3 {
+			return nil
+		}
+		for _, name := range groups(section) {
+			if err := walk(append(slices.Clone(at), name), depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(nil, 0); err != nil {
+		return nil, err
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // Fits reports whether a device of this board and revision is accepted.

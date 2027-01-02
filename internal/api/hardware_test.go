@@ -5,6 +5,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -200,4 +202,116 @@ func TestHardwareTypeLine(t *testing.T) {
 	// Set to what the device says anyway: nothing to remark.
 	e.want(200, "PATCH", base+"/devices/d1", api, map[string]any{"hardware": "nablabox-400"})
 	ada.mustGet("/ui/t/acme/devices/d1", `<tr><th>Hardware type</th><td>nablabox-400 revision 1.0</td></tr>`)
+}
+
+// A .swu lists the sha256 of its SBOMs, and the server takes for the
+// release only a file with such a hash.
+func TestSBOMBoundToSWU(t *testing.T) {
+	e := newEnv(t)
+	api := e.tenant("acme")
+	base := "/api/v1/tenants/acme"
+	doc := func(version string) ([]byte, string) {
+		raw := []byte(`{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {"name": "image", "version": "` +
+			version + `"}}, "components": [{"type": "library", "name": "zlib", "version": "1.3.1"}]}`)
+		sum := sha256.Sum256(raw)
+		return raw, hex.EncodeToString(sum[:])
+	}
+	right, rightSum := doc("1.0")
+	wrong, wrongSum := doc("0.9")
+	other := strings.Repeat("ab", 32)
+	create := func(version string) string {
+		id := e.want(201, "POST", base+"/releases", api, map[string]any{"name": "image", "version": version}).json(t)["id"].(float64)
+		return e.releasePath("acme", id)
+	}
+	swu := func(sbom string) []byte {
+		return swuFor(`software = { version = "1.0"; ` + sbom + ` images: ( { filename = "rootfs.ext4"; } ); }`)
+	}
+
+	// The .swu first, listing two SBOMs, in capitals as some tools write.
+	p := create("1.0")
+	r := e.want(201, "PUT", p+"/artifacts/image.swu", api, swu(`sbom = [ "`+strings.ToUpper(rightSum)+`", "`+other+`" ];`)).json(t)
+	if got := fmt.Sprint(r["sbom_hashes"]); got != fmt.Sprint([]string{rightSum, other}) && got != fmt.Sprint([]string{other, rightSum}) {
+		t.Fatalf("the SBOMs the .swu lists: %v", r["sbom_hashes"])
+	}
+	// Another file is refused, with both hashes; the listed one is taken.
+	if r := e.want(409, "PUT", p+"/sbom", api, wrong); !strings.Contains(string(r.body), "not an SBOM of the release: the file has sha256 "+wrongSum) ||
+		!strings.Contains(string(r.body), rightSum) {
+		t.Fatalf("a wrong SBOM: %s", r.body)
+	}
+	e.want(404, "GET", p+"/sbom", api, nil)
+	if sb := e.want(201, "PUT", p+"/sbom", api, right).json(t); sb["listed_in_swu"] != true || sb["sha256"] != rightSum {
+		t.Fatalf("the right SBOM: %v", sb)
+	}
+	// A wrong one does not replace the right one either.
+	e.want(409, "PUT", p+"/sbom", api, wrong)
+	if sb := e.want(200, "GET", p+"/sbom", api, nil).json(t); sb["sha256"] != rightSum {
+		t.Fatalf("after a wrong upload: %v", sb)
+	}
+	// What comes back is the file as it was sent.
+	if file := e.want(200, "GET", p+"/sbom/file", api, nil); !bytes.Equal(file.body, right) {
+		t.Fatal("the stored SBOM is not the file that was uploaded")
+	}
+
+	// The SBOM first: the .swu that lists another hash is refused, the
+	// one that lists its hash is taken. A single string is the short form.
+	p = create("2.0")
+	if sb := e.want(201, "PUT", p+"/sbom", api, right).json(t); sb["listed_in_swu"] != nil {
+		t.Fatalf("without a .swu: %v", sb)
+	}
+	if r := e.want(409, "PUT", p+"/artifacts/image.swu", api, swu(`sbom = "`+wrongSum+`";`)); !strings.Contains(string(r.body),
+		"the SBOM of the release is not one this .swu lists") {
+		t.Fatalf("a .swu for another SBOM: %s", r.body)
+	}
+	if r := e.want(200, "GET", p, api, nil).json(t); r["deployable"] != false {
+		t.Fatalf("the refused .swu is in the release: %v", r["artifacts"])
+	}
+	e.want(201, "PUT", p+"/artifacts/image.swu", api, swu(`sbom = "`+rightSum+`";`))
+	if sb := e.want(200, "GET", p+"/sbom", api, nil).json(t); sb["listed_in_swu"] != true {
+		t.Fatalf("after the .swu: %v", sb)
+	}
+
+	// An entry that is no sha256: SWUpdate would refuse the .swu, and
+	// the server does not take it.
+	p = create("2.5")
+	if r := e.want(400, "PUT", p+"/artifacts/image.swu", api, swu(`sbom = [ "`+rightSum+`", "0102" ];`)); !strings.Contains(string(r.body),
+		`sbom in sw-description: \"0102\" is not a sha256`) {
+		t.Fatalf("a .swu with a wrong entry: %s", r.body)
+	}
+	if r := e.want(200, "GET", p, api, nil).json(t); r["deployable"] != false {
+		t.Fatalf("the refused .swu is in the release: %v", r["artifacts"])
+	}
+
+	// A .swu that lists none: any SBOM, as before.
+	p = create("3.0")
+	if r := e.want(201, "PUT", p+"/artifacts/image.swu", api, swu("")).json(t); r["sbom_hashes"] != nil {
+		t.Fatalf("a .swu without sbom lists %v", r["sbom_hashes"])
+	}
+	if sb := e.want(201, "PUT", p+"/sbom", api, wrong).json(t); sb["listed_in_swu"] != nil {
+		t.Fatalf("nothing listed: %v", sb)
+	}
+
+	// Files from before are read when the server starts; an SBOM that
+	// turns out not to be listed stays, and is marked.
+	e.sql(`UPDATE artifacts SET sbom_hashes = NULL, hardware_read = false`)
+	e.sql(`UPDATE sboms SET sha256 = '` + wrongSum + `' WHERE release_id = (SELECT id FROM releases WHERE version = '1.0')`)
+	if err := e.api.ReadStoredHardware(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range e.list(base+"/releases", api) {
+		sb, _ := rel["sbom"].(map[string]any)
+		switch rel["version"] {
+		case "1.0":
+			if sb["listed_in_swu"] != false || len(rel["sbom_hashes"].([]any)) != 2 {
+				t.Errorf("1.0 read again: %v, %v", sb["listed_in_swu"], rel["sbom_hashes"])
+			}
+		case "2.0":
+			if sb["listed_in_swu"] != true {
+				t.Errorf("2.0 read again: %v", sb["listed_in_swu"])
+			}
+		case "3.0":
+			if sb["listed_in_swu"] != nil || rel["sbom_hashes"] != nil {
+				t.Errorf("3.0 read again: %v, %v", sb["listed_in_swu"], rel["sbom_hashes"])
+			}
+		}
+	}
 }
